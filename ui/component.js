@@ -23,8 +23,26 @@ function slideWheelDelta(event) {
   return deltaY * (deltaMode === 1 ? 16 : deltaMode === 2 ? innerHeight : 1);
 }
 
+function isSlideArrow(event) {
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) ||
+      event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return false;
+  const target = event.target;
+  return !(target instanceof Element && (target.isContentEditable ||
+    target.closest('input,textarea,select,audio,video,[role="slider"],[role="spinbutton"],[role="tablist"],[role="listbox"],[role="menu"],[role="radiogroup"]')));
+}
+
 /* Interactive content runs in a document with a separate, opaque origin. */
 const StudioComponent = (() => {
+  // Register after the embedded page has installed its own keyboard handlers.
+  const frameArrows = `addEventListener("load", () => {
+    const eligible = ${isSlideArrow.toString()};
+    addEventListener("keydown", event => {
+      if (!eligible(event) || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      parent.postMessage({type:"studio-arrow",key:event.key}, "*");
+    });
+  }, {once:true});`;
   function officeFormula(xml) {
     const ns = "http://schemas.openxmlformats.org/officeDocument/2006/math";
     const root = new DOMParser().parseFromString(xml, "application/xml").documentElement;
@@ -65,7 +83,8 @@ const StudioComponent = (() => {
     if(loadingPages.has(frame))return;
     loadingPages.add(frame);
     const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
-    const bridge = presenting ? "<script>addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]'))parent.postMessage({type:'studio-web-exit'},'*')});<\/script>" : "";
+    const bridge = presenting ? "<script>" + frameArrows +
+      "addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]'))parent.postMessage({type:'studio-web-exit'},'*')});<\/script>" : "";
     try {
       const response = await fetch(url);
       if (!response.ok) throw Error("无法读取网页");
@@ -92,7 +111,22 @@ const StudioComponent = (() => {
     loadWebPage(frame,assetURL(slide.webPage),presenting,scope);
     return frame;
   }
-  function create(obj, live, wheelNavigation = false) {
+  function editorFrameEvents() {
+    let pointer=null;
+    function tell(op,e) {
+      parent.postMessage({type:"keye-editor-component",op,x:e.clientX/innerWidth,y:e.clientY/innerHeight,
+        hasControls:op==="menu" && !!document.querySelector('button,input,select,textarea,[role="button"],[role="slider"]')}, "*");
+    }
+    addEventListener("pointerdown",e=>{
+      if(e.button===0)tell("select",e);
+      if(e.button===2){pointer=e.pointerId;document.documentElement.setPointerCapture(pointer);tell("start",e);}
+    },true);
+    addEventListener("pointermove",e=>{if(e.pointerId===pointer)tell("move",e);},true);
+    addEventListener("pointerup",e=>{if(e.pointerId===pointer){pointer=null;tell("end",e);}},true);
+    addEventListener("pointercancel",e=>{if(e.pointerId===pointer){pointer=null;tell("cancel",e);}},true);
+    addEventListener("contextmenu",e=>{e.preventDefault();tell("menu",e);},true);
+  }
+  function create(obj, live, wheelNavigation = false, editing = false) {
     if (!live) {
       const card = document.createElement("div");
       card.className = "component-card";
@@ -111,7 +145,7 @@ const StudioComponent = (() => {
     const policy =
       "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
     const wheelBridge = wheelNavigation
-      ? slideWheelDelta.toString() +
+      ? frameArrows + slideWheelDelta.toString() +
         ";addEventListener('load',()=>addEventListener('wheel',event=>{" +
         "const delta=slideWheelDelta(event);if(!delta)return;event.preventDefault();" +
         "parent.postMessage({type:'studio-wheel',delta},'*');" +
@@ -125,7 +159,7 @@ const StudioComponent = (() => {
       "window.studioParams=" +
       params +
       ";addEventListener('message',e=>{if(e.source===parent&&e.data?.type==='studio-action')dispatchEvent(new CustomEvent('studio-action',{detail:e.data.action}))});" +
-      wheelBridge;
+      wheelBridge + (editing ? ";("+editorFrameEvents.toString()+")();" : "");
     frame.srcdoc =
       '<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="' +
       policy +

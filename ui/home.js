@@ -206,7 +206,7 @@ function changeView(list) {
 function updateBatchBar() {
   get("batchBar").hidden = !batch;
   get("batch").setAttribute("aria-pressed", String(batch));
-  get("batch").textContent = batch ? "完成批处理" : "批处理";
+  get("batch").querySelector("span").textContent = batch ? "完成批处理" : "批处理";
   get("selectedCount").textContent = "已选 " + selected.size + " 份";
   get("selectAll").checked = visible.length > 0 && selected.size === visible.length;
   get("selectAll").indeterminate = selected.size > 0 && selected.size < visible.length;
@@ -502,8 +502,44 @@ addEventListener("pageshow", (e) => {
     loadHome().catch(report);
   }
 });
+function renderCacheFiles(files){
+  const rows=files.map(file=>{
+    const line=node("li"),label=node("div"),clear=node("button","清除");
+    label.append(node("strong",file.title));
+    if(file.path)label.append(node("small",file.path));
+    label.append(node("small",file.pages+" 个页面 · "+(file.bytes<1024?file.bytes+" B":(file.bytes/1024).toFixed(1)+" KB")));
+    clear.disabled=!file.bytes;
+    clear.onclick=async()=>{
+      if(!confirm("清除《"+file.title+"》的网页缓存？其中的实验记录和网页草稿将被清除。课件文件与回滚版本会保留。"))return;
+      clear.disabled=true;
+      try{renderCacheFiles(await api("/api/cache-files",{clear:file.id}));get("cacheStatus").textContent="已清除《"+file.title+"》的网页缓存";}
+      catch(e){clear.disabled=false;get("cacheStatus").textContent=e.message;}
+    };
+    line.append(label,clear);return line;
+  });
+  get("cacheFiles").replaceChildren(...rows);
+}
+get("homeSettings").onclick=async()=>{
+  const dialog=get("librarySettings");
+  get("homeLayout").disabled=true;
+  get("cacheStatus").textContent="正在读取…";get("cacheFiles").replaceChildren();dialog.showModal();
+  try{
+    const [prefs,files]=await Promise.all([api("/api/home/preferences",{}),api("/api/cache-files",{})]);
+    get("homeLayout").value=prefs.list?"list":"grid";get("homeLayout").disabled=false;
+    renderCacheFiles(files);get("cacheStatus").textContent="";
+  }catch(e){get("cacheStatus").textContent=e.message;}
+};
+get("homeLayout").onchange=async e=>{
+  const select=e.target;select.disabled=true;
+  try{const pref=await api("/api/home/preferences",{list:select.value==="list"});changeView(pref.list);}
+  catch(err){get("cacheStatus").textContent=err.message;}
+  finally{select.disabled=false;}
+};
+get("closeLibrarySettings").onclick=()=>get("librarySettings").close();
+get("libraryFileChanges").onclick=()=>{get("librarySettings").close();get("fileChanges").showPopover();};
 workspaceLogin().then(async () => {
-  const [preference, home] = await Promise.all([api("/api/home/sort"),api("/api/home")]);
+  const [preference, home,layout] = await Promise.all([api("/api/home/sort"),api("/api/home"),api("/api/home/preferences",{})]);
+  changeView(layout.list);
   items = home;
   changeSort(sortChosen ? sort : preference.sort);
 }).catch(report);

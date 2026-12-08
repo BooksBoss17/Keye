@@ -257,6 +257,7 @@ async function edit(edits, base) {
 }
 let openingTicket = 0;
 async function openDeck(id) {
+  if (docId && id !== docId && !await requestLeave()) return false;
   if (historyPanel.matches(":popover-open")) historyPanel.hidePopover();
   const ticket = ++openingTicket;
   const state = await api("/api/open/" + id, {});
@@ -271,12 +272,13 @@ async function openDeck(id) {
   region = null;
   step = 0;
   reference = false;
+  if ($("dialog").open) $("dialog").close();
   const joining = SessionDock.enter(id);
   render();
   await joining;
   if (ticket !== openingTicket) return;
   history.replaceState(null, "", workspaceURL(id));
-  if ($("dialog").open) $("dialog").close();
+  return true;
 }
 async function library() {
   const body = openDialog("幻灯片库"),
@@ -315,10 +317,7 @@ async function library() {
 }
 $("returnHome").onclick = $("library").onclick = (e) => {
   e.preventDefault();
-  finishEdits().then(saved => {
-    if (saved) location.assign(workspaceURL());
-    else toast("请先处理未保存的修改");
-  }).catch(e => toast(e.message));
+  requestLeave().then(leave => { if (leave) location.assign(workspaceURL()); });
 };
 $("docname").onclick = () => library().catch((e) => toast(e.message));
 $("file").onchange = async (e) => {
@@ -425,7 +424,7 @@ function render(preserveFocus = false) {
   $("docname").textContent = S.deck.title;
   $("docname").title = S.deck.title + " · 幻灯片库";
   document.title = S.deck.title + " · 可页";
-  $("saved").textContent = failedWrites.has(docId) ? "修改未保存" : "● 已保存";
+  $("saved").textContent = failedWrites.has(docId) || S.unsaved ? "修改未保存" : "● 已保存";
   $("undo").disabled = !S.canUndo;
   $("redo").disabled = !S.canRedo;
   $("compare").disabled = !slide().reference;
@@ -568,6 +567,7 @@ function selectionPaint() {
 const recentPages = new Map();
 let mountedDoc = null;
 function paint() {
+  EditorPreview.reset();
   const canvas = $("canvas"),
     key = pageId,
     stamp = visualKey(slide());
@@ -577,7 +577,7 @@ function paint() {
     mountedPage !== pageId &&
     canvasStamp &&
     canvas.childElementCount <= 250 &&
-    !canvas.querySelector("video,audio,.web-page-frame")
+    !canvas.querySelector("video,audio,iframe,.editor-component")
   ) {
     const fragment = document.createDocumentFragment();
     for (const layer of Array.from(canvas.children)) {
@@ -597,6 +597,8 @@ function paint() {
     Classpage.styleCanvas(canvas, S.deck, slide(), source);
     canvas.replaceChildren(cached.fragment);
   } else Classpage.mount(canvas, S.deck, slide(), source, false, false, true, {deck:docId,page:pageId});
+  if (!reference) EditorPreview.mount(canvas);
+  canvas.classList.toggle("selecting-area",areaMode);
   mountedDoc = docId;
   canvasStamp = stamp;
   mountedPage = pageId;
@@ -659,6 +661,7 @@ function setSelectionButton(button) {
 function setAreaMode(on) {
   if (drag) { stopPointer(); paint(); }
   areaMode = on;
+  $("canvas").classList.toggle("selecting-area",on);
   if (on) $("authoringScope").value = "page";
   $("areaTool").setAttribute("aria-pressed", String(on));
   $("areaTool").classList.toggle("chosen", on);
@@ -668,6 +671,7 @@ $("selectTool").onclick = () => setSelectionButton("left");
 $("regionTool").onclick = () => setSelectionButton("right");
 $("areaTool").onclick = () => setAreaMode(!areaMode);
 $("holder").oncontextmenu = event => {
+  if (EditorPreview.context(event)) return;
   if (selectionButton === "right" && !event.target.closest("input,textarea")) event.preventDefault();
 };
 $("compare").onclick = () => {
@@ -686,6 +690,8 @@ $("holder").onpointerdown = (e) => {
   if (document.activeElement?.matches(".formula-entry")) document.activeElement.blur();
   const at = coord(e);
   let box = e.target.closest("[data-object]");
+  if (!areaMode && e.button===0 && box?.classList.contains("editor-component") &&
+      workspaceOptions.liveComponents && e.target.closest(".visual")) return;
   if (box?.classList.contains("ink-object")) {
     // Transparent parts of a stroke's rectangular bounds do not hide other objects.
     const candidates = document.elementsFromPoint(e.clientX,e.clientY)
@@ -873,19 +879,10 @@ $("canvas").onpointerup = (e) => {
   const d = drag;
   stopPointer();
   if (d.kind === "region") {
-    const [x, y, width, height] = d.bounds;
+    const [, , width, height] = d.bounds;
     if (Math.max(width, height) * d.scale < 4) { choose([]); return; }
-    if (areaMode) {
-      if (!width || !height) { choose([]); return; }
-      region = d.bounds;
-      render();
-      return;
-    }
-    choose(slide().order.filter((k) => {
-      const bounds = edges(obj(k));
-      return bounds.x[0] < x + width && bounds.x[2] > x &&
-        bounds.y[0] < y + height && bounds.y[2] > y;
-    }));
+    EditorPreview.suppressContext();
+    finishBoxSelection(d.bounds);
     return;
   }
   if (d.delta.every((v) => !v)) return;
@@ -1160,22 +1157,23 @@ function panel() {
       (v, base) => edit([set(["theme", "accent"], v)], base),
       "color",
     );
-    b.append(
-      button(
-        "统一页面背景",
-        () => {
-          const color = slide().background;
-          const edits = [set(["theme", "paper"], color)];
-          for (const id of S.deck.order)
-            edits.push(
-              set(["slides", id, "background"], color),
-              set(["slides", id, "backdrop"], ""),
-            );
-          return edit(edits);
-        },
-        "outline",
-      ),
-    );
+    for (const [scope,label] of [["page","统一本页主题色"],["deck","统一所有幻灯片主题色"]]) {
+      b.append(button(label, async () => {
+        if (!await finishEdits())return toast("请先确认配色修改已保存到编辑器");
+        if (areaMode) setAreaMode(false);
+        region = null;
+        choose([]);
+        $("authoringScope").value = scope;
+        showDock("chat",true);
+        const target = scope === "deck" ? "整份课件的所有幻灯片" : "当前第 "+(S.deck.order.indexOf(pageId)+1)+" 页";
+        const instruction = "请统一"+target+"的配色，使用主题色 "+S.deck.theme.accent+
+          "（页面底色 "+slide().background+"）。将主题色用于标题、重点和图表，保持文字清晰可读，保留内容和动画。";
+        const box=$("message");
+        if (!box.value.split("\n").includes(instruction)) box.value=[box.value.trimEnd(),instruction].filter(Boolean).join("\n");
+        box.dispatchEvent(new Event("input"));
+        box.focus();
+      },"outline"));
+    }
     if (S.deck.importReport) {
       const details = nodes("details");
       details.append(
@@ -2466,7 +2464,7 @@ async function finishEdits() {
 }
 async function saveCurrent() {
   const ok = await finishEdits();
-  if (!ok) return toast("上一次修改未保存，请检查后重试");
+  if (!ok) { toast("上一次修改未保存，请检查后重试"); return false; }
   try {
     const browserCopy = !desktop && await browserCopyBinding(docId);
     let file;
@@ -2490,11 +2488,96 @@ async function saveCurrent() {
       file = result.file;
     }
     $("saved").textContent = "● 已保存";
+    if (S) S.unsaved=false;
     toast(file ? "已保存到 " + file : "已保存到幻灯片库");
+    return true;
   } catch (e) {
     $("saved").textContent = "文件未保存";
     toast(e.message);
+    return false;
   }
+}
+function checkpointRequest(op,extra={}) {
+  return api("/api/document-history",{key:docId,op,...extra});
+}
+const historyDate=new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
+$("fileChanges").documentHistory=async (list,message,active)=>{
+  if (!S) return;
+  const id=docId,h=await checkpointRequest("list");
+  if (!active() || docId!==id) return;
+  $("fileChangesTitle").textContent="文件变动 · "+S.deck.title;
+  const stamp=JSON.stringify([id,h.versions,h.revision,h.dirty,h.events[0]?.seq]);
+  if(list.dataset.stamp===stamp)return;
+  list.dataset.stamp=stamp;
+  list.replaceChildren();
+  for (const v of h.versions) {
+    const row=nodes("li"), restore=button("回滚",async()=>{
+      if (!confirm("恢复到 "+historyDate.format(v.saved_ms)+" 的版本？当前已保存版本会保留在历史中。"))return;
+      try {
+        if (!await finishEdits())throw Error("请先处理未保存的修改");
+        const restored=await checkpointRequest("restore",{base:h.revision,savedRevision:h.savedRevision,target:v.revision});
+        selected=[];region=null;
+        await refresh(true);
+        if(S.revision!==restored.revision)throw Error("恢复后有新的协作修改，请检查后保存");
+        if (!await saveCurrent()) throw Error("已恢复到编辑器，请保存或另存为");
+        $("fileChanges").hidePopover();toast("已回滚并保存");
+      }catch(e){toast(e.message);}
+    },"outline");
+    restore.disabled=h.dirty || v.revision===h.savedRevision;
+    row.append(nodes("span",v.major?"大版本":"普通版本"),nodes("time",historyDate.format(v.saved_ms)),
+      nodes("strong","版本 "+v.revision+(v.revision===h.savedRevision?" · 当前已保存":"")),restore);
+    list.append(row);
+  }
+  message.textContent=h.dirty?"有未保存的修改，请先保存后回滚。":h.versions.length?"":"保存修改并退出后，可在这里回滚。";
+  for (const e of h.events) {
+    const row=nodes("li");row.append(nodes("span",e.action),nodes("time",historyDate.format(e.stamp)));
+    if(e.detail)row.append(nodes("small",e.detail));
+    list.append(row);
+  }
+  for (const event of h.changes) {
+    const row=nodes("li");row.append(nodes("span","修订 "+event.revision),nodes("small",event.actor));list.append(row);
+  }
+};
+function exitChoice() {
+  const dialog=nodes("dialog","","exit-choice");
+  dialog.setAttribute("aria-labelledby","exitChoiceTitle");
+  const heading=nodes("h2","保存对《"+S.deck.title+"》的修改？");
+  heading.id="exitChoiceTitle";
+  dialog.append(heading);
+  const actions=nodes("div","","buttonline");
+  for (const [label,id] of [["保存并退出","save"],["不保存并退出","discard"],["取消","cancel"]])
+    actions.append(button(label,()=>dialog.close(id),id==="save"?"primary":"outline"));
+  dialog.append(actions);document.body.append(dialog);
+  return new Promise(resolve=>{
+    dialog.addEventListener("close",()=>{const result=dialog.returnValue;dialog.remove();resolve(result);},{once:true});
+    dialog.showModal();
+  });
+}
+let leaving=null;
+function requestLeave() {
+  if (!leaving) leaving=leaveDocument().catch(e=>{toast(e.message);return false;}).finally(()=>{leaving=null;});
+  return leaving;
+}
+async function leaveDocument() {
+  if (!S || !docId) return true;
+  if (!await finishEdits()) {toast("请先处理未保存的修改");return false;}
+  const id=docId;
+  let h=await checkpointRequest("list"), op="leave";
+  if(h.dirty && h.revision!==S.revision) {await refresh(true);throw Error("文稿已同步其他修改，请重新确认");}
+  if (h.dirty) {
+    const decision=await exitChoice();
+    if (decision!=="save" && decision!=="discard") return false;
+    if (decision==="save") {
+      if (id!==docId || S.revision!==h.revision) throw Error("文稿已变化，请重新确认");
+      if (!await saveCurrent()) return false;
+      const saved=await checkpointRequest("list");
+      if(saved.revision!==h.revision || saved.dirty) throw Error("保存后文稿已变化，请重新确认");
+      h=saved;
+    } else op="discard";
+  }
+  await checkpointRequest(op,{base:h.revision,savedRevision:h.savedRevision,opened:openedRevision,actor});
+  if(S) S.unsaved=false;
+  return true;
 }
 const browserCopies = new Map();
 // Reopening the editor on the same browser origin should retain its granted handle.
@@ -2573,12 +2656,27 @@ $("open").onclick = async () => {
 };
 let workspaceOptions = {};
 function applyWorkspaceOptions(options) {
+  const changed = options.liveComponents !== workspaceOptions.liveComponents;
   workspaceOptions = options;
   $("workspace").classList.toggle("plain-board", !options.grid);
   $("workspace").classList.toggle("compact-rail", options.compact);
+  if (changed && S) { recentPages.clear(); paint(); }
 }
-$("settings").onclick = () => {
-  const body = openDialog("工作区设置");
+function finishBoxSelection(bounds) {
+  const [x,y,w,h]=bounds;
+  if (areaMode) {
+    if (!w || !h) {choose([]);return;}
+    region=bounds;render();return;
+  }
+  choose(slide().order.filter(id=>{
+    const b=edges(obj(id));
+    return b.x[0]<x+w && b.x[2]>x && b.y[0]<y+h && b.y[2]>y;
+  }));
+}
+$("settings").onclick = async () => {
+  const body = openDialog("编辑器设置");
+  field(body,"互动动画预览",workspaceOptions.liveComponents?"live":"poster",
+    mode=>EditorPreview.setLive(mode==="live"),"",{live:"编辑时可交互",poster:"编辑时只显示图片"});
   for (const [key, name] of [
     ["grid", "显示画布网格"],
     ["compact", "紧凑缩略图"],
@@ -2604,10 +2702,39 @@ $("settings").onclick = () => {
     label.append(box, document.createTextNode(name));
     body.append(label);
   }
+  const id=docId;
+  try {
+    const h=await checkpointRequest("list");
+    if(id!==docId || !body.isConnected || !$("dialog").open)return;
+    const group=section(body,"本课件的版本回滚");
+    const help=button("?",()=>{},"rollback-help");
+    const text="退出时保留最近一次保存的版本。静置满设定时长后，该版本成为永久大版本，本段更早的普通回滚点清除，下一段重新计数。可从本课件的文件变动回滚。";
+    help.type="button";help.setAttribute("aria-label","版本回滚说明");help.title=text;
+    const tip=nodes("span",text,"rollback-tip");group.querySelector("h3,h4,strong")?.append(help,tip);
+    const input=(label,value,min,max,step)=>{
+      const line=nodes("label",label),box=nodes("input");box.type="number";
+      Object.assign(box,{value,min,max,step});line.append(box);group.append(line);return box;
+    };
+    const count=input("每段保留普通版本数",h.count,1,100,1);
+    const hours=input("成为大版本的静置时间（小时）",h.hours,0.01,8760,"any");
+    group.append(button("保存回滚设置",async()=>{
+      if(!count.reportValidity()||!hours.reportValidity())return;
+      try {await checkpointRequest("settings",{count:count.valueAsNumber,hours:hours.valueAsNumber});toast("已保存本课件的回滚设置");}
+      catch(e){toast(e.message);}
+    },"outline"));
+  }catch(e){toast(e.message);}
   body.append(button("连接模型", () => SessionDock.dialog(), "outline"));
 };
 const desktop =
   new URLSearchParams(location.search).has("desktop") && window.chrome?.webview;
+if (!desktop) {
+  addEventListener("beforeunload",e=>{
+    if(S?.unsaved || sending || failedWrites.has(docId)){e.preventDefault();e.returnValue="";}
+  });
+  addEventListener("pagehide",()=>{
+    if(docId)navigator.sendBeacon("/api/document-history",JSON.stringify({key:docId,op:"archive-saved"}));
+  });
+}
 
 async function addFeedbackFiles(files) {
   const key = currentDraft;
@@ -2672,12 +2799,13 @@ composer.addEventListener("drop", e => {
 if (desktop) {
   desktop.addEventListener("message", async ({ data }) => {
     if (data === "flush") {
-      const saved = await finishEdits();
-      desktop.postMessage(saved === false ? "save-failed" : "saved");
+      desktop.postMessage("exit-responding");
+      desktop.postMessage(await requestLeave() ? "saved" : "close-cancelled");
     }
   });
 }
 async function present(fromStart = false) {
+  EditorPreview.reset();
   stopInlinePreview?.();
   stopInlinePreview = null;
   if (!(await finishEdits())) return toast("请先解决保存问题，再开始放映");
@@ -2781,7 +2909,7 @@ async function start() {
       if(r.session && marker===SessionDock.marker)SessionDock.update(r.session,id);
       if (r.revision > S.revision && !document.activeElement?.matches(".formula-entry")) {
         await refresh();
-        if (!failedWrites.has(docId)) $("saved").textContent = "● 已同步";
+        if (!failedWrites.has(docId) && !S.unsaved) $("saved").textContent = "● 已同步";
       }
     } catch (e) {
       $("saved").textContent = "连接中断";

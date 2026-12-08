@@ -10,6 +10,7 @@ from motion import CATALOG
 from equations import normalize
 
 FORMAT = "classpage/1"
+DEFAULT_PAPER = "#FFFFFF"
 TYPES = {
     "ink",
     "text",
@@ -235,7 +236,7 @@ def slide(title):
     return {
         "title": title,
         "notes": "",
-        "background": "#FAF8F0",
+        "background": DEFAULT_PAPER,
         "reference": "",
         "backdrop": "",
         "transition": "fade",
@@ -251,7 +252,7 @@ def blank(title):
         "title": title,
         "width": 960,
         "height": 540,
-        "theme": {"accent": "#177866", "paper": "#FAF8F0"},
+        "theme": {"accent": "#177866", "paper": DEFAULT_PAPER},
         "slides": {"p1": slide("第一页")},
         "order": ["p1"],
     }

@@ -9,6 +9,7 @@ from deck import Conflict, check
 from portable import offline_pack, source_fingerprint
 from equations import normalize
 from store import dump
+import document_history
 
 
 def current_deck(store, db, key, revision):
@@ -108,6 +109,7 @@ def open_working_file(store, deck, path, digest, fingerprint):
             db.execute("INSERT INTO versions VALUES(?,?,?,?)",(key,revision,dump(deck),"重新打开原文件"))
             db.execute("UPDATE decks SET revision=?,undo=?,redo='[]' WHERE id=?",(revision,dump(undo),key))
         bind_working_file(db,key,path,digest,revision,fingerprint)
+        document_history.saved(db,key,revision,explicit=False)
         return key
 
 
@@ -149,6 +151,7 @@ def save_working_file(store, key, revision, destination=None):
         else:
             row = db.execute("SELECT path,digest FROM working_files WHERE deck=?", (key,)).fetchone()
             if not row:
+                document_history.saved(db,key,revision)
                 return {"id":key,"file":None}
             path, expected, target = Path(row["path"]), row["digest"], key
             source = db.execute("SELECT path FROM source_locations WHERE deck=?", (key,)).fetchone()
@@ -158,12 +161,14 @@ def save_working_file(store, key, revision, destination=None):
                 raise Conflict("原文件已被移动或修改，请重新打开或另存为")
             synced = db.execute("SELECT revision FROM working_file_sync WHERE deck=?", (key,)).fetchone()
             if synced and synced[0] == revision:
+                document_history.saved(db,key,revision)
                 return {"id":key,"file":str(path)}
         payload = offline_pack(store.pack_deck(db,deck),target).encode("utf8")
         digest = hashlib.sha256(payload).hexdigest()
         fingerprint = source_fingerprint(path.name,[digest])
         bind_working_file(db,target,path,digest,0 if creating else revision,fingerprint)
         store.log_change(db,target,"另存为" if creating else "保存文件",str(path))
+        document_history.saved(db,target,0 if creating else revision)
         tmp = None
         try:
             with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".keye-",delete=False) as output:

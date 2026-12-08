@@ -35,5 +35,5 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     assert not replies[3].get("isError")
     result=json.loads(replies[3]["content"][0]["text"])
     assert result["id"] and "<m:f>" in result["authoring"]["formulaExample"]["omml"]
-    assert replies[1]["serverInfo"]["version"]=="1.6.5"
+    assert replies[1]["serverInfo"]["version"]=="1.7.0"
 print("Installed license notices, 14 studio tools and isolated create verified.")

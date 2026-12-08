@@ -144,6 +144,15 @@ main {
   margin-top: auto;
   padding-top: 24px;
 }
+#homeSettings,#batch { display:inline-flex;align-items:center;gap:7px; }
+#homeSettings svg,#batch svg { width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round; }
+#librarySettings {width:min(580px,92vw);max-height:90dvh;overflow:auto;}
+#librarySettings select {padding:6px;font:inherit;}
+#librarySettings h3 {margin:20px 0 6px;}
+#cacheFiles {list-style:none;padding:0;max-height:45vh;overflow:auto;}
+#cacheFiles li {padding:8px 2px;display:flex;align-items:center;gap:12px;border-top:1px solid #dce2df;}
+#cacheFiles li div {flex:1;min-width:0;}
+#cacheFiles small {display:block;color:#586d60;overflow-wrap:anywhere;}
 .home-footer button {
   background: transparent;
   border: 0;

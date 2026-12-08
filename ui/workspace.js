@@ -18,6 +18,10 @@
   }
   async function refresh(id) {
     try {
+      if (panel.documentHistory) {
+        await panel.documentHistory(list,message,()=>id===generation);
+        return;
+      }
       const entries = await api("/api/file-changes");
       if (id !== generation) return;
       message.textContent = entries.length ? "" : "暂无文件变动";

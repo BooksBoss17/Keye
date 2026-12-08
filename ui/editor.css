@@ -13,6 +13,13 @@
   color: var(--ink);
   background: #f7f9f7;
 }
+.rollback-help {border:1px solid currentColor;border-radius:50%;font-size:12px;width:19px;height:19px;padding:0;margin-left:8px;}
+.section h3:has(.rollback-help) {position:relative;}
+.rollback-tip {display:none;position:absolute;inset:100% 0 auto;z-index:2;padding:10px 12px;background:white;border:1px solid var(--line);border-radius:6px;box-shadow:0 3px 12px #243c3026;font-size:13px;font-weight:400;line-height:1.55;color:#405c50;}
+.rollback-help:hover + .rollback-tip,.rollback-help:focus + .rollback-tip {display:block;}
+.exit-choice {max-width:min(28rem,92vw);border:1px solid var(--line);border-radius:12px;padding:22px;}
+.exit-choice h2 {font-size:18px;overflow-wrap:anywhere;}
+.exit-choice::backdrop {background:#122d2666;}
 button,
 input,
 textarea,
@@ -282,6 +289,14 @@ button.primary:not(:disabled):hover {
 #canvas .layer {
   cursor: move;
 }
+.component-grip {position:absolute;right:2px;top:2px;padding:2px 5px;line-height:1;background:#fff;color:#186e61;border:1px solid #a6c7bc;border-radius:4px;cursor:move;opacity:0;}
+.editor-component:hover .component-grip,.editor-component.selected .component-grip {opacity:1;}
+#canvas.selecting-area iframe.component-frame {pointer-events:none;}
+.object-preview {position:absolute;inset:0;pointer-events:none;}
+.object-preview iframe {pointer-events:auto;}
+.component-menu {position:fixed;inset:auto;margin:0;z-index:10;padding:5px;border:1px solid #cbd6ce;border-radius:7px;color:var(--ink);background:white;box-shadow:0 4px 18px #18392c24;}
+.component-menu button {display:block;width:100%;text-align:left;}
+.component-menu [aria-checked="true"] {background:var(--soft);color:var(--teal);}
 #canvas .layer.selected {
   outline: 2px solid #298f7c;
 }
@@ -382,7 +397,7 @@ button.primary:not(:disabled):hover {
   gap: 4px;
   flex-wrap: wrap;
 }
-.buttonline button,
+.buttonline button:where(:not(.primary)),
 .outline {
   border: 1px solid var(--line);
   background: white;

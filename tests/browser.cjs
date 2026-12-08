@@ -179,7 +179,7 @@ async function until(fn) {
       .fill(
         "红箭头向右移动 6 个单位。第一次点击显示红箭头，第二次显示右侧公式表。",
       );
-    await p.getByRole("button", { name: "发送反馈" }).click();
+    await p.getByRole("button", { name: "发送", exact:true }).click();
     const comments = mcp("feedback", { id: ids.physics }).feedback;
     const f = comments.at(-1);
     assert.deepEqual(f.context.selection, [arrowId]);

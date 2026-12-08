@@ -1,0 +1,173 @@
+"use strict";
+const EditorPreview = (() => {
+  const menu=document.createElement("div");
+  menu.className="component-menu"; menu.popover="auto";
+  menu.setAttribute("role","menu");menu.setAttribute("aria-label","动画预览");
+  document.body.append(menu);
+  let playing=null, boxDrag=null, ignoreUntil=0, generation=0;
+  function stop() {
+    generation++;
+    if (playing) {playing();playing=null;}
+  }
+  function reset() {
+    stop();menu.hidePopover();boxDrag?.mark?.remove();boxDrag=null;
+  }
+  async function setLive(enabled) {
+    applyWorkspaceOptions(await api("/api/workspace-options",{liveComponents:enabled}));
+  }
+  function mount(canvas) {
+    for(const layer of canvas.querySelectorAll(":scope > .layer[data-object]")){
+      const id=layer.dataset.object,o=obj(id);
+      if(o.type!=="component")continue;
+      layer.classList.add("editor-component");
+      const face=layer.firstElementChild;
+      if(workspaceOptions.liveComponents){
+        face.replaceChildren(StudioComponent.create(o,true,false,true));
+        const grip=document.createElement("span");
+        grip.className="component-grip";grip.title="拖动组件";grip.textContent="⠿";
+        layer.append(grip);
+      }else if(!o.poster){
+        const img=new Image();
+        img.alt=o.name+" · 静态预览";img.draggable=false;
+        img.onerror=()=>face.replaceChildren(document.createTextNode("预览图未能生成"));
+        img.src="/api/component-poster?"+new URLSearchParams({id:docId,page:pageId,object:id,revision:S.revision});
+        face.replaceChildren(img);
+      }
+    }
+  }
+  function replay(id,layer,steps) {
+    stop();
+    const token=generation, o=obj(id);
+    const overlay=document.createElement("div");
+    overlay.className="object-preview";
+    Object.assign(overlay.style,{width:S.deck.width+"px",height:S.deck.height+"px"});
+    const actor=Classpage.renderObject(o,source,true);
+    actor.dataset.object=id;
+    if(o.type==="component")actor.firstElementChild.replaceChildren(StudioComponent.create(o,true,false,true));
+    overlay.append(actor);
+    // Keep the preview in the object's normal stacking position.
+    const originalFrame=layer.querySelector(".component-frame");
+    originalFrame?.remove();
+    layer.after(overlay);layer.style.visibility="hidden";
+    let cancel,timer,url;
+    playing=()=>{
+      clearTimeout(timer);cancel?.();overlay.remove();layer.style.visibility="";
+      if(originalFrame && layer.isConnected)layer.firstElementChild.append(originalFrame);
+      if(url)URL.revokeObjectURL(url);
+    };
+    if(steps.length){
+      const sample={...slide(),steps:steps.map((s,i)=>s.trigger==="click"
+        ? {...s,trigger:"after",delay:s.delay+(i?0.6:0)} : s)};
+      cancel=Classpage.animate(overlay,sample,0);
+      if(o.type!=="component" && o.type!=="video"){
+        const end=Math.max(...Classpage.groups(sample.steps)[0].map(s=>s.time+s.duration));
+        timer=setTimeout(stop,end*1000+350);
+      }
+    }
+    if(o.type==="component" && !steps.some(s=>s.effect==="component")){
+      const actions=o.actions||[];
+      const start=actions.find(a=>/^(play|start|播放|开始|启动)$/i.test(a)) || actions.find(a=>!/^(pause|stop|reset|暂停|停止|复位|重置)$/i.test(a));
+      if(start)StudioComponent.send(actor.querySelector("iframe"),start);
+    }else if(o.type==="video" && !steps.length){
+      const video=actor.querySelector("video");if(video){video.onended=stop;video.play().catch(()=>{});}
+    }else if(o.type==="image" && !steps.length){
+      fetch(source(o.asset)).then(r=>{if(!r.ok)throw Error("无法读取图片");return r.blob();}).then(blob=>{
+        if(token!==generation)return;
+        url=URL.createObjectURL(blob);actor.querySelector("img").src=url;
+      }).catch(()=>{if(token===generation)stop();});
+    }
+  }
+  function present(id,x,y,keepInteraction=false) {
+    const o=obj(id);
+    if(!o || reference)return false;
+    const steps=slide().steps.filter(s=>s.target===id);
+    if(!steps.length && !["component","video","image"].includes(o.type))return false;
+    const layer=[...$("canvas").children].find(n=>n.dataset.object===id);
+    if(!layer)return false;
+    choose([id]);
+    if(!keepInteraction) replay(id,layer,steps);
+    menu.replaceChildren();
+    function item(label,action){
+      const b=button(label,()=>{menu.hidePopover();return action();});
+      b.setAttribute("role","menuitem");menu.append(b);
+    }
+    item("重新播放",()=>replay(id,layer,steps));
+    if(playing)item("结束预览",stop);
+    if(o.type==="component"){
+      for(const [label,on] of [["编辑时可交互",true],["编辑时只显示图片",false]]){
+        item(label,async()=>{stop();await setLive(on);});
+        menu.lastChild.setAttribute("role","menuitemradio");
+        menu.lastChild.setAttribute("aria-checked",String(workspaceOptions.liveComponents===on));
+      }
+    }
+    menu.showPopover();
+    menu.style.left=Math.max(0,Math.min(x,innerWidth-menu.offsetWidth-4))+"px";
+    menu.style.top=Math.max(0,Math.min(y,innerHeight-menu.offsetHeight-4))+"px";
+    return true;
+  }
+  function suppressContext(){ignoreUntil=performance.now()+350;}
+  function context(e){
+    if(performance.now()<ignoreUntil){e.preventDefault();return true;}
+    let layer=e.target.closest(".layer[data-object]");
+    if(!layer && e.target===$("canvas"))layer=document.elementFromPoint(e.clientX,e.clientY)?.closest(".layer[data-object]");
+    if(layer && !reference){
+      const id=layer.dataset.object, o=obj(id);
+      if(o?.type==="image" && o.asset && !slide().steps.some(s=>s.target===id)){
+        const {clientX,clientY}=e;
+        // Only animated raster assets have a playback menu. Probe their container headers on demand.
+        fetch(source(o.asset)).then(r=>r.blob()).then(async blob=>{
+          const bytes=new Uint8Array(await blob.arrayBuffer()),view=new DataView(bytes.buffer);
+          let animated=blob.type==="image/gif" || (blob.type==="image/webp" && bytes[12]===86 && bytes[15]===88 && !!(bytes[20]&2));
+          if(blob.type==="image/png"){
+            for(let at=8;at+12<=bytes.length;at+=12+view.getUint32(at)){
+              const chunk=view.getUint32(at+4);
+              if(chunk===0x6163544c){animated=true;break;}
+              if(chunk===0x49444154)break;
+            }
+          }
+          if(animated && layer.isConnected && obj(id)===o)present(id,clientX,clientY);
+        }).catch(()=>{});
+        e.preventDefault();return true;
+      }
+      if(present(id,e.clientX,e.clientY)){e.preventDefault();return true;}
+    }
+    return false;
+  }
+  // Sandboxed frames cannot bubble pointer events into the editor. Accept only a frame
+  // currently mounted on this canvas, and derive its object ID here in the parent.
+  window.addEventListener("message",event=>{
+    const m=event.data;
+    if(m?.type!=="keye-editor-component" || !S || stopPlay || reference ||
+       !Number.isFinite(m.x)||!Number.isFinite(m.y))return;
+    const canvas=$("canvas");
+    const frame=[...canvas.querySelectorAll("iframe.component-frame")].find(f=>f.contentWindow===event.source);
+    if(!frame)return;
+    const id=frame.closest(".layer").dataset.object,o=obj(id);
+    if(!o)return;
+    const rad=o.rotation*Math.PI/180, dx=(m.x-.5)*o.w,dy=(m.y-.5)*o.h;
+    const x=o.x+o.w/2+dx*Math.cos(rad)-dy*Math.sin(rad);
+    const y=o.y+o.h/2+dx*Math.sin(rad)+dy*Math.cos(rad);
+    if(m.op==="select"){menu.hidePopover();if(!selected.includes(id))choose([id]);}
+    if(m.op==="start" && selectionButton==="right"){boxDrag={frame,x,y};}
+    if(boxDrag?.frame===frame && ["move","end","cancel"].includes(m.op)){
+      const start=boxDrag,bounds=[Math.min(x,start.x),Math.min(y,start.y),Math.abs(x-start.x),Math.abs(y-start.y)];
+      if(m.op!=="cancel" && Math.max(bounds[2],bounds[3])*scale>=4){
+        start.mark?.remove();start.mark=marquee(bounds);
+      }
+      if(m.op!=="move"){
+        boxDrag=null;start.mark?.remove();
+        if(m.op==="end" && start.mark){suppressContext();finishBoxSelection(bounds);}
+      }
+    }
+    if(m.op==="menu" && performance.now()>=ignoreUntil){
+      const r=canvas.getBoundingClientRect();present(id,r.left+x*scale,r.top+y*scale,m.hasControls===true);
+    }
+  });
+  document.addEventListener("pointerdown",e=>{
+    if(playing && !menu.contains(e.target))stop();
+  },true);
+  document.addEventListener("keydown",e=>{
+    if(e.key==="Escape" && playing){menu.hidePopover();stop();e.preventDefault();}
+  });
+  return {mount,reset,setLive,context,suppressContext};
+})();

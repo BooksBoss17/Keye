@@ -6,6 +6,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import document_history
 import json
 import os
 from http.cookies import SimpleCookie
@@ -280,6 +281,7 @@ class HTTP(BaseHTTPRequestHandler):
         if not write and path in {
             "/",
             "/editor.js",
+            "/editor-preview.js",
             "/effect-icons.js",
             "/effect-gallery.js",
             "/editor.css",
@@ -373,6 +375,20 @@ class HTTP(BaseHTTPRequestHandler):
                 )
                 return
             args = json.loads(data or b"{}")
+            if path == "/api/document-history":
+                self.send(200,document_history.action(store,**args))
+                return
+            if path == "/api/cache-files":
+                self.send(200,document_history.cache_files(store,args.get("clear")))
+                return
+            if path == "/api/home/preferences":
+                with store.db() as db:
+                    if "list" in args:
+                        check(type(args["list"]) is bool,"列表设置无效")
+                        db.execute("INSERT OR REPLACE INTO workspace_options VALUES('home_list',?)",(args["list"],))
+                    row=db.execute("SELECT enabled FROM workspace_options WHERE name='home_list'").fetchone()
+                self.send(200,{"list":bool(row and row[0])})
+                return
             if path=="/api/web-cache/open":
                 grant=web_cache.open_page(store,self.server.token,**args)
                 self.send(200,json.dumps(grant,ensure_ascii=True,separators=(",",":")).encode("ascii"))
@@ -413,6 +429,7 @@ class HTTP(BaseHTTPRequestHandler):
                           "文件已关联其他幻灯片")
                     db.execute("INSERT OR IGNORE INTO opened_sources VALUES(?,?)",(fingerprint,key))
                     store.log_change(db,key,"保存文件",args["name"])
+                    document_history.saved(db,key,args["revision"])
                 self.send(200,{})
                 return
             dock_actions = {
@@ -590,6 +607,12 @@ class HTTP(BaseHTTPRequestHandler):
             return
         elif path == "/api/library":
             self.send(200, store.library())
+            return
+        elif path == "/api/component-poster":
+            from snapshot import component_poster
+            params=parse_qs(urlsplit(self.path).query)
+            self.send(200,component_poster(store,params["id"][0],params["page"][0],
+                      params["object"][0],int(params["revision"][0])),"image/png")
             return
         elif path == "/api/file-changes":
             self.send(200, store.file_changes())

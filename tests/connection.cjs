@@ -82,7 +82,7 @@ const call = async (url, body) => {
       .locator('#connectAgent[title="API · local-contract-test"]')
       .waitFor();
     await p.locator("#message").fill("把当前页名改为模型协作已核验");
-    await p.getByRole("button", { name: "发送反馈" }).click();
+    await p.getByRole("button", { name: "发送", exact:true }).click();
     await p
       .getByText("已按要求修改本页标题。", { exact: true })
       .waitFor({ timeout: 15000 });

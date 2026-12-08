@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("可页")]
 [assembly: System.Reflection.AssemblyProduct("可页")]
 [assembly: System.Reflection.AssemblyCompany("项目作者（GitHub 账号）：BooksBoss17")]
-[assembly: System.Reflection.AssemblyFileVersion("1.6.5.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.7.0.0")]
 
 internal static class Program
 {

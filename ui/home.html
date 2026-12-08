@@ -12,6 +12,8 @@
   <body>
     <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
       <defs>
+        <symbol id="settingsIcon" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h4m4 0h10"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></symbol>
+        <symbol id="batchIcon" viewBox="0 0 24 24"><path d="M3 5l2 2 3-4m3 3h10M3 12l2 2 3-4m3 3h10M3 19l2 2 3-4m3 3h10"/></symbol>
         <symbol id="plus" viewBox="0 0 24 24">
           <path d="M12 5v14M5 12h14" />
         </symbol>
@@ -73,7 +75,7 @@
       <header>
         <h1 id="heading">最近打开</h1>
         <span id="count"></span>
-        <button class="changes-trigger" popovertarget="fileChanges" title="文件变动（Ctrl+J）">文件变动</button>
+        <button id="homeSettings" class="changes-trigger" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#settingsIcon"/></svg>设置</button>
       </header>
       <div class="toolbar">
         <label class="search"
@@ -85,7 +87,7 @@
             placeholder="按幻灯片名称搜索"
         /></label>
         <div class="library-actions">
-        <button id="batch" aria-pressed="false">批处理</button>
+        <button id="batch" aria-pressed="false"><svg aria-hidden="true"><use href="#batchIcon"/></svg><span>批处理</span></button>
         <div id="sort" class="segments" role="group" aria-label="排序方式">
           <button data-sort="opened" aria-pressed="true">按最近打开排序</button>
           <button data-sort="name" aria-pressed="false">按名称排序</button>
@@ -173,6 +175,15 @@
       <button role="menuitem" data-action="visibility">隐藏显示</button>
       <button role="menuitem" data-action="delete" class="danger">删除文件</button>
     </div>
+    <dialog id="librarySettings" aria-labelledby="librarySettingsTitle">
+      <h2 id="librarySettingsTitle">主页设置</h2>
+      <label>主页默认视图<select id="homeLayout"><option value="grid">卡片</option><option value="list">列表</option></select></label>
+      <h3>文件缓存</h3>
+      <p>可按课件清除内嵌网页在本机保存的数据，包括实验记录和网页草稿。</p>
+      <ul id="cacheFiles" aria-label="各课件的网页缓存"></ul>
+      <p id="cacheStatus" role="status"></p>
+      <div class="dialog-actions"><button id="libraryFileChanges">文件变动</button><button id="closeLibrarySettings" class="confirm">关闭</button></div>
+    </dialog>
     <dialog id="manage" aria-labelledby="manageTitle">
       <form id="manageForm">
         <h2 id="manageTitle"></h2>

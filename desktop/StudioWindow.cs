@@ -21,6 +21,7 @@ internal sealed class StudioWindow : Form
     private StudioWindow presentation;
     private bool loaded, canClose, presenterReady;
     private TaskCompletionSource<bool> pendingSave;
+    private TaskCompletionSource<bool> exitResponding;
     private bool savingScreenshot;
     private bool choosingCopy;
     private bool configuringHost;
@@ -125,6 +126,7 @@ internal sealed class StudioWindow : Form
         var core = web.CoreWebView2;
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsStatusBarEnabled = false;
+        core.ProcessFailed += (s,e) => { if (pendingSave != null) pendingSave.TrySetResult(false); };
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.IsZoomControlEnabled = !player;
         core.NewWindowRequested += (s,e) => { e.Handled = true; };
@@ -320,7 +322,11 @@ internal sealed class StudioWindow : Form
                 }));
                 return;
             }
-            if (msg == "saved" || msg == "save-failed") {
+            if (msg == "exit-responding") {
+                if (exitResponding != null) exitResponding.TrySetResult(true);
+                return;
+            }
+            if (msg == "saved" || msg == "save-failed" || msg == "close-cancelled") {
                 if (pendingSave != null) pendingSave.TrySetResult(msg == "saved");
                 return;
             }
@@ -422,16 +428,19 @@ internal sealed class StudioWindow : Form
         e.Cancel=true;
         if (pendingSave != null) return;
         pendingSave=new TaskCompletionSource<bool>();
+        exitResponding=new TaskCompletionSource<bool>();
         bool saved=false;
         try {
             web.CoreWebView2.PostWebMessageAsString("flush");
             var task=pendingSave.Task;
-            saved=await Task.WhenAny(task,Task.Delay(5000))==task && await task;
+            var first=await Task.WhenAny(task,exitResponding.Task,Task.Delay(5000));
+            if (first==task || first==exitResponding.Task) saved=await task;
+            else saved=MessageBox.Show(this,"编辑器未响应。仍要关闭窗口吗？","可页",
+                MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;
         } catch (InvalidOperationException) { }
-        finally { pendingSave=null; }
+        finally { pendingSave=null; exitResponding=null; }
         if (IsDisposed) return;
-        if (!saved && MessageBox.Show(this,"未能确认最后一次保存。仍要关闭操作台吗？","可页",
-            MessageBoxButtons.YesNo,MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (!saved) return;
         canClose=true;
         BeginInvoke(new Action(Close));
     }

@@ -39,6 +39,21 @@ function transport(){
    return {code,...result}
   }
   const ca=await pair(ui,a,"Codex","课件审查"),cb=await pair(other,b,"DSH","另一窗口");
+  await ui.getByLabel("主题色",{exact:true}).fill("#8844cc");
+  for (const [label,scope] of [["统一本页主题色","page"],["统一所有幻灯片主题色","deck"]]) {
+    await ui.getByRole("button",{name:label,exact:true}).click();
+    await ui.waitForFunction(()=>document.getElementById("message").value.toLowerCase().includes("#8844cc"));
+    const message=await ui.locator("#message").inputValue();
+    assert.match(message,/#8844cc/i);
+    assert.deepEqual(await a.tool("session_receive",{credential:ca.credential,timeout:0}),{status:"timeout"});
+    await ui.getByRole("button",{name:"发送",exact:true}).click();
+    const item=await a.tool("session_receive",{credential:ca.credential,timeout:5});
+    assert.equal(item.message,message);assert.equal(item.context.scope||"page",scope);
+    assert.deepEqual(item.context.selection,[]);
+    await a.tool("session_ack",{credential:ca.credential,feedback_id:item.feedbackId});
+    await a.tool("session_reply",{credential:ca.credential,feedback_id:item.feedbackId,reply:"配色范围已确认"});
+  }
+  await ui.locator("#authoringScope").selectOption("page");
   await b.tool("session_pair",{code:ca.code,host:"WorkBuddy"},true);
   const waiting=a.tool("session_receive",{credential:ca.credential,timeout:12});
   assert.deepEqual((await a.call("ping")).result,{});

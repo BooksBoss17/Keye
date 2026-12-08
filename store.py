@@ -12,6 +12,7 @@ from deck import Conflict, apply_edits, asset_ids, check, uid, validate
 from authoring import scope_of
 import session_link
 import web_cache
+import document_history
 from equations import normalize, normalize_object
 
 
@@ -111,6 +112,7 @@ class Store:
             """)
             db.executescript(session_link.SCHEMA)
             db.executescript(web_cache.SCHEMA)
+            db.executescript(document_history.SCHEMA)
 
     @contextmanager
     def db(self):
@@ -123,14 +125,14 @@ class Store:
             db.close()
 
     def workspace_options(self, changes=None):
-        options = {"grid": True, "compact": False}
+        options = {"grid": True, "compact": False, "liveComponents": True}
         with self.db() as db:
             if changes is not None:
                 check(isinstance(changes, dict) and all(
                     k in options and type(v) is bool for k, v in changes.items()
                 ), "无效的工作区显示设置")
                 db.executemany("INSERT OR REPLACE INTO workspace_options VALUES (?,?)", changes.items())
-            for name, enabled in db.execute("SELECT name, enabled FROM workspace_options WHERE name IN ('grid','compact')"):
+            for name, enabled in db.execute("SELECT name, enabled FROM workspace_options WHERE name IN ('grid','compact','liveComponents')"):
                 if name in options:
                     options[name] = bool(enabled)
         return options
@@ -256,9 +258,11 @@ class Store:
 
     @staticmethod
     def log_change(db, key, action, detail=""):
-        db.execute("""INSERT INTO file_changes(title,action,detail)
+        event=db.execute("""INSERT INTO file_changes(title,action,detail)
             SELECT json_extract(v.body,'$.title'),?,? FROM decks d JOIN versions v
             ON v.deck=d.id AND v.revision=d.revision WHERE d.id=?""",(action,detail,key))
+        if event.rowcount:
+            db.execute("INSERT INTO document_event_ids VALUES(?,?)",(event.lastrowid,key))
 
     def file_changes(self):
         with self.db() as db:
@@ -426,11 +430,13 @@ class Store:
             meta = db.execute("SELECT * FROM decks WHERE id=?", (key,)).fetchone()
             check(meta, "幻灯片不存在")
             if opened:
+                document_history.baseline(db,key,meta["revision"])
                 db.execute("INSERT OR REPLACE INTO opened_decks(deck,opened_ms) VALUES(?,?)",
                            (key, time.time_ns() // 1_000_000))
             return {
                 "id": key,
                 "revision": meta["revision"],
+                "unsaved": document_history.status(db,key,meta["revision"]),
                 "canUndo": any(pair[1] > since for pair in json.loads(meta["undo"])),
                 "canRedo": self._can_redo(json.loads(meta["redo"]), since),
                 "deck": self.version(db, key, meta["revision"]),
