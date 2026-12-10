@@ -5,7 +5,7 @@ from zipfile import ZipFile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str((Path(__file__).resolve().parents[1])))
 from equations import NS, input_for_omml, normalize_object, office_math
 
 

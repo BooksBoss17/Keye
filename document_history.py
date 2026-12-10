@@ -6,6 +6,19 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS document_saves(
  deck TEXT PRIMARY KEY, revision INTEGER NOT NULL, saved_ms INTEGER NOT NULL DEFAULT 0,
  keep_count INTEGER NOT NULL DEFAULT 4, idle_hours REAL NOT NULL DEFAULT 6);
+CREATE TABLE IF NOT EXISTS library_retention(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ keep_count INTEGER NOT NULL CHECK(keep_count BETWEEN 1 AND 100),
+ idle_hours REAL NOT NULL CHECK(idle_hours BETWEEN 0.01 AND 8760));
+-- Prefer the most recently opened customized document on a legacy library's first upgrade.
+INSERT OR IGNORE INTO library_retention
+ SELECT 1,coalesce(old.keep_count,4),coalesce(old.idle_hours,6)
+ FROM (SELECT 1) LEFT JOIN document_saves old ON old.deck=(
+   SELECT s.deck FROM document_saves s JOIN decks d ON d.id=s.deck
+   LEFT JOIN opened_decks o ON o.deck=s.deck
+   WHERE s.keep_count!=4 OR s.idle_hours!=6
+   ORDER BY o.seq DESC,s.saved_ms DESC,s.rowid DESC LIMIT 1)
+ WHERE NOT EXISTS (SELECT 1 FROM library_retention);
 CREATE TABLE IF NOT EXISTS document_checkpoints(
  deck TEXT NOT NULL, revision INTEGER NOT NULL, saved_ms INTEGER NOT NULL, major INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(deck,revision));
@@ -50,11 +63,36 @@ def trim(db,key,count):
        (SELECT coalesce(max(revision),-1) FROM document_checkpoints WHERE deck=? AND major=1)
        ORDER BY revision DESC LIMIT -1 OFFSET ?)""",(key,key,key,count))
 
+def retention(db, changes=None):
+    current=dict(db.execute("SELECT keep_count AS count,idle_hours AS hours FROM library_retention WHERE singleton=1").fetchone())
+    if changes is None:
+        return current
+    count,hours=changes.get("count"),changes.get("hours")
+    check(type(count) is int and 1<=count<=100 and type(hours) in (int,float) and 0.01<=hours<=8760,
+          "普通版本数范围为 1–100，静置时长范围为 0.01–8760 小时")
+    if "expected" in changes and changes["expected"]!=current:
+        raise Conflict("其他窗口已更新版本规则，请重新打开设置后再应用")
+    db.execute("UPDATE library_retention SET keep_count=?,idle_hours=? WHERE singleton=1",(count,hours))
+    return {"count":count,"hours":hours}
+
+def library_settings(store, changes=None):
+    with store.db() as db:
+        if changes is not None:
+            db.execute("BEGIN IMMEDIATE")
+        return retention(db,changes)
+
 def policy(db,key):
     row=db.execute("SELECT * FROM document_saves WHERE deck=?",(key,)).fetchone()
-    check(row,"请先打开这份课件")
+    check(row,"请先打开这份幻灯片")
+    rules=retention(db)
+    changed=(row["keep_count"],row["idle_hours"])!=(rules["count"],rules["hours"])
+    if changed:
+        db.execute("UPDATE document_saves SET keep_count=?,idle_hours=? WHERE deck=?",(rules["count"],rules["hours"],key))
+        row=db.execute("SELECT * FROM document_saves WHERE deck=?",(key,)).fetchone()
     if row["saved_ms"] and now_ms()-row["saved_ms"]>=row["idle_hours"]*3600000:
         archive(db,row,True)
+    if changed:
+        trim(db,key,rules["count"])
     return row
 
 def saved(db,key,revision,*,explicit=True):
@@ -90,18 +128,13 @@ def action(store,key,op,**args):
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         meta=db.execute("SELECT revision FROM decks WHERE id=?",(key,)).fetchone()
-        check(meta,"课件不存在")
+        check(meta,"幻灯片不存在")
         current=meta[0]
         baseline(db,key,current)
-        row=policy(db,key)
         if op=="settings":
-            count,hours=args["count"],args["hours"]
-            check(type(count) is int and 1<=count<=100 and type(hours) in (int,float) and 0.01<=hours<=8760,
-                  "普通版本数范围为 1–100，静置时长范围为 0.01–8760 小时")
-            db.execute("UPDATE document_saves SET keep_count=?,idle_hours=? WHERE deck=?",(count,hours,key))
-            row=policy(db,key)
-            trim(db,key,count)
-        elif op=="archive-saved":
+            retention(db,args)
+        row=policy(db,key)
+        if op=="archive-saved":
             archive(db,row)
             return {}
         elif op in ("leave","discard","restore"):
@@ -130,7 +163,7 @@ def action(store,key,op,**args):
             else:
                 archive(db,row)
         else:
-            check(op=="list","未知版本操作")
+            check(op in ("list","settings"),"未知版本操作")
         versions=[dict(r) for r in db.execute("""SELECT revision,saved_ms,major FROM document_checkpoints
             WHERE deck=? ORDER BY revision DESC""",(key,))]
         changes=[dict(r) for r in db.execute("SELECT revision,actor FROM versions WHERE deck=? ORDER BY revision DESC LIMIT 20",(key,))]

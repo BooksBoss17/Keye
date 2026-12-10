@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/player.css" />
     <link rel="stylesheet" href="/editor.css" />
     <link rel="stylesheet" href="/file-changes.css" />
+    <link rel="stylesheet" href="/settings-screen.css" />
   </head>
   <body>
     <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -72,7 +73,7 @@
     </svg>
     <header class="appbar">
       <a class="brand" href="/" id="library" aria-label="返回主页" title="返回主页"
-        ><img class="mark" src="/studio-mark.png" alt="" /><span
+        ><img class="mark" src="/studio-symbol.png" alt="" /><span
           >可页</span
         ></a
       >
@@ -80,7 +81,7 @@
         <button id="returnHome" class="quick" aria-label="返回主页" title="返回主页">
           <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
             <path d="m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9"/>
-          </svg><span>返回主页</span>
+          </svg>
         </button>
         <button
           id="open"
@@ -90,7 +91,7 @@
         >
           <svg class="ui-icon" aria-hidden="true">
             <use href="#i-open"></use></svg
-          ><span>打开</span></button
+          ></button
         ><button
           id="save"
           class="quick"
@@ -99,9 +100,9 @@
         >
           <svg class="ui-icon" aria-hidden="true">
             <use href="#i-save"></use></svg
-          ><span>保存</span></button
+          ></button
         ><button id="saveAs" class="quick" aria-label="另存为" title="另存为并编辑新副本（Ctrl+Shift+S）">
-          <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 20H4V3h13l3 3v5M8 3v6h8V3M13 20l1-4 6-6 3 3-6 6z"/></svg><span>另存为</span></button
+          <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 20H4V3h13l3 3v5M8 3v6h8V3M13 20l1-4 6-6 3 3-6 6z"/></svg></button
         ><button
           id="undo"
           class="quick icon-only"
@@ -134,7 +135,7 @@
         <button class="quick" popovertarget="fileChanges" aria-label="文件变动" title="文件变动（Ctrl+J）">
           <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.5 7M3 4v6h6M12 7v6l3 2"/></svg><span>文件变动</span>
         </button>
-        <button id="settings" class="quick" aria-label="设置" title="设置">
+        <button id="settings" class="quick" aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="editorSettings" disabled>
           <svg class="ui-icon" aria-hidden="true">
             <use href="#i-settings"></use></svg
           ><span>设置</span></button
@@ -169,7 +170,9 @@
       </div>
     </header>
     <div id="workspace">
-      <aside class="rail" aria-label="幻灯片导航">
+      <aside id="slideRail" class="rail" aria-label="幻灯片导航">
+        <div id="railGrip" class="side-grip" role="separator" tabindex="0" aria-orientation="vertical"
+             aria-controls="slideRail" aria-label="调整缩略图栏宽度" title="拖动调整缩略图栏宽度，双击恢复默认"></div>
         <div class="rail-head">
           <b>幻灯片</b>
           <div class="grow"></div>
@@ -179,6 +182,11 @@
           </button>
         </div>
         <div id="thumbs"></div>
+        <div id="thumbMenu" popover="auto" role="menu" aria-label="幻灯片操作">
+          <button type="button" role="menuitem" data-page-action="new"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18H3V4h18v7m-3 2v8m-4-4h8"/></svg>新建幻灯片</button>
+          <button type="button" role="menuitem" data-page-action="copy"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7V3h14v12h-3"/><rect x="3" y="8" width="14" height="12" rx="1.5"/></svg>复制幻灯片</button>
+          <button type="button" role="menuitem" data-page-action="delete"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>删除幻灯片</button>
+        </div>
         <footer>
           <button id="pageup" title="上移当前页">↑</button
           ><button id="pagedown" title="下移当前页">↓</button
@@ -292,7 +300,7 @@
           <div class="canvas-label">
             <span id="pagepos"></span><span id="pagelabel"></span>
           </div>
-          <div id="holder"><div id="canvas"></div></div>
+          <div id="holder"><div id="canvasSpace"><div id="canvas"></div></div></div>
         </div>
         <section id="dock" class="lower" aria-label="协作与备注">
           <div
@@ -368,10 +376,23 @@
         </section>
         <div class="status">
           <span id="dimensions"></span><span id="selectionStatus"></span
-          ><span id="zoom"></span>
+          >
+          <div class="canvas-zoom" role="group" aria-label="画布缩放">
+            <select id="zoom" aria-label="画布缩放比例" title="缩放比例与适应窗口">
+              <option value="fit">适应窗口</option>
+              <option value="25">25%</option><option value="50">50%</option><option value="75">75%</option>
+              <option value="100">100%</option><option value="125">125%</option><option value="150">150%</option>
+              <option value="200">200%</option><option value="300">300%</option><option value="400">400%</option>
+            </select>
+            <button id="zoomOut" type="button" aria-label="缩小画布" title="缩小画布">−</button>
+            <input id="zoomSlider" type="range" min="10" max="400" step="1" aria-label="画布缩放滑块" />
+            <button id="zoomIn" type="button" aria-label="放大画布" title="放大画布">＋</button>
+          </div>
         </div>
       </section>
       <aside id="inspector" class="panel" aria-label="编辑工具">
+        <div id="panelGrip" class="side-grip" role="separator" tabindex="0" aria-orientation="vertical"
+             aria-controls="inspector" aria-label="调整右侧工具栏宽度" title="拖动调整工具栏宽度，双击恢复默认"></div>
         <div class="panel-tabs" aria-label="对象与页面工具">
           <button data-inspector="design" id="propertiesTab">
             <svg class="ui-icon" aria-hidden="true">
@@ -394,6 +415,36 @@
       </aside>
     </div>
     <div id="toast" role="status" hidden></div>
+    <dialog id="editorSettings" class="prefs">
+      <section data-page="canvas" data-title="画布与布局" data-scope="所有幻灯片文件">
+        <h3>画布显示</h3>
+        <div class="prefs-card"><label class="prefs-row">显示画布网格<input id="prefGrid" type="checkbox" /></label></div>
+        <h3>面板布局</h3>
+        <div class="prefs-card"><div class="prefs-row"><span>左右侧栏及底栏</span><button class="prefs-action" id="resetEditorLayout">恢复默认布局</button></div></div>
+        <p class="prefs-note">默认布局会恢复两侧宽度和底栏高度，并展开底栏。</p>
+        <p id="canvasPrefStatus" role="status"></p>
+      </section>
+      <section data-page="animation" data-title="动画与放映" data-scope="所有幻灯片文件">
+        <h3>编辑时预览</h3>
+        <div class="prefs-card"><label class="prefs-row">互动动画预览<select id="prefLive"><option value="live">编辑时可交互</option><option value="poster">编辑时只显示图片</option></select></label></div>
+        <p class="prefs-note">右击画布上的互动动画也可以更改此项。单页切换效果和时长可在「设计 → 幻灯片切换」调整。</p>
+        <p id="animationPrefStatus" role="status"></p>
+      </section>
+      <section data-page="versions" data-title="保存与版本" data-scope="所有幻灯片文件">
+        <div id="libraryRetention"></div>
+        <h3>当前文件历史</h3><div class="prefs-card"><div class="prefs-row"><span id="versionDeck"></span><button class="prefs-action" id="prefHistory">查看当前文件历史</button></div></div>
+      </section>
+      <section data-page="agent" data-title="协作与模型" data-scope="当前幻灯片文件">
+        <p class="prefs-file" id="modelDeck"></p><h3>连接状态</h3>
+        <div class="prefs-card">
+          <div class="prefs-row"><span>Agent 会话</span><strong id="prefAgentState"></strong></div>
+          <div class="prefs-row"><span>API 模型</span><strong id="prefModelState"></strong></div>
+          <div class="prefs-row"><button id="prefConnection" class="prefs-action">管理连接</button></div>
+        </div>
+        <p id="agentPrefStatus" role="status"></p>
+      </section>
+      <section data-page="keys" data-title="快捷键"><div id="shortcutGroups"></div></section>
+    </dialog>
     <dialog id="dialog">
       <div class="dialog-head">
         <h2 id="dtitle"></h2>
@@ -422,6 +473,9 @@
     <script src="/workspace.js"></script>
     <script src="/session-dock.js"></script>
     <script src="/editor-preview.js"></script>
+    <script src="/editor-layout.js"></script>
+    <script src="/settings-screen.js"></script>
+    <script src="/model-profiles.js"></script>
     <script src="/editor.js"></script>
   </body>
 </html>

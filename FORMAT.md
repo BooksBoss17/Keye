@@ -2,7 +2,7 @@
 
 `.htmlppt` 与 `.html` 共用同一种 UTF-8 单文件 HTML 结构。安装版可关联 `.htmlppt`，浏览器离线放映可使用 `.html` 后缀。
 
-HTML 以 application/json 脚本 classpage-data 保存 deck 和 assets。标题、原始文本、演讲备注和主序列在此处可直接提取。编辑器只解析该数据，导入现有 HTML 时不会运行其中的脚本。已发布的静态课件可通过对应图片目录迁移。
+HTML 以 application/json 脚本 classpage-data 保存 deck 和 assets。标题、原始文本、演讲备注和主序列在此处可直接提取。编辑器只解析该数据，导入现有 HTML 时不会运行其中的脚本。已发布的静态幻灯片可通过对应图片目录迁移。
 
 ## 页面与对象
 
@@ -22,7 +22,7 @@ steps 数组元素包含 target、effect、trigger、duration 和 delay。click 
 
 ```json
 {
-  "id": "课件ID",
+  "id": "幻灯片ID",
   "command": {
     "op": "edit",
     "base": 12,
@@ -38,7 +38,7 @@ steps 数组元素包含 target、effect、trigger、duration 和 delay。click 
 }
 ```
 
-路径按 ID 定位；数组整体替换。添加元素时一并更新层序；删除元素时一并移除动画引用。服务端对整组操作做文档及资源校验。基础版本落后时，若命令涉及的属性仍与该版本一致，可以合并；冲突则整组退回。回复与编辑在同一事务中提交。撤销重做按课件编辑历史恢复状态，反馈记录长期保存。不同使用者在同一受信任本机工作区进行协作。
+路径按 ID 定位；数组整体替换。添加元素时一并更新层序；删除元素时一并移除动画引用。服务端对整组操作做文档及资源校验。基础版本落后时，若命令涉及的属性仍与该版本一致，可以合并；冲突则整组退回。回复与编辑在同一事务中提交。撤销重做按幻灯片编辑历史恢复状态，反馈记录长期保存。不同使用者在同一受信任本机工作区进行协作。
 
 ## 动画与互动组件
 
@@ -46,9 +46,9 @@ Agent 创作的公式以 Office Math XML 为源。原生对象使用 `type: "for
 
 创作指引适用于客户端发起的任务，沿用现行 HTMLPPT 文件格式。新建文稿返回 `authoring.canvas`、创作指引及结构示例。`studio_inspect` 返回实际画布尺寸。编辑器留言的 `context.scope` 缺省为 `page`，`scene` 使用同样的页面边界，`deck` 允许按文稿内路径安排多页。绑定会话通过 `studio_session_receive` 读取冻结的范围、画布和选区，再通过原留言回执提交修改。
 
-用 `studio_catalog` 查询新课件可选的教学效果 ID，编辑器与 Agent 共用这份清单。导入的既有效果 ID、轨迹、触发与计时继续按原记录回放。单文件 HTML 的播放目录仅随文稿收录实际使用的效果与切换。参数 `section` 支持 `effects`、`transitions`、`templates`。查询模板时增加 `name` 可取得源码、默认参数、封面资源 ID 和动作名称。在当前工作区创建对象时，补齐位置、宽高及通用样式字段，并将对象 ID 加入页面的 `order`。参数或源码修改沿用 `studio_edit` 的版本与字段冲突检查。
+用 `studio_catalog` 查询新幻灯片可选的动画效果 ID，编辑器与 Agent 共用这份清单。导入的既有效果 ID、轨迹、触发与计时继续按原记录回放。单文件 HTML 的播放目录仅随文稿收录实际使用的效果与切换。参数 `section` 支持 `effects`、`transitions`、`templates`。查询模板时增加 `name` 可取得源码、默认参数、封面资源 ID 和动作名称。在当前工作区创建对象时，补齐位置、宽高及通用样式字段，并将对象 ID 加入页面的 `order`。参数或源码修改沿用 `studio_edit` 的版本与字段冲突检查。
 
-互动对象的 `type` 为 `component`，`html` 为自包含 HTML 字符串。可使用 SVG、Canvas、WebGL 和内嵌 JavaScript。`parameters` 保存数字、布尔值或文本，`actions` 保存组件实现的动作名。编辑态可选用 `poster` 指向本工作区已有图片素材。放映实例使用独立来源的沙箱 iframe，初始参数位于 `window.studioParams`。组件通过监听 `message` 处理 `event.source === parent`、`event.data.type === "studio-action"` 的消息，动作名在 `event.data.action`。同页前进保留实例，回退重建实例并重放此前的控制动作，离页释放实例。播放和快照时会运行组件代码，适合老师及协作 Agent 自建的自包含小程序。
+互动对象的 `type` 为 `component`，`html` 为自包含 HTML 字符串。可使用 SVG、Canvas、WebGL 和内嵌 JavaScript。`parameters` 保存数字、布尔值或文本，`actions` 保存组件实现的动作名。编辑态可选用 `poster` 指向本工作区已有图片素材。放映实例使用独立来源的沙箱 iframe，初始参数位于 `window.studioParams`。组件通过监听 `message` 处理 `event.source === parent`、`event.data.type === "studio-action"` 的消息，动作名在 `event.data.action`。同页前进保留实例，回退重建实例并重放此前的控制动作，离页释放实例。播放和快照时会运行组件代码，适合用户或协作 Agent 创建的自包含交互组件。
 
 时间线动作举例：
 

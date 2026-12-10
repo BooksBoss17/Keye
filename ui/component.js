@@ -79,12 +79,22 @@ const StudioComponent = (() => {
 
   const channels = new WeakMap();
   const loadingPages = new WeakSet();
+  function editorZoomEvents() {
+    addEventListener("wheel", event => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      parent.postMessage({type:"keye-editor-component", op:"zoom", delta:event.deltaY, mode:event.deltaMode,
+        x:event.clientX / innerWidth, y:event.clientY / innerHeight}, "*");
+    }, {capture:true, passive:false});
+  }
   async function loadWebPage(frame, url, presenting, scope) {
     if(loadingPages.has(frame))return;
     loadingPages.add(frame);
     const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
     const bridge = presenting ? "<script>" + frameArrows +
-      "addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]'))parent.postMessage({type:'studio-web-exit'},'*')});<\/script>" : "";
+      "addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]'))parent.postMessage({type:'studio-web-exit'},'*')});<\/script>" :
+      frame.inert ? "" : "<script>("+editorZoomEvents.toString()+")();<\/script>";
     try {
       const response = await fetch(url);
       if (!response.ok) throw Error("无法读取网页");
@@ -159,7 +169,7 @@ const StudioComponent = (() => {
       "window.studioParams=" +
       params +
       ";addEventListener('message',e=>{if(e.source===parent&&e.data?.type==='studio-action')dispatchEvent(new CustomEvent('studio-action',{detail:e.data.action}))});" +
-      wheelBridge + (editing ? ";("+editorFrameEvents.toString()+")();" : "");
+      wheelBridge + (editing ? ";("+editorZoomEvents.toString()+")();("+editorFrameEvents.toString()+")();" : "");
     frame.srcdoc =
       '<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="' +
       policy +

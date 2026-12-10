@@ -140,6 +140,14 @@ const EditorPreview = (() => {
     if(m?.type!=="keye-editor-component" || !S || stopPlay || reference ||
        !Number.isFinite(m.x)||!Number.isFinite(m.y))return;
     const canvas=$("canvas");
+    if (m.op === "zoom") {
+      const frame = [...canvas.querySelectorAll("iframe.component-frame,iframe.web-page-frame")]
+        .find(f => f.contentWindow === event.source);
+      if (!frame || document.querySelector("dialog[open]")) return;
+      const rect = frame.getBoundingClientRect();
+      EditorLayout.wheelZoom(m.delta, m.mode, rect.left + rect.width * m.x, rect.top + rect.height * m.y);
+      return;
+    }
     const frame=[...canvas.querySelectorAll("iframe.component-frame")].find(f=>f.contentWindow===event.source);
     if(!frame)return;
     const id=frame.closest(".layer").dataset.object,o=obj(id);

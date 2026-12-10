@@ -1,0 +1,97 @@
+"use strict";
+// Shared modal layout; each host supplies only its own categories and controls.
+const SettingsScreen = (() => {
+  const glyphs = {
+    library:"M3 4h4v16H3zm7 0h3v16h-3zm5 2 4-1 3 14-4 1z",
+    cache:"M4 6c0-4 16-4 16 0s-16 4-16 0Zm0 0v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0",
+    about:"M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 9v6m0-10v.3",
+    canvas:"M3 4h18v16H3zM7 4v16m0-4h14",
+    animation:"M3 5h18v14H3zM10 9l5 3-5 3z",
+    versions:"M3 11a9 9 0 1 1 2 7M3 4v7h7m3-4v6l4 2",
+    agent:"M4 4h16v12H9l-5 4zM8 9h8m-8 3h5",
+    keys:"M2 6h20v13H2zM6 10h1m3 0h1m3 0h1m3 0h.2M7 15h10",
+  };
+  function create(dialog, title, onSelect) {
+    const el=(tag,cls,text)=>{const n=document.createElement(tag);n.className=cls;if(text)n.textContent=text;return n;};
+    const sidebar=el("aside","prefs-sidebar"),nav=el("div","prefs-nav"),main=el("div","prefs-main");
+    nav.setAttribute("role","tablist");nav.setAttribute("aria-orientation","vertical");nav.setAttribute("aria-label",title+"分类");
+    sidebar.append(el("div","prefs-title",title),nav);
+    const close=el("button","prefs-close","×");close.type="button";close.setAttribute("aria-label","关闭"+title);
+    close.onclick=()=>dialog.close();
+    const entries=[...dialog.querySelectorAll(":scope > [data-page]")].map(pane=>{
+      const key=pane.dataset.page, label=pane.dataset.title, tab=el("button","prefs-tab");
+      tab.type="button";tab.id=dialog.id+"-tab-"+key;pane.id=dialog.id+"-page-"+key;
+      tab.setAttribute("role","tab"); tab.setAttribute("aria-controls",pane.id);
+      pane.setAttribute("role","tabpanel");pane.setAttribute("aria-labelledby",tab.id);pane.tabIndex=0;
+      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");
+      const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",glyphs[key]);svg.append(path);
+      tab.append(svg,document.createTextNode(label));nav.append(tab);
+      const head=el("div","prefs-page-heading");head.append(el("h2","",label));
+      if(pane.dataset.scope)head.append(el("span","prefs-scope",pane.dataset.scope));
+      pane.prepend(head);main.append(pane);return {key,tab,pane};
+    });
+    dialog.replaceChildren(sidebar,main,close);dialog.setAttribute("aria-label",title);
+    function select(key){
+      for(const entry of entries){
+        const active=entry.key===key;
+        entry.tab.tabIndex=active?0:-1;entry.tab.setAttribute("aria-selected",String(active));entry.pane.hidden=!active;
+      }
+      main.scrollTop=0;onSelect?.(key);
+    }
+    entries.forEach(({key,tab},index)=>{
+      tab.onclick=()=>select(key);
+      tab.onkeydown=e=>{
+        const n=entries.length;
+        const next={ArrowDown:(index+1)%n,ArrowUp:(index+n-1)%n,Home:0,End:n-1}[e.key];
+        if(next===undefined)return;
+        e.preventDefault();e.stopPropagation();select(entries[next].key);entries[next].tab.focus();
+      };
+    });
+    return {open(key=entries[0].key){
+      if(!dialog.open)dialog.showModal();
+      select(key);entries.find(e=>e.key===key).tab.focus();
+    }};
+  }
+  // Both settings windows edit the same database record. Keep unsent input while switching categories.
+  function retention(root) {
+    root.innerHTML = `<h3>版本回滚 <button type="button" class="rollback-help" aria-label="版本回滚说明" aria-describedby="prefVersionHelp">?</button><span id="prefVersionHelp" class="rollback-tip">退出时保留最近一次保存的版本。静置达到设定时长后，该版本成为大版本，下一段重新计数。每份文件独立保留历史。</span></h3>
+      <form class="prefs-card">
+        <label class="prefs-row">每段保留普通版本数<input id="prefVersionCount" name="count" type="number" required min="1" max="100" step="1"></label>
+        <label class="prefs-row">成为大版本的静置时间（小时）<input id="prefMajorHours" name="hours" type="number" required min="0.01" max="8760" step="any"></label>
+        <div class="prefs-row"><button class="prefs-action primary" id="prefVersionApply" type="submit">应用到所有幻灯片</button></div>
+      </form>
+      <p class="prefs-note">规则适用于本机库中已有和新建的幻灯片。各文件下次保存或检查历史时整理普通版本，已保留的大版本继续保留。</p>
+      <p role="status"></p>`;
+    const form=root.querySelector("form"), count=form.elements.namedItem("count"), hours=form.elements.namedItem("hours"), status=root.querySelector("[role=status]");
+    let generation=0, loaded=false, previous=null;
+    function disable(value){for(const c of form.elements)c.disabled=value;}
+    function reset(){
+      generation++; loaded=false; previous=null;
+      count.value=""; hours.value=""; status.textContent=""; disable(true);
+    }
+    async function load(){
+      if(loaded)return;
+      const token=generation; loaded=true; status.textContent="正在读取全库规则…";
+      try {
+        const rules=await api("/api/library-retention");
+        if(token!==generation)return;
+        previous=rules;count.value=rules.count;hours.value=rules.hours;disable(false);status.textContent="";
+      } catch(error){if(token===generation){loaded=false;status.textContent=error.message;}}
+    }
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(!previous||!form.reportValidity())return;
+      const token=generation, changes={count:count.valueAsNumber,hours:hours.valueAsNumber,expected:previous};
+      disable(true);
+      try {
+        const rules=await api("/api/library-retention",changes);
+        if(token===generation){previous=rules;status.textContent="已应用到所有幻灯片";}
+      } catch(error){if(token===generation)status.textContent=error.message;}
+      finally{if(token===generation)disable(false);}
+    };
+    reset();
+    return {load,reset};
+  }
+  return {create,retention};
+})();

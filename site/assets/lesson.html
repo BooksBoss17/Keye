@@ -1,4 +1,4 @@
-<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>课件</title><style>* {
+<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>互动幻灯片示例</title><style>* {
   box-sizing: border-box;
 }
 body {
@@ -2261,7 +2261,7 @@ window.Classpage = (() => {
     let dispose;
     function start() {
       dispose = play(pack.deck, id=>pack.assets[id],stage,controls,{
-        inkQuestion:"保存笔迹并下载一份带批注的 HTML 课件吗？",
+        inkQuestion:"保存笔迹并下载一份带批注的 HTML 幻灯片吗？",
         saveInk(edits) {
           const updated = {...pack, deck:structuredClone(pack.deck)};
           for (const edit of edits) {
@@ -2280,7 +2280,7 @@ window.Classpage = (() => {
           doc.querySelector("#classpage-data").textContent = payload;
           const url = URL.createObjectURL(new Blob(["<!doctype html>",doc.outerHTML],{type:"text/html;charset=utf-8"}));
           const a = document.createElement("a");
-          a.href = url; a.download = (document.title || "课件") + "-批注.html"; a.click();
+          a.href = url; a.download = (document.title || "幻灯片") + "-批注.html"; a.click();
           setTimeout(()=>URL.revokeObjectURL(url),60000);
           pack.deck = updated.deck;
         },

@@ -13,6 +13,8 @@ from authoring import scope_of
 import session_link
 import web_cache
 import document_history
+import workspace_connections
+import model_profiles
 from equations import normalize, normalize_object
 
 
@@ -113,6 +115,8 @@ class Store:
             db.executescript(session_link.SCHEMA)
             db.executescript(web_cache.SCHEMA)
             db.executescript(document_history.SCHEMA)
+            db.executescript(workspace_connections.SCHEMA)
+            db.executescript(model_profiles.SCHEMA)
 
     @contextmanager
     def db(self):
@@ -126,15 +130,19 @@ class Store:
 
     def workspace_options(self, changes=None):
         options = {"grid": True, "compact": False, "liveComponents": True}
+        widths = {"railWidth", "panelWidth"}
         with self.db() as db:
             if changes is not None:
                 check(isinstance(changes, dict) and all(
-                    k in options and type(v) is bool for k, v in changes.items()
+                    (k in options and type(v) is bool) or
+                    (k in widths and type(v) is int and 0 <= v <= 1000) for k, v in changes.items()
                 ), "无效的工作区显示设置")
                 db.executemany("INSERT OR REPLACE INTO workspace_options VALUES (?,?)", changes.items())
-            for name, enabled in db.execute("SELECT name, enabled FROM workspace_options WHERE name IN ('grid','compact','liveComponents')"):
+            for name, enabled in db.execute("SELECT name, enabled FROM workspace_options"):
                 if name in options:
                     options[name] = bool(enabled)
+                elif name in widths and type(enabled) is int and 0 < enabled <= 1000:
+                    options[name] = enabled
         return options
 
     def asset(self, mime, content):
@@ -543,6 +551,15 @@ class Store:
                         raise Conflict("此对话框的连接已变更，请确认接收会话后再发送")
                 ctx = cmd["context"]
                 scope_of(ctx)
+                attachments=ctx.get("imageAttachments",[])
+                check(isinstance(attachments,list) and len(attachments)<=64, "单条反馈最多附加 64 张图片")
+                total=0
+                for aid in attachments:
+                    check(isinstance(aid,str) and len(aid)==64, "图片附件无效")
+                    asset=db.execute("SELECT mime,length(content) FROM assets WHERE id=?",(aid,)).fetchone()
+                    check(asset and asset[0] in {"image/png","image/jpeg","image/webp","image/gif"}, "图片附件不存在")
+                    total+=asset[1]
+                check(total<=32*1024*1024,"图片附件合计超过 32 MB")
                 page = self.version(db, key, base)["slides"].get(ctx["slide"])
                 check(
                     page

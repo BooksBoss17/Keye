@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 from unittest.mock import patch
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0,str((Path(__file__).resolve().parents[1])))
 from deck import blank
 from portable import offline
 from save_as import save_working_file

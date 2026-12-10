@@ -384,7 +384,10 @@ def offline_pack(pack, copy_id=None):
     )
     return (
         "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>幻灯片</title>"
-        + marker + "<style>"
+        + marker
+        + "<link rel='icon' type='image/png' href='data:image/png;base64,"
+        + base64.b64encode((ui / "studio-mark.png").read_bytes()).decode("ascii")
+        + "'><style>"
         + (ui / "player.css").read_text("utf8")
         + "</style><main id='stage'></main><nav id='controls'></nav>"
         + "<script type='application/json' id='classpage-data'>"

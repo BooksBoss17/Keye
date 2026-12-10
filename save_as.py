@@ -103,7 +103,7 @@ def open_working_file(store, deck, path, digest, fingerprint):
                 bind_working_file(db,key,path,digest,base,fingerprint)
                 return key
             if previous != current:
-                raise Conflict("课件库和原文件都有新修改。请从主页打开库内版本，另存为后再处理原文件。")
+                raise Conflict("幻灯片库和原文件都有新修改。请从主页打开库内版本，另存为后再处理原文件。")
             undo = json.loads(meta["undo"]) + [[revision,revision+1]]
             revision += 1
             db.execute("INSERT INTO versions VALUES(?,?,?,?)",(key,revision,dump(deck),"重新打开原文件"))
@@ -121,7 +121,7 @@ def refresh_working_file(store,key):
         try:
             digest = _digest(path)
             if digest is None:
-                return "原文件已移动或删除，当前打开的是课件库中的版本"
+                return "原文件已移动或删除，当前打开的是幻灯片库中的版本"
             if digest != row["digest"]:
                 from portable import read_html
                 raw = path.read_bytes()

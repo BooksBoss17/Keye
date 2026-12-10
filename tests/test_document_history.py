@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deck import Conflict, blank, uid
-from document_history import action, cache_files
+from document_history import action, cache_files, library_settings
 from save_as import save_working_file
 from store import Store
 from web_cache import apply as cache_write
@@ -58,6 +58,50 @@ class HistoryTest(unittest.TestCase):
         self.clock+=7*3600000
         self.save_close("新稿")
         self.assertTrue(self.close()["versions"][-1]["major"])
+
+    def test_library_policy_across_windows_and_new_documents(self):
+        self.save_close("永久版本")
+        self.clock+=6*3600000
+        self.close()
+        for n in range(4):
+            self.save_close(str(n))
+        peer=Store(self.store.path)
+        other=peer.create(blank("另一个文件"))
+        defaults=library_settings(peer)
+        self.assertEqual(defaults,{"count":4,"hours":6})
+        settings={"count":2,"hours":12}
+        library_settings(peer,dict(settings,expected=defaults))
+        for changes in ({"count":0,"hours":12},{"count":2,"hours":float("nan")},{"count":2,"hours":True}):
+            with self.assertRaises(ValueError):
+                library_settings(self.store,changes)
+        with self.assertRaises(Conflict):
+            library_settings(self.store,{"count":1,"hours":1,"expected":defaults})
+        self.assertEqual(library_settings(self.store),settings)
+        self.assertEqual([v["revision"] for v in self.close()["versions"]],[5,4,1])
+        self.assertTrue(self.close()["versions"][-1]["major"])
+        for key in (other,peer.create(blank("新建文件"))):
+            state=action(peer,key,"list")
+            self.assertEqual((state["count"],state["hours"],state["versions"]),(2,12,[]))
+
+    def test_legacy_customized_rules_migrate_once_without_pruning_on_upgrade(self):
+        newer=self.store.create(blank("自定义过"))
+        recent=self.store.create(blank("仍用默认值"))
+        for key in (self.key,newer,recent):
+            self.store.state(key,opened=True)
+            action(self.store,key,"list")
+        for i in range(4):
+            self.save_close(str(i))
+        with self.store.db() as db:
+            db.execute("UPDATE document_saves SET keep_count=3 WHERE deck=?",(self.key,))
+            db.execute("UPDATE document_saves SET keep_count=1,idle_hours=24 WHERE deck=?",(newer,))
+            db.execute("DROP TABLE library_retention")
+        peer=Store(self.store.path)
+        self.assertEqual(library_settings(peer),{"count":1,"hours":24})
+        with peer.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM document_checkpoints WHERE deck=?",(self.key,)).fetchone()[0],4)
+        self.assertEqual([r["revision"] for r in self.close()["versions"]],[4])
+        library_settings(peer,{"count":4,"hours":6})
+        self.assertEqual(library_settings(Store(self.store.path)),{"count":4,"hours":6})
 
     def test_same_content_save_resets_idle_clock_without_new_version(self):
         rev=self.save_close("保持")

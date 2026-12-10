@@ -14,9 +14,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
 import secrets
+import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 import webbrowser
 
@@ -27,6 +30,8 @@ from portable import ROOT, export_suffix, filename, import_ppt, offline, read_ht
 from store import Store, dump
 import session_link
 import web_cache
+import workspace_connections
+import model_profiles
 import codex_notify
 from motion import CATALOG, player_script, templates
 
@@ -247,6 +252,23 @@ class WorkspaceHTTPServer(ThreadingHTTPServer):
     # Chromium may open several connections at once for covers and the next editor page.
     request_queue_size = 64
 
+    def service_actions(self):
+        if not self.worker_model or time.monotonic()<self.next_presence:
+            return
+        with self.worker_lock:
+            if not self.worker_model:
+                return
+            model=self.worker_model if self.worker and self.worker.is_alive() else ""
+            try:
+                workspace_connections.publish(self.store,self.instance,self.worker_deck,model,heartbeat=True)
+            except sqlite3.OperationalError:
+                self.next_presence=time.monotonic()+1
+                return
+            self.worker_model=model
+            if not model:
+                self.worker_deck=None
+            self.next_presence=time.monotonic()+workspace_connections.RENEW_SECONDS
+
 
 class HTTP(BaseHTTPRequestHandler):
     server_version = "Classpage/1"
@@ -282,6 +304,10 @@ class HTTP(BaseHTTPRequestHandler):
             "/",
             "/editor.js",
             "/editor-preview.js",
+            "/editor-layout.js",
+            "/settings-screen.js",
+            "/model-profiles.js",
+            "/settings-screen.css",
             "/effect-icons.js",
             "/effect-gallery.js",
             "/editor.css",
@@ -290,12 +316,15 @@ class HTTP(BaseHTTPRequestHandler):
             "/workspace.js",
             "/file-changes.css",
             "/session-dock.js",
+            "/agent-guide.json",
+            "/agent-guide.html",
             "/web-storage.js",
             "/player.js",
             "/player.css",
             "/show.html",
             "/show.js",
             "/studio-mark.png",
+            "/studio-symbol.png",
         }:
             if path == "/":
                 requested = parse_qs(urlsplit(self.path).query).get("deck")
@@ -309,12 +338,35 @@ class HTTP(BaseHTTPRequestHandler):
                     ".html": "text/html; charset=utf-8",
                     ".css": "text/css; charset=utf-8",
                     ".js": "text/javascript; charset=utf-8",
+                    ".json": "application/json; charset=utf-8",
                     ".png": "image/png",
                 }[p.suffix],
             )
             return
         # The opaque child has no access to the editor cookie. Its short-lived
         # capability authorizes only this page's cache, never an editor operation.
+        guide_route=re.fullmatch(r"/api/onboarding/(workbuddy|dsh|codex)",path)
+        if write and guide_route:
+            host=guide_route[1]
+            length=int(self.headers.get("Content-Length","0"))
+            if not 0<length<=512 or self.headers.get("Origin") not in (None,"http://"+addr):
+                self.send(403,{"error":"引导请求无效"})
+                return
+            body=json.loads(self.rfile.read(length))
+            ticket=body.get("ticket") if isinstance(body,dict) else None
+            if not isinstance(ticket,str) or not hmac.compare_digest(self.guide_ticket(host),ticket):
+                self.send(403,{"error":"引导授权无效"})
+                return
+            exe=self.guide_executable()
+            check(exe,"此编辑器请使用网页版引导")
+            with self.server.guide_lock:
+                now=time.monotonic()
+                if now-self.server.last_guide.get(host,-10)>=0.8:
+                    subprocess.Popen([str(exe),"--guide",host],cwd=exe.parent,stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    self.server.last_guide[host]=now
+            self.send(200,{"opened":True})
+            return
         cache_route=web_cache.ROUTE.fullmatch(path) if write else None
         if cache_route:
             scope=cache_route.groups()[:3]
@@ -375,8 +427,19 @@ class HTTP(BaseHTTPRequestHandler):
                 )
                 return
             args = json.loads(data or b"{}")
+            if path == "/api/model-profiles":
+                self.send(200,model_profiles.change(store,args))
+                return
+            if path == "/api/open-project-site":
+                check(self.server.save_secret is not None, "仅桌面程序需要此入口")
+                check(webbrowser.open("https://github.com/BooksBoss17/Keye"), "未能打开系统浏览器")
+                self.send(200,{"opened":True})
+                return
             if path == "/api/document-history":
                 self.send(200,document_history.action(store,**args))
+                return
+            if path == "/api/library-retention":
+                self.send(200,document_history.library_settings(store,args))
                 return
             if path == "/api/cache-files":
                 self.send(200,document_history.cache_files(store,args.get("clear")))
@@ -455,7 +518,10 @@ class HTTP(BaseHTTPRequestHandler):
                 installed=Path(__file__).resolve().parent.parent/"setup/agents.py"
                 normal_home=Path(os.environ.get("LOCALAPPDATA",Path.home()))/"ClasspageStudio"
                 available=bool(self.server.save_secret and installed.is_file() and store.path.parent.resolve()==normal_home.resolve())
-                self.send(200,{"config":config,"canConfigure":available} if args.get("details") else config)
+                guide_exe=self.guide_executable()
+                self.send(200,{"config":config,"canConfigure":available,
+                          "guideExe":str(guide_exe) if guide_exe else None,
+                          "guideTickets":{host:self.guide_ticket(host) for host in ("workbuddy","dsh","codex")} if guide_exe else {}} if args.get("details") else config)
                 return
             if path == "/api/workspace-options":
                 self.send(200, store.workspace_options(args))
@@ -488,50 +554,45 @@ class HTTP(BaseHTTPRequestHandler):
             if path == "/api/agent":
                 with self.server.worker_lock:
                     if not args.get("enabled"):
+                        workspace_connections.publish(store,self.server.instance,None,None)
                         if self.server.worker_stop:
                             self.server.worker_stop.set()
                         self.server.worker_model = ""
+                        self.server.worker_deck = None
                     else:
-                        check(
-                            not self.server.worker or not self.server.worker.is_alive(),
-                            "已有模型正在处理，请等待当前调用结束",
-                        )
-                        endpoint = urlsplit(args["endpoint"])
-                        check(
-                            (
-                                endpoint.scheme == "https"
-                                or (
-                                    endpoint.scheme == "http"
-                                    and endpoint.hostname
-                                    in {"localhost", "127.0.0.1", "::1"}
-                                )
-                            )
-                            and endpoint.hostname
-                            and not endpoint.username
-                            and not endpoint.password,
-                            "请使用 HTTPS 或本机模型地址",
-                        )
-                        check(
-                            isinstance(args["model"], str) and args["model"].strip(),
-                            "缺少模型名",
-                        )
+                        identity = args.get("profile")
+                        check(isinstance(identity,dict), "请先在主页配置 API 并测试所选模型")
+                        config = model_profiles.verified_config(store,identity)
                         from agent_worker import watch
 
                         store.state(args["id"])
+                        if self.server.worker and self.server.worker.is_alive():
+                            self.server.worker_stop.set()
+                            self.server.worker.join(timeout=1.5)
+                            check(not self.server.worker.is_alive(),"当前反馈仍在处理中，请等待完成后再连接")
                         self.server.worker_deck = args["id"]
+                        self.server.worker_profile = identity
                         self.server.worker_stop = threading.Event()
-                        self.server.worker_model = args["model"]
+                        self.server.worker_model = config["model"]
                         self.server.worker = threading.Thread(
                             target=watch,
                             args=(
                                 store,
-                                (args["endpoint"], args["model"], args.get("key")),
+                                config,
                                 self.server.worker_stop,
                                 self.server.worker_deck,
+                                identity,
                             ),
                             daemon=True,
                         )
-                        self.server.worker.start()
+                        try:
+                            workspace_connections.publish(store,self.server.instance,self.server.worker_deck,self.server.worker_model)
+                            self.server.worker.start()
+                        except Exception:
+                            self.server.worker_model=""
+                            self.server.worker_deck=None
+                            workspace_connections.publish(store,self.server.instance,None,None)
+                            raise
                 self.send(
                     200,
                     {
@@ -591,12 +652,29 @@ class HTTP(BaseHTTPRequestHandler):
                 self.send(200, save_presentation_ink(self.server, path.split("/")[-1], args))
                 return
             if path.startswith("/api/edit/"):
-                self.send(200, store.transact(path.split("/")[-1], args))
+                key=path.split("/")[-1]
+                if args.get("op")=="comment" and args.pop("useProfile",False):
+                    with self.server.worker_lock:
+                        check(self.server.worker_deck==key and self.server.worker_model and self.server.worker.is_alive()
+                              and model_profiles.is_verified(store,self.server.worker_profile),
+                              "API 连接已变更，请重新选择通过测试的模型")
+                        args["context"]["apiProfile"]=self.server.worker_profile["id"]
+                self.send(200, store.transact(key, args))
                 return
+        elif path == "/api/library-retention":
+            self.send(200,document_history.library_settings(store))
+            return
+        elif path == "/api/model-profiles":
+            self.send(200,model_profiles.listing(store))
+            return
+        elif path == "/api/library-connections":
+            self.send(200,workspace_connections.overview(store))
+            return
         elif path == "/api/agent":
             self.send(
                 200,
-                {"model": self.server.worker_model, "deck": self.server.worker_deck},
+                {"model": self.server.worker_model, "deck": self.server.worker_deck,
+                 "profileId":self.server.worker_profile["id"] if self.server.worker_model else None},
             )
             return
         elif path == "/api/components":
@@ -641,7 +719,8 @@ class HTTP(BaseHTTPRequestHandler):
                     "SELECT revision FROM decks WHERE id=?", (key,)
                 ).fetchone()
                 check(row, "幻灯片不存在")
-            result = {"revision": row[0]}
+            result = {"revision": row[0], "apiModel":self.server.worker_model if self.server.worker_deck==key
+                      and self.server.worker and self.server.worker.is_alive() else ""}
             query = parse_qs(urlsplit(self.path).query)
             if "room" in query:
                 result["session"] = session_link.status(store, key, query["room"][0], query.get("since", [None])[0])
@@ -734,6 +813,14 @@ class HTTP(BaseHTTPRequestHandler):
         except Exception as exc:
             self.send(500, {"error": str(exc)})
 
+    def guide_executable(self):
+        exe=Path(__file__).resolve().parent.parent/"Keye.exe"
+        normal=Path(os.environ.get("LOCALAPPDATA",Path.home()))/"ClasspageStudio"
+        return exe if self.server.save_secret and self.server.store.path.parent.resolve()==normal.resolve() and exe.is_file() else None
+
+    def guide_ticket(self,host):
+        return hmac.new(self.server.token.encode(),("keye:display-guide:"+host).encode(),hashlib.sha256).hexdigest()
+
     def do_POST(self):
         self.route(True)
 
@@ -797,7 +884,11 @@ def main():
     server = WorkspaceHTTPServer(("127.0.0.1", args.port), HTTP)
     server.daemon_threads = True
     server.worker_deck = None
+    server.instance = uid()
+    server.next_presence = 0
     server.worker_lock = threading.Lock()
+    server.guide_lock=threading.Lock()
+    server.last_guide={}
     server.worker = None
     server.worker_model = ""
     server.worker_stop = None
@@ -828,12 +919,14 @@ def main():
     try:
         server.serve_forever()
     finally:
+        with server.worker_lock:
+            if server.worker_stop:
+                server.worker_stop.set()
+            workspace_connections.publish(store,server.instance,None,None)
         wake_stop.set()
         server.incoming_feedback.set()
         wake_worker.join(timeout=10)
         session_link.release_editor_rooms(store)
-        if server.worker_stop:
-            server.worker_stop.set()
         server.server_close()
         if (
             not args.desktop and connection.is_file()

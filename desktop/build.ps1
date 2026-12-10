@@ -65,12 +65,12 @@ if ($LASTEXITCODE) { throw 'Cannot build UI Automation type importer' }
 if ($LASTEXITCODE) { throw 'Cannot import Windows UI Automation types' }
 & $compiler /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 ("/out:" + (Join-Path $app 'WorkBuddyDelivery.exe')) ("/link:" + $interop) $deliverySource
 if ($LASTEXITCODE) {throw 'Compilation failed: WorkBuddy delivery'}
-Remove-Item -LiteralPath $importer,$interop
 $sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | Where-Object FullName -ne $deliverySource | ForEach-Object FullName
 $opts = @('/nologo','/target:winexe','/platform:x64','/optimize+','/utf8output','/codepage:65001',
     ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')),('/win32icon:' + (Join-Path $PSScriptRoot 'studio.ico')),
     ('/out:' + (Join-Path $stage 'Keye.exe')))
-& $compiler @opts @refs @sources
+& $compiler @opts @refs ("/link:" + $interop) @sources
 if ($LASTEXITCODE) {throw 'Compilation failed: ClasspageStudio'}
+Remove-Item -LiteralPath $importer,$interop
 [IO.Directory]::Move($stage,$out)
 Write-Output $out

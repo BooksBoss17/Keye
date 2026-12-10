@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 class DesktopLifetime(unittest.TestCase):
     def test_desktop_pipe_owns_service_and_preserves_existing_session(self):
-        studio = Path(__file__).resolve().parents[1] / "studio.py"
+        studio = (Path(__file__).resolve().parents[1]) / "studio.py"
         with tempfile.TemporaryDirectory() as temp:
             session = Path(temp) / "session.json"
             original = b'{"pid": 123, "url":"existing browser session"}'

@@ -10,7 +10,7 @@ const MotionGallery = (() => {
     component: "互动演示",
   };
   const recent = [];
-  const teaching = Object.assign({}, ...Object.values(StudioCatalog.authoring));
+  const teaching = Object.assign({}, ...Object.values(StudioCatalog.authoring), {"in-Crawl": "缓慢进入", "out-Crawl": "缓慢移出"});
   const keys = Object.keys(teaching);
   const importedLabels = {"out-Crawl": "缓慢移出", "out-EaseIn": "缓慢移出（缓动）"};
   const label = key => teaching[key] || importedLabels[key] || effects[key] || key;
@@ -36,17 +36,35 @@ const MotionGallery = (() => {
   function pick(targets, current) {
     const options = keys.filter((k) => allowed(k, targets));
     if (!options.length) return Promise.resolve(null);
+    return choose(options, current, {
+      title: "选择动画效果", search: "搜索动画效果", families, family, label,
+      icon: (key) => MotionArt.icon(key), aliases: effects, recent,
+    });
+  }
+  function pickTransition(current) {
+    const common = ["none", "fade", "push", "zoom", "page-MorphByObject", "page-WindowHorizontal", "page-WindowVertical"];
+    const options = [...new Set([...common, ...Object.keys(transitions)])];
+    return choose(options, current, {
+      title: "选择切换效果", search: "搜索切换效果", families: {
+        common: "常用", basic: "基础", move: "移动", mask: "遮罩", space: "立体与形变",
+      },
+      family: (key) => common.includes(key) ? "common" : MotionArt.pageFamily(key),
+      label: (key) => transitions[key], icon: MotionArt.pageIcon,
+    });
+  }
+  function choose(options, current, view) {
+    const { families, family, label } = view;
     return new Promise((resolve) => {
       const dialog = nodes("dialog", "", "motion-gallery");
-      dialog.setAttribute("aria-label", "选择动画效果");
+      dialog.setAttribute("aria-label", view.title);
       const head = nodes("div", "", "motion-gallery-head");
       const close = button("×", () => dialog.close());
       close.setAttribute("aria-label", "关闭效果库");
-      head.append(nodes("h2", "选择动画效果"), close);
+      head.append(nodes("h2", view.title), close);
       const search = nodes("input");
       search.type = "search";
       search.placeholder = "搜索效果名称";
-      search.setAttribute("aria-label", "搜索动画效果");
+      search.setAttribute("aria-label", view.search);
       const nav = nodes("div", "", "motion-filters");
       nav.setAttribute("aria-label", "效果分类");
       const list = nodes("div", "", "motion-choices");
@@ -92,7 +110,7 @@ const MotionGallery = (() => {
           );
           tile.setAttribute("aria-pressed", String(key === current));
           tile.title = families[family(key)] + " · " + label(key);
-          tile.append(MotionArt.icon(key), nodes("span", label(key)));
+          tile.append(view.icon(key), nodes("span", label(key)));
           grid.append(tile);
         }
         block.append(grid);
@@ -106,10 +124,10 @@ const MotionGallery = (() => {
             String(!query && filter.dataset.group === active),
           );
         list.replaceChildren();
-        if (!query && active === "all")
+        if (view.recent && !query && active === "all")
           section(
             "最近使用",
-            recent.filter((k) => options.includes(k)),
+            view.recent.filter((k) => options.includes(k)),
           );
         for (const [group, title] of Object.entries(families)) {
           const all = options.filter((k) => family(k) === group);
@@ -117,7 +135,7 @@ const MotionGallery = (() => {
             section(
               title,
               all.filter((k) =>
-                [label(k), effects[k], k, title]
+                [label(k), view.aliases?.[k], k, title]
                   .join(" ")
                   .toLowerCase()
                   .includes(query),
@@ -126,7 +144,7 @@ const MotionGallery = (() => {
           } else if (active === group || active === "all") section(title, all);
         }
         if (!list.childElementCount)
-          list.append(nodes("p", "没有匹配的动画效果", "minor"));
+          list.append(nodes("p", "没有匹配的效果", "minor"));
       }
       search.oninput = () => {
         render();
@@ -186,5 +204,5 @@ const MotionGallery = (() => {
       search.focus();
     });
   }
-  return { pick, label, family, families, remember, allowed };
+  return { pick, pickTransition, label, family, families, remember, allowed };
 })();

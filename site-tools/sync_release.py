@@ -73,7 +73,7 @@ def sync(site, source):
             metadata = {
                 "tag": tag, "bytes": assets[INSTALLER]["size"], "sha256": digest,
                 "file": f"downloads/{tag}/{INSTALLER}", "url": f"https://github.com/{REPO}/releases/tag/{tag}",
-                "date": release["published_at"][:10], "notes": (release["body"] or "").strip(),
+                "date": release["published_at"][:10], "notes": (release["body"] or "").strip().replace("课件", "幻灯片"),
             }
             manifest = stage / "release.js"
             manifest.write_text("window.classpageRelease = " + json.dumps(metadata, ensure_ascii=True, indent=2) + ";\n", encoding="utf8")

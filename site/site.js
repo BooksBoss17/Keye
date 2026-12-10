@@ -1,9 +1,10 @@
 "use strict";
 const scenes = {
-  earth: "互动地球样课，展示大陆轮廓和晨昏线",
-  orbit: "行星轨道样课，演示引力与速度方向",
-  optics: "光的折射实验，可调整光线的入射方向",
-  literature: "宋词赏析样课，探索苏轼与苏辙的人物关系",
+  workflow: "入门幻灯片，展示提纲、编辑和放映三个步骤",
+  earth: "互动地球示例，展示大陆轮廓和晨昏线",
+  orbit: "行星轨道示例，演示引力与速度方向",
+  optics: "光线折射示例，可调整入射方向",
+  literature: "宋词赏析示例，探索苏轼与苏辙的人物关系",
 };
 const switches = [...document.querySelectorAll("[data-scene]")];
 switches.forEach((button, index) => {
@@ -12,7 +13,7 @@ switches.forEach((button, index) => {
     const image = document.querySelector("#scene");
     image.src = "assets/" + scene + ".jpg";
     image.alt = scenes[scene];
-    document.querySelector("#counter").textContent = String(index + 1).padStart(2, "0") + " / 04";
+    document.querySelector("#counter").textContent = String(index + 1).padStart(2, "0") + " / " + String(switches.length).padStart(2, "0");
     for (const item of switches) item.setAttribute("aria-pressed", String(item === button));
   });
 });

@@ -8,6 +8,7 @@ import re
 import uuid
 from motion import CATALOG
 from equations import normalize
+from pptx_motion import valid_motion
 
 FORMAT = "classpage/1"
 DEFAULT_PAPER = "#FFFFFF"
@@ -188,6 +189,8 @@ def validate(deck):
         steps = slide["steps"]
         check(isinstance(steps, list) and len(steps) <= 10000, "动画序列无效")
         for step in steps:
+            if "pptMotion" in step:
+                check(valid_motion(step["pptMotion"]), "无效 PPT 动画参数")
             if "bookmark" in step:
                 check(number(step["bookmark"], 0, 86400), "无效媒体起始秒数")
             if step.get("effect") == "component":
@@ -222,7 +225,7 @@ def element(kind="text", **values):
             "h": 80,
             "rotation": 0,
             "size": 28,
-            "color": "#192D31",
+            "color": "#172D49",
             "fill": "transparent",
             "align": "left",
             "bold": False,
@@ -252,7 +255,7 @@ def blank(title):
         "title": title,
         "width": 960,
         "height": 540,
-        "theme": {"accent": "#177866", "paper": DEFAULT_PAPER},
+        "theme": {"accent": "#2463CE", "paper": DEFAULT_PAPER},
         "slides": {"p1": slide("第一页")},
         "order": ["p1"],
     }

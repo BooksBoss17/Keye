@@ -9,7 +9,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str((Path(__file__).resolve().parents[1])))
 from deck import Conflict, uid
 from example import example
 from agent_worker import process_one
@@ -301,7 +301,7 @@ class StoreTests(unittest.TestCase):
             )
         self.assertEqual(self.db.state(self.key)["revision"], 1)
         self.put(self.cmd("undo", 1))
-        self.assertEqual(self.db.state(self.key)["deck"]["title"], "光与折射")
+        self.assertEqual(self.db.state(self.key)["deck"]["title"], "从提纲到演示")
         self.put(self.cmd("redo", 2))
         self.assertEqual(
             Store(self.db.path).state(self.key)["deck"]["title"], "new name"

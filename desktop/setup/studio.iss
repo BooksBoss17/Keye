@@ -1,4 +1,4 @@
-﻿#define Product "可页"
+#define Product "可页"
 [Setup]
 AppId=ClasspageStudio.Desktop
 ChangesAssociations=yes
@@ -6,7 +6,7 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.7.0
+AppVersion=1.7.1
 AppMutex=Keye.Desktop.Editor
 DefaultDirName={userdesktop}\可页
 DefaultGroupName={#Product}
@@ -20,6 +20,8 @@ WizardStyle=modern
 OutputDir={#BuildRoot}
 OutputBaseFilename=Keye-Setup-x64
 SetupIconFile=..\studio.ico
+WizardImageFile=wizard-brand.bmp
+WizardSmallImageFile=wizard-symbol.bmp
 UninstallDisplayIcon={app}\Keye.exe
 UninstallDisplayName={#Product}
 Compression=lzma2
@@ -45,7 +47,7 @@ Source: "{#BuildRoot}\webview.exe"; Flags: dontcopy
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide"; ValueType: string; ValueData: "可页幻灯片"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\DefaultIcon"; ValueType: string; ValueData: """{app}\Keye.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\DefaultIcon"; ValueType: string; ValueData: """{app}\app\ui\htmlppt.ico"",0"
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell"; ValueType: string; ValueData: "open"
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell\open\command"; ValueType: string; ValueData: """{app}\Keye.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
@@ -177,8 +179,8 @@ begin
   CleanupFailed := (not Exec(Python, Script + 'clean-runtime', '', SW_HIDE, ewWaitUntilTerminated, RC)) or (RC <> 0);
   if not UninstallSilent then
     if Exec(Python, Script + 'has-page-data', '', SW_HIDE, ewWaitUntilTerminated, RC) and (RC = 0) then
-      if MsgBox('还要清除课件内嵌网页在本机保存的数据吗？这会清除网页中的实验记录和草稿。' + #13#10 +
-          '选择“否”保留这些数据。两种选择都会保留 HTML、HTMLPPT 文件和课件库中的文稿。',
+      if MsgBox('还要清除幻灯片内嵌网页在本机保存的数据吗？这会清除网页的交互状态、输入内容和草稿。' + #13#10 +
+          '选择“否”保留这些数据。两种选择都会保留 HTML、HTMLPPT 文件和幻灯片库中的文稿。',
           mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
         if (not Exec(Python, Script + 'clear-page-data', '', SW_HIDE, ewWaitUntilTerminated, RC)) or (RC <> 0) then
           CleanupFailed := True;

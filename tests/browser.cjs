@@ -98,9 +98,10 @@ async function until(fn) {
         (await state(ids.demo)).deck.slides.p1.elements.title.x !== 53,
     );
     done.push("human pointer drag");
+    const beforeInsert = (await state(ids.demo)).deck.slides.p1.order.length;
     await p.locator("#textTool").click();
     await until(
-      async () => (await state(ids.demo)).deck.slides.p1.order.length === 13,
+      async () => (await state(ids.demo)).deck.slides.p1.order.length === beforeInsert + 1,
     );
     await p.waitForFunction(
       () => document.querySelector("#panelbody h3")?.textContent === "文本框",

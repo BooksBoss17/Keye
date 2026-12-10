@@ -65,11 +65,11 @@ internal sealed class StudioWindow : Form
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1240, 800);
         MinimumSize = new Size(480, 320);
-        BackColor = player ? Color.FromArgb(18,24,27) : Color.FromArgb(249,249,244);
+        BackColor = player ? Color.FromArgb(16,28,48) : Color.FromArgb(255,255,255);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         loading.Text = player ? "正在准备放映…" : "正在打开幻灯片库…";
         loading.Font = new Font("Microsoft YaHei UI", 14);
-        loading.ForeColor = player ? Color.WhiteSmoke : Color.FromArgb(34,73,65);
+        loading.ForeColor = player ? Color.WhiteSmoke : Color.FromArgb(23,45,73);
         loading.TextAlign = ContentAlignment.MiddleCenter;
         loading.Dock = web.Dock = DockStyle.Fill;
         Controls.Add(web);
@@ -148,6 +148,12 @@ internal sealed class StudioWindow : Form
                 return;
             }
             loaded = true;
+            if (!player) {
+                bool editing = Regex.IsMatch(new Uri(core.Source).Query, @"[?&]deck=[^&]+");
+                core.Settings.IsZoomControlEnabled = !editing;
+                core.Settings.IsPinchZoomEnabled = !editing;
+                if (editing) web.ZoomFactor = 1.0;
+            }
             loading.Hide();
             web.Focus();
         };
@@ -232,6 +238,11 @@ internal sealed class StudioWindow : Form
         try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
         if (!player) {
             if(msg=="workbuddy-delivery-focus") { backend.AllowWindowDelivery(); return; }
+            var guide=Regex.Match(msg,"^connection-guide:(workbuddy|codex|dsh)$");
+            if(guide.Success){
+                try{ConnectionGuide.Launch(guide.Groups[1].Value);}catch(Exception ex){Program.Alert(ex.Message);}
+                return;
+            }
             var setup=Regex.Match(msg,"^configure-host:(dsh|workbuddy|codex):([0-9a-f]{32})$");
             if(setup.Success) {
                 var host=setup.Groups[1].Value;

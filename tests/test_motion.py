@@ -2,13 +2,35 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str((Path(__file__).resolve().parents[1])))
 from deck import blank, element, validate, valid_path
 from motion import CATALOG, playback_catalog, templates
 from studio import agent_call
+from xml.etree import ElementTree as ET
+from pptx_motion import attach_motion, parameters, valid_motion
 
 
 class MotionTests(unittest.TestCase):
+    def test_imported_peek_filters_and_unmatched_triggers(self):
+        xml = ET.fromstring("""<sld><timing><cTn nodeType="mainSeq"><cTn presetID="12" presetClass="entr">
+          <childTnLst><animEffect filter="slide(fromBottom)"><cBhvr><tgtEl><spTgt spid="7"/>
+          </tgtEl></cBhvr></animEffect></childTnLst></cTn></cTn></timing></sld>""")
+        step = {"target": "s1-7", "effect": "in-Peek", "direction": 3}
+        scene = {"elements": {}, "steps": [step.copy()]}
+        attach_motion(xml, scene, 1)
+        self.assertEqual(scene["steps"][0]["pptMotion"]["y"], ["object", 1])
+        scene["steps"] = [step.copy(), step.copy()]
+        attach_motion(xml, scene, 1)
+        self.assertTrue(all("pptMotion" not in s for s in scene["steps"]))
+
+    def test_native_scale_is_bounded_and_not_valid_for_other_effects(self):
+        node = ET.fromstring('<cTn><childTnLst><animScale><by x="400000" y="200000"/></animScale></childTnLst></cTn>')
+        data = dict(parameters(node, "accent-GrowShrink"), effect="accent-GrowShrink")
+        self.assertEqual(data["scale"], [4, 2])
+        self.assertTrue(valid_motion(data))
+        self.assertFalse(valid_motion(dict(data, effect="in-Peek")))
+        self.assertFalse(valid_motion(dict(data, scale=[float("inf"), 1])))
+
     def test_wps_paths_and_invalid_commands(self):
         paths = [s["path"] for s in CATALOG["effects"].values() if "path" in s and "native" in s]
         self.assertEqual(len(paths), 64)

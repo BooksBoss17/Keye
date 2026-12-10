@@ -85,6 +85,19 @@ def workbuddy(text, remove):
     return json.dumps(conf, ensure_ascii=False, indent=2) + "\n"
 
 
+def registered_workbuddy():
+    path = Path.home() / ".workbuddy/mcp.json"
+    if path.is_file():
+        servers = json.loads(path.read_text("utf-8-sig")).get("mcpServers", {})
+        direct = servers.get("classpage")
+        if isinstance(direct, dict) and all(direct.get(k) == v for k, v in SPEC.items()):
+            if Path(SPEC["command"]).is_file() and Path(SPEC["args"][-1]).is_file():
+                return "classpage"
+        if education_ready(servers.get("education-knowledge-base")):
+            return "education-knowledge-base"
+    raise ValueError("WorkBuddy 尚未登记可用的可页服务")
+
+
 def fields(node):
     if not isinstance(node, yaml.MappingNode):
         raise ValueError("DSH profile 的映射格式无法识别")
@@ -321,8 +334,18 @@ def dsh_delivery(database, remove=False):
             node=yaml.compose(text).value[index]
             start=node.start_mark.line
             if not lines[start].lstrip().startswith("- insert:"):return
-            new="".join(lines[:start]+lines[start+1:])
-            if (yaml.safe_load(new) or [])!=rows[:index]+rows[index+1:]:return
+            # DSH can expand our original one-line JSON insert into block YAML.
+            # Block end markers can include unrelated blank lines and comments.
+            def content_end(n):
+                if isinstance(n,yaml.ScalarNode) or n.flow_style:
+                    return n.end_mark.index
+                children=(c for entry in n.value for c in (entry if isinstance(entry,tuple) else (entry,)))
+                return max((content_end(child) for child in children),default=n.start_mark.index)
+            end=len(text[:content_end(node)].rstrip())
+            line_end=text.find("\n",end)
+            new="".join(lines[:start])+text[(line_end+1 if line_end>=0 else len(text)):]
+            if (yaml.safe_load(new) or [])!=rows[:index]+rows[index+1:]:
+                raise ValueError("DSH 投递配置无法无损移除")
             atomic(path,new.encode("utf-8-sig" if raw.startswith(codecs.BOM_UTF8) else "utf8"),raw)
             return
     if remove:return
@@ -341,19 +364,28 @@ def dsh_delivery(database, remove=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=["install", "remove", "refresh","connect"])
+    parser.add_argument("operation", choices=["install", "remove", "refresh","connect","status"])
     parser.add_argument("hosts", nargs="+", choices=["codex","dsh","workbuddy"])
     args = parser.parse_args()
     failures = []
     for host in args.hosts:
         try:
+            if args.operation=="status":
+                if host!="workbuddy":
+                    raise ValueError("此状态查询只适用于 WorkBuddy")
+                print(registered_workbuddy())
+                continue
             configure(host, args.operation == "remove", args.operation == "refresh")
+            if host=="workbuddy" and args.operation=="connect":
+                print(registered_workbuddy())
             if args.operation in ("connect","remove") and host=="dsh":
                 home=Path(os.environ.get("CLASSPAGE_STUDIO_HOME") or Path(os.environ["LOCALAPPDATA"])/"ClasspageStudio")
                 dsh_delivery((home/"studio.sqlite").resolve(),remove=args.operation=="remove")
         except (OSError, ValueError, yaml.YAMLError, TypeError, AttributeError) as exc:
             failures.append(host + ": " + (str(exc) if type(exc) is ValueError else type(exc).__name__))
     if failures:
+        if args.operation=="status":
+            sys.exit(1)
         log = Path(os.environ["LOCALAPPDATA"])/"ClasspageStudio/agent-setup-error.txt"
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text("\n".join(failures), encoding="utf8")

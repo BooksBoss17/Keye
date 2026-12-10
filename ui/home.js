@@ -386,20 +386,31 @@ function setBusy(value) {
   get("newDeck").disabled = get("openFile").disabled = value;
   get("createForm").querySelector("[type=submit]").disabled = value;
 }
-async function openDocument(action) {
+async function openDocument(action, connection) {
   if (busy) return;
   setBusy(true);
   get("notice").textContent = "正在打开幻灯片…";
   try {
     const { id } = await action();
-    location.assign(workspaceURL(id));
+    const url=workspaceURL(id);
+    if(connection && connection.mode!=="direct"){
+      url.searchParams.set("connect",connection.mode);
+      if(connection.profile){
+        url.searchParams.set("profile",connection.profile.id);
+        url.searchParams.set("profileRev",connection.profile.revision);
+      }
+    }
+    location.assign(url);
   } catch (error) {
     setBusy(false);
     if (get("create").open) get("create").close();
     report(error);
   }
 }
+const creationConnection=ModelProfiles.creation(get("creationConnection"));
+get("configureProfiles").onclick=()=>ModelProfiles.manage().catch(report);
 get("newDeck").onclick = () => {
+  creationConnection.reset();
   get("newName").value = "";
   get("create").showModal();
   get("newName").focus();
@@ -407,7 +418,13 @@ get("newDeck").onclick = () => {
 get("cancelNew").onclick = () => get("create").close();
 get("openStatement").onclick = () => {
   get("copyStatus").textContent = "";
-  get("statement").showModal();
+  homePreferences.open("about");
+};
+get("githubProject").onclick = async e => {
+  if (!window.chrome?.webview || !new URLSearchParams(location.search).has("desktop")) return;
+  e.preventDefault();
+  try {await api("/api/open-project-site",{});}
+  catch(error){get("copyStatus").textContent=error.message;}
 };
 get("copySource").onclick = async () => {
   const address = get("sourceAddress");
@@ -427,7 +444,8 @@ get("createForm").onsubmit = (e) => {
     get("newName").focus();
     return;
   }
-  openDocument(() => api("/api/create", { title }));
+  const connection=creationConnection.choice();
+  if(connection)openDocument(() => api("/api/create", { title }),connection);
 };
 get("openFile").onclick = () => get("file").click();
 get("file").onchange = () => {
@@ -502,40 +520,110 @@ addEventListener("pageshow", (e) => {
     loadHome().catch(report);
   }
 });
+function cacheSize(bytes){
+  if(bytes<1024)return bytes+" B";
+  if(bytes<1024*1024)return (bytes/1024).toFixed(1)+" KB";
+  return (bytes/(1024*1024)).toFixed(1)+" MB";
+}
 function renderCacheFiles(files){
+  get("cacheTotal").textContent=cacheSize(files.reduce((sum,f)=>sum+f.bytes,0));
   const rows=files.map(file=>{
-    const line=node("li"),label=node("div"),clear=node("button","清除");
+    const line=node("li"),label=node("div"),clear=node("button","清除","prefs-action");
     label.append(node("strong",file.title));
     if(file.path)label.append(node("small",file.path));
-    label.append(node("small",file.pages+" 个页面 · "+(file.bytes<1024?file.bytes+" B":(file.bytes/1024).toFixed(1)+" KB")));
+    label.append(node("small",file.pages+" 个缓存页面 · "+cacheSize(file.bytes)));
     clear.disabled=!file.bytes;
     clear.onclick=async()=>{
-      if(!confirm("清除《"+file.title+"》的网页缓存？其中的实验记录和网页草稿将被清除。课件文件与回滚版本会保留。"))return;
-      clear.disabled=true;
+      if(!confirm("清除《"+file.title+"》的网页缓存？内嵌网页在本机保存的交互状态、输入内容和草稿将被清除。幻灯片文件与回滚版本会保留。"))return;
+      for(const btn of get("cacheFiles").querySelectorAll("button"))btn.disabled=true;
       try{renderCacheFiles(await api("/api/cache-files",{clear:file.id}));get("cacheStatus").textContent="已清除《"+file.title+"》的网页缓存";}
-      catch(e){clear.disabled=false;get("cacheStatus").textContent=e.message;}
+      catch(e){renderCacheFiles(files);get("cacheStatus").textContent=e.message;}
     };
     line.append(label,clear);return line;
   });
-  get("cacheFiles").replaceChildren(...rows);
+  get("cacheFiles").replaceChildren(...(rows.length?rows:[node("li","暂无幻灯片文件")]));
 }
-get("homeSettings").onclick=async()=>{
-  const dialog=get("librarySettings");
-  get("homeLayout").disabled=true;
-  get("cacheStatus").textContent="正在读取…";get("cacheFiles").replaceChildren();dialog.showModal();
+let settingsRead=0;
+const homeRetention=SettingsScreen.retention(get("libraryRetention"));
+let connectionsTimer=0, connectionsRequest=0, lastConnections=null;
+function connectionsVisible(){
+  return get("librarySettings").open && !get("librarySettings-page-agent").hidden && !document.hidden;
+}
+function renderConnections(files){
+  const list=get("connectionFiles");
+  const rows=files.map(file=>{
+    const card=node("li","","prefs-card connection-file"),head=node("div","","connection-heading");
+    const open=node("a","打开","prefs-action");open.href=workspaceURL(file.id);
+    open.setAttribute("aria-label","打开《"+file.title+"》");
+    head.append(node("strong",file.title),open);card.append(head,node("small",file.path||"仅在幻灯片库中","connection-path"));
+    for(const link of file.connections){
+      const row=node("div","","connection-line");
+      const kind=link.kind==="api"?"API 模型":link.host || "Agent 会话";
+      const label=link.label && link.label!==kind ? kind+" · "+link.label : kind;
+      row.append(node("span",label),node("span",{enabled:"已启用",bound:"已绑定",pairing:"等待配对"}[link.state],"prefs-scope"));
+      card.append(row);
+    }
+    return card;
+  });
+  list.replaceChildren(...rows);
+}
+async function refreshConnections(){
+  clearTimeout(connectionsTimer);
+  if(!connectionsVisible())return;
+  const request=++connectionsRequest;
+  get("refreshConnections").disabled=true;
   try{
-    const [prefs,files]=await Promise.all([api("/api/home/preferences",{}),api("/api/cache-files",{})]);
-    get("homeLayout").value=prefs.list?"list":"grid";get("homeLayout").disabled=false;
-    renderCacheFiles(files);get("cacheStatus").textContent="";
-  }catch(e){get("cacheStatus").textContent=e.message;}
-};
+    const files=await api("/api/library-connections");
+    if(request!==connectionsRequest||!connectionsVisible())return;
+    const signature=JSON.stringify(files);
+    if(signature!==lastConnections){
+      renderConnections(files);lastConnections=signature;
+    }
+    get("connectionStatus").textContent=files.length ? "共 "+files.length+" 份幻灯片文件" : "当前没有已连接或正在配对的幻灯片。";
+  }catch(error){if(request===connectionsRequest)get("connectionStatus").textContent="无法更新连接信息："+error.message;}
+  finally{
+    if(request===connectionsRequest){
+      get("refreshConnections").disabled=false;
+      if(connectionsVisible())connectionsTimer=setTimeout(refreshConnections,5000);
+    }
+  }
+}
+function stopConnectionRefresh(){clearTimeout(connectionsTimer);connectionsRequest++;}
+get("refreshConnections").onclick=refreshConnections;
+get("librarySettings").addEventListener("close",()=>{if(!get("librarySettings").open)stopConnectionRefresh();});
+document.addEventListener("visibilitychange",()=>{if(connectionsVisible())refreshConnections();else stopConnectionRefresh();});
+const homePreferences=SettingsScreen.create(get("librarySettings"),"主页设置",async key=>{
+  const ticket=++settingsRead;
+  stopConnectionRefresh();
+  if(key==="versions"){await homeRetention.load();return;}
+  if(key==="agent"){
+    if(lastConnections===null)get("connectionStatus").textContent="正在读取连接…";
+    await refreshConnections();return;
+  }
+  if(key==="library"){
+    get("sortSummary").textContent=get("sort").querySelector("[aria-pressed=true]")?.textContent || "";
+    get("layoutStatus").textContent="";get("homeLayout").disabled=true;
+    try{
+      const prefs=await api("/api/home/preferences",{});
+      if(ticket!==settingsRead)return;
+      get("homeLayout").value=prefs.list?"list":"grid";get("homeLayout").disabled=false;
+    }catch(e){if(ticket===settingsRead)get("layoutStatus").textContent=e.message;}
+  }else if(key==="cache"){
+    get("cacheStatus").textContent="正在读取…";get("cacheFiles").replaceChildren();get("cacheTotal").textContent="—";
+    try{
+      const files=await api("/api/cache-files",{});if(ticket!==settingsRead)return;
+      renderCacheFiles(files);get("cacheStatus").textContent="";
+    }catch(e){if(ticket===settingsRead)get("cacheStatus").textContent=e.message;}
+  }
+});
+get("librarySettings").addEventListener("close",()=>{if(!get("librarySettings").open)homeRetention.reset();});
+get("homeSettings").onclick=()=>homePreferences.open("library");
 get("homeLayout").onchange=async e=>{
   const select=e.target;select.disabled=true;
   try{const pref=await api("/api/home/preferences",{list:select.value==="list"});changeView(pref.list);}
-  catch(err){get("cacheStatus").textContent=err.message;}
+  catch(err){select.value=select.value==="list"?"grid":"list";get("layoutStatus").textContent=err.message;}
   finally{select.disabled=false;}
 };
-get("closeLibrarySettings").onclick=()=>get("librarySettings").close();
 get("libraryFileChanges").onclick=()=>{get("librarySettings").close();get("fileChanges").showPopover();};
 workspaceLogin().then(async () => {
   const [preference, home,layout] = await Promise.all([api("/api/home/sort"),api("/api/home"),api("/api/home/preferences",{})]);

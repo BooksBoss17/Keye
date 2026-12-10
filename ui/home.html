@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/player.css" />
     <link rel="stylesheet" href="/home.css" />
     <link rel="stylesheet" href="/file-changes.css" />
+    <link rel="stylesheet" href="/settings-screen.css" />
   </head>
   <body>
     <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
@@ -47,7 +48,7 @@
     </svg>
     <aside class="sidebar" aria-label="工作台">
       <div class="brand">
-        <img src="/studio-mark.png" alt="" /><span>可页</span>
+        <img src="/studio-symbol.png" alt="" /><span>可页</span>
       </div>
       <div class="file-actions">
         <button class="new" id="newDeck">
@@ -75,7 +76,7 @@
       <header>
         <h1 id="heading">最近打开</h1>
         <span id="count"></span>
-        <button id="homeSettings" class="changes-trigger" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#settingsIcon"/></svg>设置</button>
+        <button id="homeSettings" class="changes-trigger" aria-haspopup="dialog" aria-controls="librarySettings"><svg aria-hidden="true"><use href="#settingsIcon"/></svg>设置</button>
       </header>
       <div class="toolbar">
         <label class="search"
@@ -124,49 +125,27 @@
       <div id="items"></div>
       <div id="empty" hidden>
         <svg aria-hidden="true" viewBox="0 0 80 68" fill="none">
-          <path d="m15 18 44-8 6 36-44 8z" fill="#c8dcd2" />
+          <path d="m15 18 44-8 6 36-44 8z" fill="var(--keye-tint)" />
           <rect
             x="13"
             y="22"
             width="53"
             height="35"
             rx="4"
-            fill="#fffdf7"
-            stroke="#679382"
+            fill="white"
+            stroke="var(--keye-tint-line)"
             stroke-width="2"
           />
-          <path d="m29 38 9 3V30l13 9-13 9-9-4z" fill="#237460" />
+          <path d="m29 38 9 3V30l13 9-13 9-9-4z" fill="var(--keye-accent)" />
         </svg>
         <h2></h2>
         <p></p>
         <button id="browseAll">浏览全部幻灯片</button>
       </div>
       <footer class="home-footer">
-        <button type="button" id="openStatement" aria-haspopup="dialog" aria-controls="statement">软件声明</button>
+        <button type="button" id="openStatement" aria-haspopup="dialog" aria-controls="librarySettings">软件声明</button>
       </footer>
     </main>
-    <dialog id="statement" aria-labelledby="statementTitle">
-      <h2 id="statementTitle" tabindex="-1" autofocus>软件声明</h2>
-      <section>
-        <h3>可页的开源立场</h3>
-        <p>我们公开可页的源代码和课件格式，希望老师可以长期保存、分享和修改自己的课件，也欢迎开发者为这些课件编写新的工具。</p>
-        <p>可页由 BooksBoss17 开发，自有源码采用 GNU Affero 通用公共许可证第 3 版（AGPL-3.0-only）。你可以依照这份许可证使用、研究、修改和再分发源码。第三方组件和素材沿用各自的许可。</p>
-      </section>
-      <section>
-        <h3>关于 HTMLPPT 格式</h3>
-        <p><code>.htmlppt</code> 是可页的可编辑课件格式。每份课件都是一个 UTF-8 编码的 HTML 文件，页序、文字、对象和动画以 JSON 记录，素材和播放器也保存在同一文件里。</p>
-        <p>用可页打开 <code>.htmlppt</code> 可以继续编辑。要分享给没有安装可页的人，可以导出为 <code>.html</code>，对方用浏览器就能离线放映。源码仓库中的 <code>FORMAT.md</code> 记录了文件结构，供其他工具读取或生成课件。</p>
-      </section>
-      <label for="sourceAddress">源码仓库</label>
-      <div class="source-address">
-        <input id="sourceAddress" readonly value="https://github.com/BooksBoss17/Keye" spellcheck="false" dir="ltr" />
-        <button id="copySource" type="button">复制地址</button>
-      </div>
-      <form method="dialog" class="dialog-actions">
-        <span id="copyStatus" role="status"></span>
-        <button class="confirm">返回主页</button>
-      </form>
-    </dialog>
     <div id="deckMenu" role="menu" aria-label="幻灯片操作" hidden>
       <button role="menuitem" data-action="open">打开</button>
       <button role="menuitem" data-action="copy">复制副本</button>
@@ -175,14 +154,51 @@
       <button role="menuitem" data-action="visibility">隐藏显示</button>
       <button role="menuitem" data-action="delete" class="danger">删除文件</button>
     </div>
-    <dialog id="librarySettings" aria-labelledby="librarySettingsTitle">
-      <h2 id="librarySettingsTitle">主页设置</h2>
-      <label>主页默认视图<select id="homeLayout"><option value="grid">卡片</option><option value="list">列表</option></select></label>
-      <h3>文件缓存</h3>
-      <p>可按课件清除内嵌网页在本机保存的数据，包括实验记录和网页草稿。</p>
-      <ul id="cacheFiles" aria-label="各课件的网页缓存"></ul>
-      <p id="cacheStatus" role="status"></p>
-      <div class="dialog-actions"><button id="libraryFileChanges">文件变动</button><button id="closeLibrarySettings" class="confirm">关闭</button></div>
+    <dialog id="librarySettings" class="prefs">
+      <section data-page="library" data-title="幻灯片库" data-scope="本机主页">
+        <h3>浏览方式</h3>
+        <div class="prefs-card">
+          <label class="prefs-row">主页默认视图<select id="homeLayout"><option value="grid">卡片</option><option value="list">列表</option></select></label>
+          <div class="prefs-row"><span>当前排序</span><span id="sortSummary"></span></div>
+        </div>
+        <p class="prefs-note">可在主页切换排序，下次打开会沿用上次的选择。</p>
+        <p id="layoutStatus" role="status"></p>
+        <h3>文件记录</h3><div class="prefs-card"><div class="prefs-row"><span>本机文件变动</span><button id="libraryFileChanges" class="prefs-action">查看记录</button></div></div>
+      </section>
+      <section data-page="versions" data-title="保存与版本" data-scope="所有幻灯片文件">
+        <div id="libraryRetention"></div>
+      </section>
+      <section data-page="agent" data-title="协作与模型" data-scope="本机幻灯片库">
+        <div class="prefs-card"><div class="prefs-row"><span>可复用的 API 模型</span><button class="prefs-action" id="configureProfiles">配置 API</button></div></div>
+        <div class="connection-heading"><h3>已有连接</h3><button class="prefs-action" id="refreshConnections">刷新</button></div>
+        <p class="prefs-note">关闭文件后仍可查看已绑定的 Agent 会话。API 模型会在启用它的窗口关闭后移出列表。</p>
+        <p id="connectionStatus" class="prefs-note" role="status"></p>
+        <ul id="connectionFiles" aria-label="已连接的幻灯片文件"></ul>
+      </section>
+      <section data-page="cache" data-title="文件缓存" data-scope="本机幻灯片库">
+        <div class="prefs-card"><div class="prefs-row"><strong>网页缓存总占用</strong><strong id="cacheTotal">—</strong></div></div>
+        <h3>按幻灯片文件管理</h3><p class="prefs-note">内嵌网页可以在本机保存交互状态、输入内容和草稿。选择文件可清除它的网页缓存。</p>
+        <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
+        <p id="cacheStatus" role="status"></p>
+      </section>
+      <section data-page="about" data-title="关于可页">
+        <div class="prefs-card"><div class="prefs-row"><strong>可页</strong><span>版本 1.7.0</span></div></div>
+        <p>可页是一款通用的 Agent 幻灯片编辑器。你可以直接编辑，也可以选中页面、对象或区域，让 Agent 协助修改。</p>
+      <section>
+        <h3>可页的开源立场</h3>
+        <p>可页公开源代码和幻灯片格式。你可以长期保存、分享和修改自己的幻灯片，也可以基于公开格式开发工具。</p>
+        <p>可页由 BooksBoss17 开发，自有源码采用 GNU Affero 通用公共许可证第 3 版（AGPL-3.0-only）。你可以依照这份许可证使用、研究、修改和再分发源码。第三方组件和素材沿用各自的许可。</p>
+      </section>
+      <section>
+        <h3>关于 HTMLPPT 格式</h3>
+        <p><code>.htmlppt</code> 是可页的可编辑幻灯片格式。每份幻灯片保存为一个 UTF-8 编码的 HTML 文件，页序、文字、对象和动画以 JSON 记录，素材和播放器也保存在同一文件里。</p>
+        <p>用可页打开 <code>.htmlppt</code> 可以继续编辑。要分享给没有安装可页的人，可以导出为 <code>.html</code>，对方用浏览器就能离线放映。源码仓库中的 <code>FORMAT.md</code> 记录了文件结构，供其他工具读取或生成幻灯片。</p>
+      </section>
+        <h3>源码仓库</h3>
+        <div class="source-address"><input id="sourceAddress" readonly aria-label="源码仓库地址" value="https://github.com/BooksBoss17/Keye" spellcheck="false" dir="ltr" /><button id="copySource" class="prefs-action">复制地址</button></div>
+        <p><a id="githubProject" class="prefs-action" href="https://github.com/BooksBoss17/Keye" target="_blank" rel="noopener noreferrer">在 GitHub 查看</a></p>
+        <p id="copyStatus" role="status"></p>
+      </section>
     </dialog>
     <dialog id="manage" aria-labelledby="manageTitle">
       <form id="manageForm">
@@ -215,6 +231,7 @@
             maxlength="160"
             autocomplete="off"
         /></label>
+        <div id="creationConnection"></div>
         <div class="dialog-actions">
           <button type="button" id="cancelNew">取消</button
           ><button class="confirm" type="submit">创建</button>
@@ -224,6 +241,8 @@
     <input id="file" type="file" accept=".ppt,.pptx,.htmlppt,.html" hidden />
     <div id="dropHint" hidden>松开以打开 HTML 或 HTMLPPT 文件</div>
     <script src="/workspace.js"></script>
+    <script src="/settings-screen.js"></script>
+    <script src="/model-profiles.js"></script>
     <script src="/home.js"></script>
   </body>
 </html>

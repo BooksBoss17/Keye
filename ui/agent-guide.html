@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>可页连接引导</title><link rel="icon" href="/studio-mark.png" type="image/png"><link rel="stylesheet" href="/player.css"><style>
+*{box-sizing:border-box}body{margin:0;padding:22px;font:16px/1.6 system-ui,sans-serif;color:var(--keye-ink);background:white}
+main{max-width:480px;margin:auto}small{color:var(--keye-accent)}h1{font-size:22px;margin:10px 0}footer{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;border:1px solid var(--keye-field-line);background:white;border-radius:6px;padding:4px 12px;cursor:pointer}#next{background:var(--keye-accent);color:white}
+button:enabled:hover{background:var(--keye-hover)}#next:enabled:hover{background:var(--keye-accent-hover)}a{color:var(--keye-accent-ink)}:is(button,a):focus-visible{outline:2px solid var(--keye-focus);outline-offset:2px}button:disabled{opacity:.55}
+[hidden]{display:none!important}
+</style><main><small id="pos"></small><h1 id="title"></h1><p id="body" aria-live="polite"></p>
+<p id="connectors" hidden><a href="workbuddy://connectors">打开 WorkBuddy 连接器</a></p>
+<footer><button id="back">上一步</button><button id="next">下一步</button><button id="exit">退出引导</button></footer></main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+let page=0,guide;
+function draw(){const step=guide.steps[page];$("pos").textContent=guide.name+"　"+(page+1)+" / "+guide.steps.length;
+  $("title").textContent=step.title;$("body").textContent=step.register?"如果当前聊天缺少可页工具，请在可页「连接模型」中展开「查看本机 MCP 配置」，通过宿主的 MCP 配置入口添加，再继续。":step.text.replaceAll("{service}","classpage（或提供可页工具的 education-knowledge-base）");
+  $("connectors").hidden=guide.name!=="WorkBuddy" || page!==0;
+  if(!$("connectors").hidden)$("body").textContent+=" 若配置里也没有可页，请从编辑器的「查看本机 MCP 配置」取得服务条目，添加到已有的 mcpServers 中再保存。";
+  $("back").disabled=page===0;$("next").textContent=page+1===guide.steps.length?"完成":"下一步";}
+function exitGuide(){window.close();$("pos").textContent="可页";$("title").textContent="引导已退出";$("body").textContent="可关闭此页，或在原聊天中要求重新打开引导。";$("connectors").hidden=true;document.querySelector("footer").hidden=true;}
+$("back").onclick=()=>{if(page>0){page--;draw();}};$("next").onclick=()=>{if(page+1<guide.steps.length){page++;draw();}else exitGuide();};
+$("exit").onclick=exitGuide;document.addEventListener("keydown",e=>{if(e.key==="Escape")exitGuide();});
+fetch("/agent-guide.json").then(r=>r.json()).then(all=>{guide=all[location.hash.slice(1)]||all.workbuddy;draw();})
+  .catch(()=>{$("body").textContent="引导未载入，请回到可页重新打开。";$("back").disabled=$("next").disabled=true;});
+</script></html>

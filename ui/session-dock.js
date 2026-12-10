@@ -61,7 +61,7 @@ const SessionDock = (() => {
   }
   async function send(context, message, base) {
     if (!ready || !room) throw Error("连接状态尚未确认，请稍后重试");
-    if(workerModel && workerDeck===deck)return command("comment",{context,message},base);
+    if(workerModel && workerDeck===deck)return command("comment",{context,message,useProfile:true},base);
     if (moved) throw Error("此窗口的绑定已变更，请先选择留言接收方式");
     if (link?.state==="pairing") throw Error("配对尚未完成，请先绑定或取消配对");
     if (!link) return command("comment",{context,message,dockRoom:room},base);
@@ -77,14 +77,32 @@ const SessionDock = (() => {
     }
     return true;
   }
-  function pairingText(value, config) {
-    return [
-      "把这份可页幻灯片绑定到当前聊天。先检查当前可用工具，已有 studio_session_pair 就直接使用。优先使用 education-knowledge-base，其次使用 classpage。",
-      "若缺少工具，请通过本宿主支持的 MCP 配置入口申请连接下面的本机服务，保留已有服务和权限设置，按宿主要求完成信任或刷新。在同一聊天核实工具可用后继续。",
-      JSON.stringify(config),
-      "调用 studio_session_pair，code 为 "+value.code+"，host 填实际宿主，label 填这条聊天的名称，能确认时填写实际 thread。不要输出返回的 credential。",
-      "如果当前宿主提供 keye_enable_delivery，用本聊天的 credential 开启定向投递。绑定后结束回合。有可页通知时才调用 studio_session_receive，timeout 填 0；收到后先 ack，按页、选区和要求修改，用 studio_session_reply 一次提交 edits 和回复。无消息时结束。"
-    ].join("\n");
+  function pairingText(value, config, target) {
+    const name={dsh:"DeepSeek Harness",workbuddy:"WorkBuddy",codex:"Codex"}[target];
+    const host={dsh:"DSH",workbuddy:"WorkBuddy",codex:"Codex"}[target];
+    const fallback=new URL("/agent-guide.html#"+target,location.origin).href;
+    const lines=[
+      "把这份可页幻灯片连接到当前 "+name+" 聊天。先查找可用工具 studio_session_pair（可能带服务名前缀）。优先复用 education-knowledge-base，其次使用 classpage。",
+      "如果找到工具，立即调用 studio_session_pair：code="+value.code+"，host="+host+"，label 填当前聊天的名称；能确认 thread 时填写实际值。不要输出返回的 credential。",
+      "配对成功：若有 keye_enable_delivery，用本聊天的 credential 启用定向投递，然后结束本轮。后续有可页通知时再调用 studio_session_receive（timeout=0），先 ack，处理后用 studio_session_reply 提交修改和回复。",
+      "如果工具列表里还没有配对工具，先使用宿主支持的方式接入以下本机 MCP，保留其他服务和权限，再刷新当前聊天的工具列表并重试配对。",
+      JSON.stringify(config)
+    ];
+    if(target==="dsh" && guideExe){
+      const setup=guideExe.replace(/[^\\/]+$/,"setup\\agents.py");
+      lines.push("DSH 可通过可页安装版的登记程序完成这一步："+JSON.stringify({
+        program:config.mcpServers.classpage.command,args:["-B","-X","utf8",setup,"connect","dsh"]
+      })+"。若服务已登记，只需重新发现工具。");
+    }
+    lines.push("配对码过期时，请用户从原文稿重新复制；其他错误在聊天中说明具体原因。不要代点信任或自动重启宿主。");
+    lines.push(target==="workbuddy"
+      ?"仅当宿主明确要求人工操作（例如点击「信任」或手动重载），或用户明确要求「打开」或「重新打开可页新手引导」时，才使用下方入口。仅仅没有找到工具不代表需要用户操作。"
+      :host+" 默认在聊天内完成连接。若宿主明确要求用户操作，用一句话说明具体步骤，完成后在原聊天继续。仅当用户明确要求「打开」或「重新打开可页新手引导」时，才使用下方入口。");
+    if(guideExe)lines.push("按需引导入口（仅在上述条件成立时调用）："+JSON.stringify({
+      method:"POST",url:new URL("/api/onboarding/"+target,location.origin).href,body:{ticket:guideTickets[target]}
+    })+"；也可启动 "+JSON.stringify({program:guideExe,args:["--guide",target]})+"。");
+    lines.push("需要引导且无法启动本机窗口时，可打开 "+fallback+" 或在可页「连接模型」中点「新手引导」。用户退出引导后，等待其说「继续连接可页」。");
+    return lines.join("\n");
   }
   function configureHost(host) {
     const native=window.chrome?.webview;
@@ -111,15 +129,15 @@ const SessionDock = (() => {
     },"outline");
     body.append(box,copy,note);
   }
-  let candidates=[],explicitDisconnect=false,tab="agent",config=null,software="dsh",setupMessage="",canConfigure=false;
-  async function dialog() {
+  let candidates=[],explicitDisconnect=false,tab="agent",config=null,software="dsh",setupMessage="",canConfigure=false,guideExe=null,guideTickets={},issuedHost="";
+  async function dialog(initialTab="agent") {
     const id=deck;
     if (!room || !id) return;
     const [result, setup]=await Promise.all([post("status",{include_recoverable:true}),api("/api/session/config",{details:true})]);
     if(id!==deck)return;
     update(result,id);
     candidates=result.recoverable||[];
-    config=setup.config;canConfigure=setup.canConfigure;setupMessage="";
+    config=setup.config;canConfigure=setup.canConfigure && !!window.chrome?.webview;guideExe=setup.guideExe;guideTickets=setup.guideTickets||{};setupMessage="";
     tab="agent";
     const parent=openDialog("连接模型");
     const tabs=nodes("div","","connection-tabs");
@@ -132,13 +150,13 @@ const SessionDock = (() => {
       for(const el of tabs.children)el.setAttribute("aria-pressed",String(el.dataset.tab===key));
       body.replaceChildren();
       if(key==="agent")paintDialog();
-      else configureAgent(body);
+      else configureAgent(body).catch(error=>{if(body.isConnected && tab==="api")body.textContent=error.message;});
     }
     for(const [key,label] of [["agent","连接 Agent 软件"],["api","连接 API"]]){
       const control=button(label,()=>select(key));control.dataset.tab=key;tabs.append(control);
     }
     parent.append(tabs,body);
-    dialogDeck=id;select("agent");
+    dialogDeck=id;select(initialTab==="api"?"api":"agent");
     $("dialog").addEventListener("close",()=>{dialogDeck="";},{once:true});
   }
   function action(name, handler, cls="outline") {
@@ -195,23 +213,26 @@ const SessionDock = (() => {
       host.value=software;host.onchange=()=>{software=host.value;setupMessage="";paintDialog();};
       body.append(host);
       body.append(nodes("p",setupMessage || (software==="workbuddy"?"把连接指令发到目标聊天。发送留言时可页会短暂切换到已校验的 WorkBuddy 聊天，并在空白输入框中发送提醒。":"把连接指令发给目标聊天。已有可页工具时可直接配对。"),"minor"));
-      if(link && code?.link===link.id) {
+      if(link && code?.link===link.id && issuedHost===software) {
         body.append(nodes("p","配对码 "+code.code+" · 有效至 "+new Date(code.expires*1000).toLocaleTimeString()));
-        copyBox(body,pairingText(code,config),"连接指令");
+        copyBox(body,pairingText(code,config,issuedHost),"连接指令");
       }
-      body.append(action(link?"重新生成配对码":canConfigure?"授权连接并复制指令":"生成连接指令",async()=>{
+      const issuePrompt=async configure=>{
         const target=software,id=deck,currentRoom=room;
-        if(canConfigure)await configureHost(target);
+        if(configure)await configureHost(target);
         if(id!==deck || currentRoom!==room)return;
         code=await post("issue",{notify_host:target==="workbuddy"?"workbuddy":""});
         if(id!==deck || currentRoom!==room)return;
+        issuedHost=target;
         let copied=false;
-        try{await navigator.clipboard.writeText(pairingText(code,config));copied=true;}catch{}
-        setupMessage=(copied?"已复制连接指令。":"连接指令已生成。")+(target==="workbuddy"?
-          "首次接入请在 WorkBuddy 的「插件 → 我的 → 添加 → 自定义连接器」中信任可页服务，再把指令发到目标聊天。":
-          target==="dsh"?"把指令发到目标 DSH 聊天。如未加载新工具，请在空闲时重开 DSH。":"把指令发到目标 Codex 聊天。");
+        try{await navigator.clipboard.writeText(pairingText(code,config,target));copied=true;}catch{}
+        setupMessage=(copied?"已复制。":"已生成，可手动复制。")+"发到目标聊天，Agent 将直接尝试配对。";
         await refresh();paintDialog();
-      },"primary"));
+      };
+      const prepareWorkBuddy=canConfigure && software==="workbuddy";
+      const promptLabel=prepareWorkBuddy?"登记并复制配对提示词":link?"重新生成配对提示词":"复制配对提示词";
+      body.append(action(promptLabel,()=>issuePrompt(prepareWorkBuddy),"primary"));
+      if(canConfigure && !prepareWorkBuddy)body.append(action("授权连接并复制指令",()=>issuePrompt(true)));
       if(link)body.append(action("取消配对",async()=>{await post("disconnect",{link:link.id});code=null;await refresh();}));
       if(!link && candidates.length) {
         const group=section(body,"接回此幻灯片的既有会话");
@@ -221,6 +242,14 @@ const SessionDock = (() => {
         }));
       }
     }
+    body.append(action("新手引导",async()=>{
+      const host={Codex:"codex",DSH:"dsh",WorkBuddy:"workbuddy"}[link?.host]||software;
+      if(guideExe && window.chrome?.webview){
+        if(host==="workbuddy" && canConfigure)await configureHost(host);
+        window.chrome.webview.postMessage("connection-guide:"+host);
+      }
+      else window.open("/agent-guide.html#"+host,"_blank","noopener,width=480,height=440");
+    }));
     const info=nodes("details");info.append(nodes("summary","查看本机 MCP 配置"));
     if(candidates.length){
       const group=section(body,"其他已连接会话");

@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("可页")]
 [assembly: System.Reflection.AssemblyProduct("可页")]
 [assembly: System.Reflection.AssemblyCompany("项目作者（GitHub 账号）：BooksBoss17")]
-[assembly: System.Reflection.AssemblyFileVersion("1.7.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.7.1.0")]
 
 internal static class Program
 {
@@ -29,6 +29,12 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if(args.Length==2 && args[0]=="--guide"){
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            try{ConnectionGuide.ShowFor(args[1]);}catch(Exception ex){Alert(ex.Message);}
+            return;
+        }
         using (var running = new System.Threading.Mutex(false, "Keye.Desktop.Editor"))
             Run(args);
     }
