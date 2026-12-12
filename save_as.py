@@ -3,10 +3,11 @@ import hashlib
 import json
 import os
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 from deck import Conflict, check
-from portable import offline_pack, source_fingerprint
+from portable import filename, offline_pack, source_fingerprint
 from equations import normalize
 from store import dump
 import document_history
@@ -131,10 +132,30 @@ def refresh_working_file(store,key):
             return "已保留库内版本："+str(error)
 
 
-def save_working_file(store, key, revision, destination=None):
+def _board_file_path(store, db, key, deck):
+    """Choose a new combined document once, never overwriting an unrelated file."""
+    source = db.execute("SELECT path FROM source_locations WHERE deck=?", (key,)).fetchone()
+    original = Path(source[0]) if source else None
+    if original and original.is_file() and original.suffix.lower() in {".ppt",".pptx",".html",".htmlppt"}:
+        folder, stem = original.parent, original.stem
+    else:
+        folder = store.path.parent.resolve() / "documents"
+        folder.mkdir(exist_ok=True)
+        stem = filename(deck["title"], "")
+    base = folder / (stem + ".htmlppt")
+    for n in range(1, 10001):
+        candidate = base if n == 1 else folder / (stem + " (" + str(n) + ").htmlppt")
+        if not os.path.lexists(candidate) and not db.execute(
+                "SELECT 1 FROM working_files WHERE path=? COLLATE NOCASE", (str(candidate),)).fetchone():
+            return candidate
+    raise Conflict("请选择其他 HTMLPPT 文件名")
+
+
+def save_working_file(store, key, revision, destination=None, *, connection=None, include_boards=False):
     creating = destination is not None
-    with store.db() as db:
-        db.execute("BEGIN IMMEDIATE")
+    with (store.db() if connection is None else nullcontext(connection)) as db:
+        if connection is None:
+            db.execute("BEGIN IMMEDIATE")
         deck = current_deck(store,db,key,revision)
         if creating:
             supplied = Path(destination)
@@ -150,19 +171,22 @@ def save_working_file(store, key, revision, destination=None):
             target = store.insert_deck(db,deck,"另存为")
         else:
             row = db.execute("SELECT path,digest FROM working_files WHERE deck=?", (key,)).fetchone()
-            if not row:
+            if include_boards and (not row or Path(row["path"]).suffix.lower() != ".htmlppt"):
+                path, expected, target = _board_file_path(store,db,key,deck), None, key
+            elif not row:
                 document_history.saved(db,key,revision)
                 return {"id":key,"file":None}
-            path, expected, target = Path(row["path"]), row["digest"], key
-            source = db.execute("SELECT path FROM source_locations WHERE deck=?", (key,)).fetchone()
-            if not source or Path(source[0]).resolve() != path:
-                raise Conflict("当前文稿的关联位置已变更，请另存为新文件")
-            if _digest(path) != expected:
-                raise Conflict("原文件已被移动或修改，请重新打开或另存为")
-            synced = db.execute("SELECT revision FROM working_file_sync WHERE deck=?", (key,)).fetchone()
-            if synced and synced[0] == revision:
-                document_history.saved(db,key,revision)
-                return {"id":key,"file":str(path)}
+            else:
+                path, expected, target = Path(row["path"]), row["digest"], key
+                source = db.execute("SELECT path FROM source_locations WHERE deck=?", (key,)).fetchone()
+                if not source or Path(source[0]).resolve() != path:
+                    raise Conflict("当前文稿的关联位置已变更，请另存为新文件")
+                if _digest(path) != expected:
+                    raise Conflict("原文件已被移动或修改，请重新打开或另存为")
+                synced = db.execute("SELECT revision FROM working_file_sync WHERE deck=?", (key,)).fetchone()
+                if synced and synced[0] == revision:
+                    document_history.saved(db,key,revision)
+                    return {"id":key,"file":str(path)}
         payload = offline_pack(store.pack_deck(db,deck),target).encode("utf8")
         digest = hashlib.sha256(payload).hexdigest()
         fingerprint = source_fingerprint(path.name,[digest])

@@ -23,7 +23,7 @@ internal sealed class Backend : IDisposable
         if(process!=null && !process.HasExited) AllowSetForegroundWindow(process.Id);
     }
 
-    internal async Task Start(string home, string file)
+    internal async Task Start(string home, string file, Action<int,string> progress)
     {
         string root = AppDomain.CurrentDomain.BaseDirectory;
         string script = Path.Combine(root, "app", "studio.py");
@@ -35,17 +35,26 @@ internal sealed class Backend : IDisposable
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
         info.EnvironmentVariables["KEYE_WINDOW_DELIVERY_TOKEN"]=WindowToken.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (progress != null) info.EnvironmentVariables["KEYE_OPEN_PROGRESS"]="1";
         process = Process.Start(info);
         var error = process.StandardError.ReadToEndAsync();
-        var handshake = process.StandardOutput.ReadLineAsync();
-        if (await Task.WhenAny(handshake, Task.Delay(TimeSpan.FromMinutes(file == null ? 1 : 22))) != handshake)
-            throw new TimeoutException("幻灯片服务启动超时。");
-        string line = await handshake;
-        if (String.IsNullOrWhiteSpace(line)) {
-            string reason = (await error).Trim();
-            throw new IOException("幻灯片服务未能启动。\n" + reason.Substring(Math.Max(0, reason.Length - 500)));
+        var deadline = Task.Delay(TimeSpan.FromMinutes(file == null ? 1 : 22));
+        var json = new JavaScriptSerializer();
+        Dictionary<string,string> message;
+        while (true) {
+            var next = process.StandardOutput.ReadLineAsync();
+            if (await Task.WhenAny(next,deadline) != next)
+                throw new TimeoutException("幻灯片服务启动超时。");
+            string line = await next;
+            if (String.IsNullOrWhiteSpace(line)) {
+                string reason = (await error).Trim();
+                throw new IOException("幻灯片服务未能启动。\n" + reason.Substring(Math.Max(0, reason.Length - 500)));
+            }
+            message = json.Deserialize<Dictionary<string,string>>(line);
+            string percent;
+            if (!message.TryGetValue("progress",out percent)) break;
+            if (progress != null) progress(int.Parse(percent), message["detail"]);
         }
-        var message = new JavaScriptSerializer().Deserialize<Dictionary<string,string>>(line);
         var uri = new Uri(message["url"]);
         if (uri.Scheme != "http" || uri.Host != "127.0.0.1" || !uri.Fragment.StartsWith("#access="))
             throw new InvalidDataException("本地幻灯片服务地址无效。");

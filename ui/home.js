@@ -384,6 +384,7 @@ function setBusy(value) {
   busy = value;
   updateBatchBar();
   get("newDeck").disabled = get("openFile").disabled = value;
+  get("convertPpt").disabled = value;
   get("createForm").querySelector("[type=submit]").disabled = value;
 }
 async function openDocument(action, connection) {
@@ -416,9 +417,15 @@ get("newDeck").onclick = () => {
   get("newName").focus();
 };
 get("cancelNew").onclick = () => get("create").close();
-get("openStatement").onclick = () => {
-  get("copyStatus").textContent = "";
-  homePreferences.open("about");
+get("openStatement").onclick = () => homePreferences.open("about");
+get("openFormat").onclick = () => homePreferences.open("format");
+document.querySelector(".format-details").ontoggle = event => {
+  if (event.target.open) event.target.scrollIntoView({block:"nearest"});
+};
+get("exampleUnits").oninput = event => {
+  const units = event.target.valueAsNumber;
+  event.target.setAttribute("aria-valuetext", units + " 件");
+  get("exampleSales").value = units + " 件 · " + (units * 50).toLocaleString("zh-CN") + " 元";
 };
 get("githubProject").onclick = async e => {
   if (!window.chrome?.webview || !new URLSearchParams(location.search).has("desktop")) return;
@@ -436,6 +443,7 @@ get("copySource").onclick = async () => {
     address.select();
     get("copyStatus").textContent = "地址已选中，可用系统复制命令复制";
   }
+  get("copyStatus").scrollIntoView({block:"nearest"});
 };
 get("createForm").onsubmit = (e) => {
   e.preventDefault();
@@ -448,6 +456,30 @@ get("createForm").onsubmit = (e) => {
   if(connection)openDocument(() => api("/api/create", { title }),connection);
 };
 get("openFile").onclick = () => get("file").click();
+get("convertPpt").onclick = () => get("convertInput").click();
+get("convertInput").onchange = async e => {
+  const input=e.target, file=input.files[0];
+  input.value="";
+  if (!file || busy) return;
+  setBusy(true);
+  get("notice").textContent="正在转换 "+file.name+"…";
+  try {
+    const result=await convertWithProgress("/api/convert-ppt",file);
+    const link=document.createElement("a");
+    link.href="/api/export/"+result.id+"?converted=1&title="+encodeURIComponent(file.name.replace(/\.pptx?$/i,""));
+    link.download=file.name.replace(/\.pptx?$/i,".htmlppt");
+    link.click();
+    const notice=get("notice");
+    notice.textContent="已转换，可保存 HTMLPPT。";
+    if(result.report?.length){
+      const details=document.createElement("details"),summary=document.createElement("summary");
+      summary.textContent="转换说明（"+result.report.length+"）";details.append(summary);
+      for(const note of result.report){const line=document.createElement("p");line.textContent=note;details.append(line);}
+      notice.append(details);
+    }
+  } catch(error){report(error);}
+  finally {setBusy(false);}
+};
 get("file").onchange = () => {
   const file = get("file").files[0];
   get("file").value = "";
@@ -561,6 +593,17 @@ function renderConnections(files){
       const kind=link.kind==="api"?"API 模型":link.host || "Agent 会话";
       const label=link.label && link.label!==kind ? kind+" · "+link.label : kind;
       row.append(node("span",label),node("span",{enabled:"已启用",bound:"已绑定",pairing:"等待配对"}[link.state],"prefs-scope"));
+      if(link.link){
+        const disconnect=node("button","断开会话","prefs-action");
+        disconnect.onclick=async()=>{
+          if(!confirm("断开《"+file.title+"》与 "+label+" 的会话并取消待处理留言？保留 MCP 服务。"))return;
+          try{
+            await api("/api/session/disconnect-saved",{deck:file.id,link:link.link});
+            await refreshConnections();
+          }catch(e){get("connectionStatus").textContent=e.message;}
+        };
+        row.append(disconnect);
+      }
       card.append(row);
     }
     return card;
@@ -589,16 +632,45 @@ async function refreshConnections(){
   }
 }
 function stopConnectionRefresh(){clearTimeout(connectionsTimer);connectionsRequest++;}
-get("refreshConnections").onclick=refreshConnections;
+const hostNote=get("hostResult").textContent;
+let hostRead=0;
+async function loadHosts(message=hostNote){
+  const request=++hostRead;
+  if(!window.chrome?.webview || !(await api("/api/session/config",{details:true})).canConfigure)return;
+  if(request!==hostRead || !connectionsVisible())return;
+  get("hostResult").textContent=message;
+  get("hostServices").hidden=false;
+  const list=get("hostList");list.replaceChildren();
+  for(const [host,name] of Object.entries(KeyeHosts.names)){
+    const line=node("div","","prefs-row"),label=node("span",name+" · 检查中");
+    line.append(label);list.append(line);
+    KeyeHosts.inspect(host,label,()=>{
+      const remove=node("button","断开 MCP","prefs-action");
+      remove.onclick=async()=>{
+        remove.disabled=true;
+        try{
+          const result=await KeyeHosts.disconnect(host);
+          await Promise.all([loadHosts(result),refreshConnections()]);
+        }catch(e){get("hostResult").textContent=e.message;}
+        finally{remove.disabled=false;}
+      };
+      line.append(remove);
+    });
+  }
+}
+get("refreshConnections").onclick=()=>Promise.all([loadHosts(),refreshConnections()]);
+window.addEventListener("focus",()=>{if(connectionsVisible())loadHosts();});
 get("librarySettings").addEventListener("close",()=>{if(!get("librarySettings").open)stopConnectionRefresh();});
 document.addEventListener("visibilitychange",()=>{if(connectionsVisible())refreshConnections();else stopConnectionRefresh();});
+const loadSelectionPreference = SettingsScreen.selectionPreference(get("selectionPreference"));
 const homePreferences=SettingsScreen.create(get("librarySettings"),"主页设置",async key=>{
   const ticket=++settingsRead;
   stopConnectionRefresh();
+  if(key==="about")get("copyStatus").textContent="";
   if(key==="versions"){await homeRetention.load();return;}
   if(key==="agent"){
     if(lastConnections===null)get("connectionStatus").textContent="正在读取连接…";
-    await refreshConnections();return;
+    await Promise.all([loadSelectionPreference(), refreshConnections(),loadHosts()]);return;
   }
   if(key==="library"){
     get("sortSummary").textContent=get("sort").querySelector("[aria-pressed=true]")?.textContent || "";

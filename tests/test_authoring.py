@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str((Path(__file__).resolve().parents[1])))
 from agent_worker import process_one
-from deck import Conflict, slide, uid
+from deck import Conflict, add_element, blank, element, slide, uid
 from mcp_stdio import TOOLS
 from studio import agent_call
 from store import Store
@@ -80,6 +80,57 @@ class AuthoringTests(unittest.TestCase):
         with self.assertRaises(Conflict):
             self.run_model(feedback, [{"path":["slides","p1","title"],"value":"模型修改"}])
         self.assertEqual(self.store.state(self.key)["deck"]["slides"]["p1"]["title"],"人的修改")
+
+    def test_auto_uses_only_current_page_until_model_requests_deck(self):
+        self.store.transact(self.key, dict(op="edit", request=uid(), base=0, edits=self.new_page))
+        ctx = dict(slide="p1", scope="deck", adaptive=True, selection=[])
+        self.store.transact(self.key, dict(op="comment", request=uid(), base=1, context=ctx, message="调整第二页"))
+        feedback = self.store.state(self.key)["feedback"][-1]
+        requests = []
+
+        def chat(config, messages, timeout):
+            requests.append(json.loads(messages[1]["content"]))
+            if len(requests) == 1:
+                return '{"needsDeck":true}'
+            return json.dumps(dict(edits=[dict(path=["slides","second","title"], value="修改后")], reply="完成"))
+
+        with patch("agent_worker.model_profiles.chat", side_effect=chat):
+            process_one(self.store, self.key, feedback, "localhost", "test", "", config={})
+        self.assertEqual(len(requests), 2)
+        self.assertNotIn("deck", requests[0])
+        self.assertEqual(requests[0]["pages"][1]["id"], "second")
+        self.assertEqual(requests[1]["deck"]["slides"]["second"]["title"], "第二页")
+        self.assertEqual(self.store.state(self.key)["deck"]["slides"]["second"]["title"], "修改后")
+
+    def test_layer_preference_frozen_for_mcp_and_feedback(self):
+        deck = blank("图层测试")
+        for layer in ("a","b","c"):
+            add_element(deck["slides"]["p1"], element(name="同名图层", text=layer), layer)
+        key = self.store.create(deck)
+        room = uid()
+        pair = session_link.pair(self.store, session_link.issue(self.store,key,room)["code"], "Codex")
+        ctx = dict(slide="p1", scope="deck", adaptive=True, selection=["a","c"])
+        for enabled in (True, False):
+            self.store.workspace_options({"sendSelection":enabled})
+            base = self.store.state(key)["revision"]
+            session_link.send(self.store,key,room,pair["link"],uid(),"修改图层",base,ctx)
+            self.store.transact(key,dict(op="comment",request=uid(),base=base,context=ctx,message="修改图层"))
+            self.store.workspace_options({"sendSelection":not enabled})
+            item = session_link.receive(self.store,pair["credential"],0)
+            expected = ["a","c"] if enabled else []
+            self.assertEqual(item["context"]["selection"], expected)
+            self.assertEqual(self.store.state(key)["feedback"][-1]["context"]["selection"], expected)
+            self.assertTrue(item["context"]["adaptive"])
+            self.assertIn("最小修改范围", item["authoring"]["instructions"])
+            self.assertEqual([obj["id"] for obj in item["objects"]], expected or ["a","b","c"])
+            session_link.reply(self.store,pair["credential"],item["feedbackId"],"完成")
+
+    def test_page_feedback_rejects_cross_page_edits(self):
+        feedback = self.feedback()
+        with self.assertRaisesRegex(ValueError, "当前页"):
+            self.store.transact(self.key, dict(op="edit", request=uid(), base=1,
+                                feedbackId=feedback["id"], reply="完成", edits=self.new_page))
+        self.assertEqual(self.store.state(self.key)["deck"]["order"], ["p1"])
 
     def test_model_format_repair_is_bounded_and_atomic(self):
         feedback = self.feedback("deck")

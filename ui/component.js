@@ -1,5 +1,5 @@
 function slideWheelDelta(event) {
-  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey)
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
     return 0;
 
   const { deltaMode, deltaX, deltaY, target } = event;
@@ -23,24 +23,44 @@ function slideWheelDelta(event) {
   return deltaY * (deltaMode === 1 ? 16 : deltaMode === 2 ? innerHeight : 1);
 }
 
-function isSlideArrow(event) {
-  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) ||
-      event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-    return false;
+// Shared verbatim with sandboxed frames. A receiver usually looks like a
+// keyboard, so preserve controls that already use these keys for editing.
+function slideNavigationKey(event, pointerRange = null) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return "";
+  const key = !event.key || event.key==="Unidentified" ? event.code : event.key;
+  if (!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","PageUp","PageDown",
+        "MediaTrackPrevious","MediaTrackNext"].includes(key)) return "";
   const target = event.target;
-  return !(target instanceof Element && (target.isContentEditable ||
-    target.closest('input,textarea,select,audio,video,[role="slider"],[role="spinbutton"],[role="tablist"],[role="listbox"],[role="menu"],[role="radiogroup"]')));
+  // A mouse-operated slider often retains focus after a drag. A subsequent
+  // presenter press must not silently change the animation's parameters.
+  if (pointerRange && target === pointerRange && key !== "ArrowUp" && key !== "ArrowDown") return key;
+  if (target instanceof Element && (target.isContentEditable ||
+    target.closest('input,textarea,select,audio,video,[role="textbox"],[role="combobox"],[role="slider"],[role="spinbutton"],[role="tablist"],[role="listbox"],[role="menu"],[role="radiogroup"]'))) return "";
+  return key;
 }
 
 /* Interactive content runs in a document with a separate, opaque origin. */
 const StudioComponent = (() => {
   // Register after the embedded page has installed its own keyboard handlers.
-  const frameArrows = `addEventListener("load", () => {
-    const eligible = ${isSlideArrow.toString()};
+  const frameNavigation = `addEventListener("load", () => {
+    const navigationKey = ${slideNavigationKey.toString()};
+    let pointerRange = null;
+    addEventListener("pointerdown", event => {
+      pointerRange = event.target.closest?.('input[type="range"]') || null;
+    }, true);
+    addEventListener("focusout", event => {
+      if (event.target === pointerRange) pointerRange = null;
+    }, true);
     addEventListener("keydown", event => {
-      if (!eligible(event) || document.querySelector("dialog[open]")) return;
+      const key = navigationKey(event, pointerRange);
+      if (!key || document.querySelector("dialog[open]")) return;
       event.preventDefault();
-      parent.postMessage({type:"studio-arrow",key:event.key}, "*");
+      // Stepping back can replace this frame. Finish dispatching the key before
+      // asking the player to unmount the focused component.
+      if (!event.repeat) requestAnimationFrame(() => {
+        parent.postMessage({type:"studio-arrow",key}, "*");
+      });
     });
   }, {once:true});`;
   function officeFormula(xml) {
@@ -92,7 +112,7 @@ const StudioComponent = (() => {
     if(loadingPages.has(frame))return;
     loadingPages.add(frame);
     const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
-    const bridge = presenting ? "<script>" + frameArrows +
+    const bridge = presenting ? "<script>" + frameNavigation +
       "addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]'))parent.postMessage({type:'studio-web-exit'},'*')});<\/script>" :
       frame.inert ? "" : "<script>("+editorZoomEvents.toString()+")();<\/script>";
     try {
@@ -127,11 +147,25 @@ const StudioComponent = (() => {
       parent.postMessage({type:"keye-editor-component",op,x:e.clientX/innerWidth,y:e.clientY/innerHeight,
         hasControls:op==="menu" && !!document.querySelector('button,input,select,textarea,[role="button"],[role="slider"]')}, "*");
     }
+    // A pointer can enter a sandboxed frame without entering its parent layer.
+    let lastEnter=-Infinity;
+    function signalHover(e){
+      if(e.pointerType==="touch" || e.buttons || performance.now()-lastEnter<80)return;
+      lastEnter=performance.now();
+      tell("enter",e);
+    }
+    addEventListener("pointerover",e=>{if(!e.relatedTarget)signalHover(e);},true);
+    addEventListener("pointerout",e=>{
+      if(!e.relatedTarget){lastEnter=-Infinity;tell("leave",e);}
+    },true);
     addEventListener("pointerdown",e=>{
       if(e.button===0)tell("select",e);
       if(e.button===2){pointer=e.pointerId;document.documentElement.setPointerCapture(pointer);tell("start",e);}
     },true);
-    addEventListener("pointermove",e=>{if(e.pointerId===pointer)tell("move",e);},true);
+    addEventListener("pointermove",e=>{
+      if(e.pointerId===pointer)tell("move",e);
+      else signalHover(e);
+    },true);
     addEventListener("pointerup",e=>{if(e.pointerId===pointer){pointer=null;tell("end",e);}},true);
     addEventListener("pointercancel",e=>{if(e.pointerId===pointer){pointer=null;tell("cancel",e);}},true);
     addEventListener("contextmenu",e=>{e.preventDefault();tell("menu",e);},true);
@@ -155,7 +189,7 @@ const StudioComponent = (() => {
     const policy =
       "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
     const wheelBridge = wheelNavigation
-      ? frameArrows + slideWheelDelta.toString() +
+      ? frameNavigation + slideWheelDelta.toString() +
         ";addEventListener('load',()=>addEventListener('wheel',event=>{" +
         "const delta=slideWheelDelta(event);if(!delta)return;event.preventDefault();" +
         "parent.postMessage({type:'studio-wheel',delta},'*');" +

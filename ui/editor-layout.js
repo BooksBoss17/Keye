@@ -15,6 +15,7 @@ const EditorLayout = (() => {
     const automatic = Classpage.fit(canvas, viewport, deck);
     const factor = manual === null ? automatic : manual / 100;
     canvas.style.transform = "scale(" + factor + ")";
+    canvas.style.setProperty("--control-unit", 1 / factor + "px");
     const height = parseFloat(canvas.style.height) || deck.height;
     space.style.width = manual === null ? "100%" : "max(100%, " + deck.width * factor + "px)";
     space.style.height = manual === null ? "100%" : "max(100%, " + height * factor + "px)";
@@ -31,11 +32,12 @@ const EditorLayout = (() => {
     slider.setAttribute("aria-valuetext", current + "%");
     byId("zoomOut").disabled = current <= minZoom;
     byId("zoomIn").disabled = current >= maxZoom;
+    EditorPreview.positionGrips();
     return factor;
   }
 
   function setZoom(value, x, y) {
-    if (!S || stopPlay || drag) return;
+    if (!S || stopPlay || drag || viewingBoards) return;
     const next = value === null ? null : clamp(Math.round(value), minZoom, maxZoom);
     if (next === manual) return;
     const view = holder.getBoundingClientRect(), before = canvas.getBoundingClientRect();
@@ -88,14 +90,22 @@ const EditorLayout = (() => {
   let saving = Promise.resolve();
   function limits(side) {
     const width = workspace.clientWidth, overlay = width <= 820;
-    if (side.sign === 1) return [overlay ? 56 : 96, Math.min(480, Math.floor(width * 0.30))];
-    return [200, Math.min(640, Math.floor(width * (overlay ? 0.8 : 0.40)))];
+    // Reserve space for the composer and tools even with both panes at their maxima.
+    if (overlay) return side.sign === 1
+      ? [56, Math.max(56, Math.min(width - 290, Math.floor(width * 0.30)))]
+      : [200, Math.max(200, Math.min(640, Math.floor(width * 0.8)))];
+    const available = width - 360;
+    return side.sign === 1
+      ? [96, Math.floor(Math.min(480, width * 0.30, available * 0.4))]
+      : [200, Math.floor(Math.min(640, width * 0.40, available * 0.6))];
   }
   function apply(side) {
     const [min, max] = limits(side);
-    if (side.width) workspace.style.setProperty(side.css, clamp(side.width, min, max) + "px");
+    const requested = side.width && clamp(side.width, min, max);
+    if (requested) workspace.style.setProperty(side.css, requested + "px");
     else workspace.style.removeProperty(side.css);
-    const now = Math.round(side.pane.getBoundingClientRect().width);
+    // Dragging already supplies the exact pixel width. Avoid a forced synchronous layout.
+    const now = requested || Math.round(side.pane.getBoundingClientRect().width);
     side.grip.setAttribute("aria-valuemin", min);
     side.grip.setAttribute("aria-valuemax", max);
     side.grip.setAttribute("aria-valuenow", clamp(now, min, max));

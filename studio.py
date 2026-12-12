@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from deck import Conflict, apply_edits, blank, check, uid
 from authoring import brief, canvas
 from example import example
 from portable import ROOT, export_suffix, filename, import_ppt, offline, read_html
+from ppt_fonts import FONTS, font_css
 from store import Store, dump
 import session_link
 import web_cache
@@ -37,6 +39,26 @@ from motion import CATALOG, player_script, templates
 
 DEFAULT_HOME = Path(os.environ.get("CLASSPAGE_STUDIO_HOME") or
                     Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ClasspageStudio")
+
+
+def convert_presentation(source, dest, *, progress=None):
+    check(dest.suffix.lower()==".htmlppt" and not dest.exists(),"请选择尚不存在的 HTMLPPT 输出文件")
+    with tempfile.TemporaryDirectory(prefix="keye-convert-") as scratch:
+        library=Store(Path(scratch)/"studio.sqlite")
+        key=import_ppt(library,source,progress=progress)
+        if progress:
+            progress(99,"正在生成 HTMLPPT 文件")
+        with tempfile.NamedTemporaryFile(dir=dest.parent,delete=False) as f:
+            tmp=Path(f.name)
+        try:
+            tmp.write_bytes(offline(library,key).encode("utf8"))
+            if os.name=="nt":
+                os.rename(tmp,dest)
+            else:
+                os.link(tmp,dest)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return library.state(key)["deck"].get("importReport",[])
 
 def save_feedback_file(library, name, stream, size):
     check(bool(name) and name not in {".",".."} and not re.search(r'[<>:"/\\|?*\x00-\x1f]', name)
@@ -64,9 +86,21 @@ def save_presentation_ink(server, key, args):
     command = dict(op="edit", request=args.get("request") or uid(), actor="放映批注",
                    base=args["base"], edits=args["edits"])
     source = server.presentation_file
+    if source is not None:
+        check(key == server.presentation_key, "当前放映文件已切换")
+    has_boards = any(isinstance(edit, dict) and edit.get("path") == ["boards"] for edit in command["edits"])
+    if has_boards and (source is None or source.suffix.lower() != ".htmlppt"):
+        from save_as import save_working_file
+        # A failed file write must also roll back the revision so the live board can be retried.
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            result = store.transact(key, command, connection=db)
+            if result["revision"] != command["base"] + 1:
+                raise Conflict("放映期间文稿已有更新，请先同步后再保存")
+            save_working_file(store, key, result["revision"], connection=db, include_boards=True)
+            return result
     if source is None:
         return store.transact(key, command)
-    check(key == server.presentation_key, "当前放映文件已切换")
     state = store.state(key)
     check(command["base"] == state["revision"], "放映版本已变化，请重新打开")
     deck = apply_edits(state["deck"], state["deck"], command["edits"])
@@ -117,9 +151,9 @@ def reveal_slide_file(file):
     return True
 
 
-def import_path(store, path, *, reopen=False):
+def import_path(store, path, *, reopen=False, progress=None):
     path = Path(path).resolve(strict=True)
-    key = _read_path(store,path,reopen=reopen)
+    key = _read_path(store,path,reopen=reopen,progress=progress)
     if reopen:
         store.remember_source(key,path)
     else:
@@ -127,10 +161,10 @@ def import_path(store, path, *, reopen=False):
     return key
 
 
-def _read_path(store, path, *, reopen):
+def _read_path(store, path, *, reopen, progress=None):
     path = Path(path).resolve(strict=True)
     if path.suffix.lower() in {".ppt", ".pptx"}:
-        return import_ppt(store, path, reopen=reopen)
+        return import_ppt(store, path, reopen=reopen, progress=progress)
     check(path.suffix.lower() in {".html", ".htmlppt"}, "支持 PPT、PPTX、可页 HTMLPPT 或 HTML")
     images = path.parent / "images"
     raw = path.read_bytes()
@@ -249,6 +283,14 @@ def agent_call(store, name, args):
 
 
 class WorkspaceHTTPServer(ThreadingHTTPServer):
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.conversions=tempfile.TemporaryDirectory(prefix="keye-downloads-",ignore_cleanup_errors=True)
+
+    def server_close(self):
+        super().server_close()
+        if hasattr(self,"conversions"):
+            self.conversions.cleanup()
     # Chromium may open several connections at once for covers and the next editor page.
     request_queue_size = 64
 
@@ -278,7 +320,14 @@ class HTTP(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def send_progress_record(self, record):
+        self.wfile.write((dump(record)+"\n").encode("utf8"))
+        self.wfile.flush()
+
     def send(self, code, body, mime="application/json; charset=utf-8", headers=None):
+        if getattr(self,"streaming_ppt",False):
+            self.send_progress_record(body)
+            return
         if not isinstance(body, bytes):
             body = dump(body).encode()
         self.send_response(code)
@@ -300,6 +349,9 @@ class HTTP(BaseHTTPRequestHandler):
         addr = f"127.0.0.1:{self.server.server_port}"
         check(self.headers.get("Host") == addr, "无效服务地址")
         path = urlsplit(self.path).path
+        if not write and path in {f"/fonts/{name}.ttf" for name in FONTS.values()}:
+            self.send(200,(ROOT/"ui"/path[1:]).read_bytes(),"font/ttf")
+            return
         if not write and path in {
             "/",
             "/editor.js",
@@ -333,7 +385,8 @@ class HTTP(BaseHTTPRequestHandler):
                 p = ROOT / "ui" / path[1:]
             self.send(
                 200,
-                player_script().encode("utf8") if path == "/player.js" else p.read_bytes(),
+                player_script().encode("utf8") if path == "/player.js" else
+                p.read_bytes()+font_css().encode("utf8") if path == "/player.css" else p.read_bytes(),
                 {
                     ".html": "text/html; charset=utf-8",
                     ".css": "text/css; charset=utf-8",
@@ -345,7 +398,7 @@ class HTTP(BaseHTTPRequestHandler):
             return
         # The opaque child has no access to the editor cookie. Its short-lived
         # capability authorizes only this page's cache, never an editor operation.
-        guide_route=re.fullmatch(r"/api/onboarding/(workbuddy|dsh|codex)",path)
+        guide_route=re.fullmatch(r"/api/onboarding/(workbuddy|dsh|codex|claude)",path)
         if write and guide_route:
             host=guide_route[1]
             length=int(self.headers.get("Content-Length","0"))
@@ -410,15 +463,36 @@ class HTTP(BaseHTTPRequestHandler):
                     },
                 )
                 return
-            if path == "/api/import-ppt":
+            if path in {"/api/import-ppt","/api/convert-ppt"}:
                 name = Path(unquote(self.headers.get("X-Filename", ""))).name
                 check(name and not any(c in name for c in '<>:"/\\|?*'), "无效文件名")
+                progress=None
+                if self.headers.get("X-Keye-Progress")=="1":
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/x-ndjson; charset=utf-8")
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("X-Content-Type-Options","nosniff")
+                    self.send_header("Connection","close")
+                    self.end_headers()
+                    self.streaming_ppt=self.close_connection=True
+                    def progress(percent,detail):
+                        self.send_progress_record({"progress":percent,"detail":detail})
                 with tempfile.TemporaryDirectory(prefix="classpage-input-") as tmp:
                     src = Path(tmp) / name
                     src.write_bytes(data)
-                    key = import_ppt(store, src, reopen=self.headers.get("X-Studio-Open") == "1")
+                    if path=="/api/convert-ppt":
+                        ticket=uid()
+                        spool=Path(self.server.conversions.name)
+                        for old in spool.glob("*.htmlppt"):
+                            try:
+                                if old.stat().st_mtime < time.time()-3600:old.unlink(missing_ok=True)
+                            except OSError: pass
+                        report=convert_presentation(src,spool/(ticket+".htmlppt"),progress=progress)
+                        self.send(201,{"id":ticket,"report":report})
+                        return
+                    key = import_ppt(store, src, reopen=self.headers.get("X-Studio-Open") == "1",progress=progress)
                 record_open_source(store, key, name, self.headers.get("X-Studio-Source"))
-                self.send(201, {"id": key})
+                self.send(201, {"id": key, "report":store.state(key)["deck"].get("importReport",[])})
                 return
             if path == "/api/asset":
                 self.send(
@@ -521,7 +595,7 @@ class HTTP(BaseHTTPRequestHandler):
                 guide_exe=self.guide_executable()
                 self.send(200,{"config":config,"canConfigure":available,
                           "guideExe":str(guide_exe) if guide_exe else None,
-                          "guideTickets":{host:self.guide_ticket(host) for host in ("workbuddy","dsh","codex")} if guide_exe else {}} if args.get("details") else config)
+                          "guideTickets":{host:self.guide_ticket(host) for host in ("workbuddy","dsh","codex","claude")} if guide_exe else {}} if args.get("details") else config)
                 return
             if path == "/api/workspace-options":
                 self.send(200, store.workspace_options(args))
@@ -719,7 +793,10 @@ class HTTP(BaseHTTPRequestHandler):
                     "SELECT revision FROM decks WHERE id=?", (key,)
                 ).fetchone()
                 check(row, "幻灯片不存在")
-            result = {"revision": row[0], "apiModel":self.server.worker_model if self.server.worker_deck==key
+                options = store.workspace_options(connection=db)
+            result = {"revision": row[0], "sendSelection": options["sendSelection"],
+                      "holdEnterToCancel": options["holdEnterToCancel"],
+                      "apiModel":self.server.worker_model if self.server.worker_deck==key
                       and self.server.worker and self.server.worker.is_alive() else ""}
             query = parse_qs(urlsplit(self.path).query)
             if "room" in query:
@@ -739,6 +816,23 @@ class HTTP(BaseHTTPRequestHandler):
             )
             return
         elif path.startswith("/api/export/"):
+            query=parse_qs(urlsplit(self.path).query)
+            if query.get("converted")==["1"]:
+                ticket=path.rsplit("/",1)[-1]
+                check(re.fullmatch("[a-f0-9]{32}",ticket),"无效的转换任务")
+                file=Path(self.server.conversions.name)/(ticket+".htmlppt")
+                name=filename(query.get("title",["幻灯片"])[0],".htmlppt")
+                check(file.is_file(),"转换文件已取走或已过期，请重新转换")
+                with file.open("rb") as stream:
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/octet-stream")
+                    self.send_header("Content-Length",str(os.fstat(stream.fileno()).st_size))
+                    self.send_header("Content-Disposition","attachment; filename*=UTF-8''"+quote(name))
+                    self.send_header("Cache-Control","no-store")
+                    self.end_headers()
+                    shutil.copyfileobj(stream,self.wfile)
+                file.unlink(missing_ok=True)
+                return
             key = path.split("/")[-1]
             export_format = parse_qs(urlsplit(self.path).query).get("format", ["html"])
             check(export_format in (["html"], ["htmlppt"]), "未知的幻灯片导出格式")
@@ -842,6 +936,7 @@ def main():
         default="serve",
         choices=[
             "serve",
+            "convert",
             "catalog",
             "library",
             "inspect",
@@ -856,7 +951,15 @@ def main():
         ],
     )
     parser.add_argument("--args", type=Path, help="UTF-8 JSON parameters")
+    parser.add_argument("--input", type=Path, help="待转换的 PPT 或 PPTX 文件")
+    parser.add_argument("--output", type=Path, help="新 HTMLPPT 路径，默认存到原文件旁")
     args = parser.parse_args()
+    if args.action == "convert":
+        if not args.input:
+            parser.error("convert 需要 --input")
+        dest=args.output or args.input.with_suffix(".htmlppt")
+        print(dump({"file":str(dest.resolve()),"report":convert_presentation(args.input,dest)}))
+        return
     store = Store(args.home / "studio.sqlite")
     if args.action == "mcp":
         from mcp_stdio import serve
@@ -879,7 +982,13 @@ def main():
         source = args.open.resolve(strict=True)
         with source.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").digest()
-    target = import_path(store, args.open, reopen=True) if args.open else None
+    progress=None
+    if args.desktop and args.open and args.open.suffix.lower() in {".ppt",".pptx"} and os.getenv("KEYE_OPEN_PROGRESS")=="1":
+        def progress(percent,detail):
+            print(dump({"progress":str(percent),"detail":detail}),flush=True)
+    target = import_path(store, args.open, reopen=True, progress=progress) if args.open else None
+    if progress:
+        progress(100,"正在打开编辑器")
     store.initialize_home(example)
     server = WorkspaceHTTPServer(("127.0.0.1", args.port), HTTP)
     server.daemon_threads = True

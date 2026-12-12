@@ -15,6 +15,7 @@ let docId = "",
   inspector = "design",
   dockView = "chat",
   dockOpen = true,
+  authoringScope = "auto",
   selectionButton = "left",
   areaMode = false,
   reference = false;
@@ -102,11 +103,11 @@ const transitions = {
     Object.entries(StudioCatalog.transitions).map(([id, e]) => [id, e.label]),
   ),
 };
-function toast(msg) {
+function toast(msg, duration = 4200) {
   $("toast").textContent = msg;
   $("toast").hidden = false;
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => ($("toast").hidden = true), 4200);
+  noticeTimer = setTimeout(() => ($("toast").hidden = true), duration);
 }
 function button(text, fn, cls = "") {
   const b = nodes("button", text, cls);
@@ -171,7 +172,12 @@ async function refresh(force = false, opening = false) {
   const previous = S;
   S = cur;
   if (historyRevision !== null && historyRevision !== cur.revision && historyPanel.matches(":popover-open")) historyPanel.hidePopover();
-  if (!S.deck.slides[pageId]) pageId = S.deck.order[0];
+  if (!S.deck.slides[pageId]) {
+    pageId = S.deck.order[0];
+    selected = [];
+    region = null;
+    step = 0;
+  }
   selected = selected.filter((id) => obj(id));
   render(!force);
   if (opening && cur.fileWarning) toast(cur.fileWarning);
@@ -276,8 +282,11 @@ async function openDeck(id, leftCurrent=false) {
   const state = await api("/api/open/" + id, {});
   if (ticket !== openingTicket) return;
   ++refreshTicket;
+  if (areaMode) updateAreaTool(false);
+  if (viewingBoards) switchRail(false);
+  boardIndex=0;
   docId = id;
-  $("authoringScope").value = "page";
+  setAuthoringScope("auto");
   startHistory(state);
   S = state;
   if ($("editorSettings").open) $("editorSettings").close();
@@ -396,6 +405,7 @@ $("focusCanvas").onclick = () =>
   focusCanvas(!$("workspace").classList.contains("focus-canvas"));
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !stopPlay && !document.querySelector("dialog[open]")) {
+    if(viewingBoards){ switchRail(false); $("slideMode").focus(); return; }
     if (drag) {
       stopPointer();
       region = null;
@@ -408,6 +418,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 function pickPage(id) {
+  if(viewingBoards)switchRail(false);
   pageId = id;
   selected = [];
   region = null;
@@ -447,12 +458,13 @@ function render(preserveFocus = false) {
     String(S.deck.order.indexOf(pageId) + 1).padStart(2, "0") +
     " / " +
     S.deck.order.length;
-  $("pagelabel").textContent = slide().title;
+  $("pagelabel").textContent = $("pagelabel").title = slide().title;
   if (!slide().webPage) $("dimensions").textContent = S.deck.width + " × " + S.deck.height;
   $("pending").textContent =
     S.feedback.filter((f) => f.state === "pending").length || "";
   const focused = document.activeElement;
   drawThumbs();
+  if(viewingBoards)renderBoards();
   const stamp = visualKey(slide());
   if (
     mountedDoc !== docId ||
@@ -484,6 +496,108 @@ const thumbObserver = new IntersectionObserver(
   { root: $("thumbs"), rootMargin: "80px" },
 );
 const thumbEntries = new Map();
+let viewingBoards=false,boardIndex=0,boardList=null;
+const boardThumbObserver=new IntersectionObserver(entries=>{
+  for(const entry of entries){
+    const pic=entry.target;
+    if(!entry.isIntersecting || !pic.isConnected || !viewingBoards)continue;
+    const board=boardList[Number(pic.dataset.board)];
+    if(!board)continue;
+    const {width,height}=board.width?board:S.deck;
+    const c=nodes("canvas"),ratio=Math.min(2*pic.clientWidth/width,720/width,480/height);
+    c.width=Math.max(1,Math.round(width*ratio));
+    c.height=Math.max(1,Math.round(height*ratio));
+    const g=c.getContext("2d");
+    g.imageSmoothingQuality="high";
+    g.scale(c.width/width,c.height/height);
+    for(const key of board.order){
+      const o=board.elements[key];
+      g.save();
+      if(o.ink.masks.length){
+        g.translate(o.x+o.w/2,o.y+o.h/2);g.rotate(o.rotation*Math.PI/180);
+        g.drawImage(inkCanvas(o),-o.w/2,-o.h/2,o.w,o.h);
+      }else{
+        const m=inkMatrix(o);
+        g.transform(m.a,m.b,m.c,m.d,m.e,m.f);
+        g.strokeStyle=g.fillStyle=o.color;
+        g.lineWidth=Math.max(o.size,2/ratio);
+        g.lineCap=g.lineJoin="round";
+        g.beginPath();traceInk(g,o.ink.points,0,true);g.stroke();
+      }
+      g.restore();
+    }
+    pic.replaceChildren(c);
+    boardThumbObserver.unobserve(pic);
+  }
+},{root:$("boardThumbs"),rootMargin:"80px"});
+function fitBoardPreview(){
+  const board=boardList?.[boardIndex];
+  if(viewingBoards && board)Classpage.fit($("savedBoard"),$("boardHolder"),board.width?board:S.deck);
+}
+new ResizeObserver(fitBoardPreview).observe($("boardHolder"));
+function renderBoards(){
+  const list=$("boardThumbs"),boards=S.deck.boards || [];
+  boardIndex=Math.min(boardIndex,Math.max(0,boards.length-1));
+  if(boardList!==boards){
+    boardList=boards;
+    boardThumbObserver.disconnect();
+    list.replaceChildren();
+    for(const [i,board] of boards.entries()){
+      const title="黑板 "+(i+1);
+      const thumb=button("",()=>{boardIndex=i;renderBoards();},"thumb");
+      thumb.setAttribute("aria-label",title);
+      const pic=nodes("span","","pic");
+      pic.dataset.board=i;
+      pic.style.aspectRatio=(board.width||S.deck.width)+"/"+(board.height||S.deck.height);
+      thumb.append(pic,nodes("span",title,"caption"));
+      list.append(thumb);
+      boardThumbObserver.observe(pic);
+    }
+  }
+  const preview=$("savedBoard");
+  $("noBoards").hidden=!!boards.length;
+  preview.hidden=!boards.length;
+  $("boardPosition").textContent=boards.length?"黑板 "+(boardIndex+1)+" / "+boards.length:"黑板";
+  if(!boards.length){preview.replaceChildren();return;}
+  const old=list.querySelector("[aria-current]");
+  old?.removeAttribute("aria-current");
+  old?.classList.remove("on");
+  const active=list.children[boardIndex];
+  active.classList.add("on");active.setAttribute("aria-current","page");
+  active.scrollIntoView({block:"nearest"});
+  const board=boards[boardIndex];
+  Classpage.mount(preview,board.width?board:S.deck,boardSheet(board));
+  fitBoardPreview();
+}
+function switchRail(show){
+  if(!S || show===viewingBoards)return;
+  viewingBoards=show;
+  if(show){
+    showInspector(false);focusCanvas(false);
+    EditorPreview.reset();stopInlinePreview?.();stopInlinePreview=null;
+    if(thumbMenu.matches(":popover-open"))thumbMenu.hidePopover();
+  }
+  $("workspace").classList.toggle("view-boards",show);
+  $("slideMode").setAttribute("aria-pressed",String(!show));
+  $("boardMode").setAttribute("aria-pressed",String(show));
+  $("slideRail").setAttribute("aria-label",show?"黑板导航":"幻灯片导航");
+  $("boardThumbs").hidden=$("boardViewer").hidden=!show;
+  if(show)renderBoards();
+  else {
+    boardThumbObserver.disconnect();
+    $("savedBoard").replaceChildren();$("boardThumbs").replaceChildren();
+    boardList=null;resize();
+  }
+}
+$("slideMode").onclick=()=>switchRail(false);
+$("boardMode").onclick=()=>switchRail(true);
+$("leaveBoardView").onclick=()=>{switchRail(false);$("slideMode").focus();};
+$("railMode").onkeydown=e=>{
+  if(!["ArrowLeft","ArrowRight"].includes(e.key))return;
+  e.preventDefault();e.stopPropagation();
+  switchRail(e.key==="ArrowRight");
+  $(viewingBoards?"boardMode":"slideMode").focus();
+};
 const thumbMenu = $("thumbMenu");
 const removeThumbItem = thumbMenu.querySelector('[data-page-action="delete"]');
 let railDeck = null,
@@ -634,6 +748,7 @@ function resize() {
 function selectionPaint() {
   for (const box of $("canvas").querySelectorAll("[data-object]"))
     box.classList.toggle("selected", selected.includes(box.dataset.object));
+  EditorPreview.positionGrips();
   $("selectionStatus").textContent = selected.length
     ? "已选 " + selected.length + " 个对象"
     : "";
@@ -710,6 +825,7 @@ new ResizeObserver(([entry]) => {
     Classpage.fit(c, c.parentElement, S.deck);
 }).observe($("thumbs"));
 function choose(ids) {
+  if (ids.length && areaMode) updateAreaTool(false);
   selected = ids;
   region = null;
   $("canvas").querySelector(".marquee")?.remove();
@@ -733,13 +849,16 @@ function setSelectionButton(button) {
   $("regionTool").classList.toggle("chosen", !left);
   $("areaTool").title = "按住" + (left ? "左键" : "右键") + "划出区域，供 Agent 定位修改";
 }
-function setAreaMode(on) {
-  if (drag) { stopPointer(); paint(); }
+function updateAreaTool(on) {
   areaMode = on;
   $("canvas").classList.toggle("selecting-area",on);
-  if (on) $("authoringScope").value = "page";
   $("areaTool").setAttribute("aria-pressed", String(on));
   $("areaTool").classList.toggle("chosen", on);
+}
+function setAreaMode(on) {
+  if (drag) { stopPointer(); paint(); }
+  updateAreaTool(on);
+  if (on) setAuthoringScope("page");
   if (S) choose([]);
 }
 $("selectTool").onclick = () => setSelectionButton("left");
@@ -796,7 +915,7 @@ $("holder").onpointerdown = (e) => {
   else if (id) {
     const r = box.getBoundingClientRect(),
       resizing =
-        selected.includes(id) &&
+        !e.target.closest(".component-grip") && selected.includes(id) &&
         e.clientX > r.right - 10 &&
         e.clientY > r.bottom - 10;
     if (e.shiftKey || e.ctrlKey) {
@@ -1247,13 +1366,15 @@ function panel() {
       (v, base) => edit([set(["theme", "accent"], v)], base),
       "color",
     );
+    const themeActions = nodes("div", "", "theme-actions");
+    b.append(themeActions);
     for (const [scope,label] of [["page","统一本页主题色"],["deck","统一所有幻灯片主题色"]]) {
-      b.append(button(label, async () => {
+      themeActions.append(button(label, async () => {
         if (!await finishEdits())return toast("请先确认配色修改已保存到编辑器");
         if (areaMode) setAreaMode(false);
         region = null;
         choose([]);
-        $("authoringScope").value = scope;
+        setAuthoringScope(scope);
         showDock("chat",true);
         const target = scope === "deck" ? "这份幻灯片的所有页面" : "当前第 "+(S.deck.order.indexOf(pageId)+1)+" 页";
         const instruction = "请统一"+target+"的配色，使用主题色 "+S.deck.theme.accent+
@@ -1405,6 +1526,8 @@ function panel() {
     "system-ui": "系统字体",
     serif: "衬线",
     "Microsoft YaHei": "微软雅黑",
+    "Noto Sans SC": "思源黑体（内置）",
+    "Noto Serif SC": "思源宋体（内置）",
     KaiTi: "楷体",
     "Cambria Math": "Cambria Math",
   });
@@ -1476,6 +1599,15 @@ function arrangeSelection(root) {
       ),
     );
 }
+function setAuthoringScope(scope) {
+  authoringScope = scope;
+  // AI 自定义沿用本页边界，保留专用草稿和创作指令。
+  const mode = scope === "scene" ? "page" : scope;
+  $("authoringScope").querySelector('input[value="' + mode + '"]').checked = true;
+}
+function feedbackSelection() {
+  return workspaceOptions.sendSelection === false || region ? [] : selected.filter(id => obj(id));
+}
 let currentDraft = "",
   shownFeedback,
   shownPageOrder,
@@ -1514,28 +1646,27 @@ function renderDock(keepNotes = false) {
     }
     return;
   }
-  const scope = $("authoringScope").value;
-  const key = scope === "page" ? docId + "/" + pageId : JSON.stringify([docId, scope, scope === "deck" ? "" : pageId]);
+  const scope = authoringScope;
+  const key = scope === "page" || scope === "auto" ? docId + "/" + pageId :
+    JSON.stringify([docId, scope, scope === "deck" ? "" : pageId]);
   if (key !== currentDraft) {
     currentDraft = key;
     $("message").value = restoreDraft(key) || "";
+    $("message").disabled = false;
   }
   $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || (SessionDock.pending && !(workerModel && workerDeck===docId)) || !$("message").value.trim();
   const activeModel=workerDeck===docId && workerModel;
   $("connectAgent").textContent=activeModel?"API · "+activeModel:"连接模型";
   $("connectAgent").title = activeModel?"API · "+activeModel:SessionDock.bound?SessionDock.describe():"连接模型";
-  const where =
-    selected.map((k) => obj(k).name).join("、") ||
-    (region ? "圈选区域" : "整页");
-  $("message").placeholder = scope === "deck" ? "描述受众、目标和演示时长" :
+  const layers = feedbackSelection().map(id => obj(id).name || id);
+  const where = layers.length ? layers.join("、") : region ? "圈选区域" :
+    areaMode ? "请先划区" : scope === "auto" ? "" : "整页";
+  $("message").placeholder = scope === "deck" ? "输入整份幻灯片的修改要求" :
     scope === "scene" ? "描述要演示的过程或互动方式" : "输入修改要求，或将文件拖到这里";
-  $("feedbackContext").textContent = scope === "deck" ? "整份文稿 · " + S.deck.order.length + " 页" :
-    "第 " +
-    (S.deck.order.indexOf(pageId) + 1) +
-    " 页 · " +
-    where +
-    " · 步骤 " +
-    step;
+  const pageLabel = "第 " + (S.deck.order.indexOf(pageId) + 1) + " 页";
+  const details = scope === "deck" ? [layers.length && pageLabel, layers.join("、"), "共 " + S.deck.order.length + " 页"] :
+    [pageLabel, scope === "scene" && "AI 自定义", where, "步骤 " + step];
+  $("feedbackContext").textContent = details.filter(Boolean).join(" · ");
   $("feedbackContext").title = $("feedbackContext").textContent;
   if (S.feedback === shownFeedback && S.deck.order === shownPageOrder && shownSessionMarker === SessionDock.marker) return;
   shownSessionMarker = SessionDock.marker;
@@ -1587,26 +1718,50 @@ function showDock(view, focus = false) {
   renderDock();
   if (focus) $("message").focus();
 }
-$("authoringScope").onchange = () => {
-  if (areaMode && $("authoringScope").value !== "page") setAreaMode(false);
-  showDock("chat", true);
-};
+for (const radio of $("authoringScope").querySelectorAll("input")) {
+  radio.onclick = () => {
+    if (areaMode && radio.value !== "page") setAreaMode(false);
+    setAuthoringScope(radio.value);
+    renderDock(true);
+  };
+}
+const enterHoldMs = 700;
+const enterCancelled = "已取消发送，草稿已保留";
+let pendingEnter = null;
+function clearPendingEnter() {
+  if (!pendingEnter) return;
+  clearTimeout(pendingEnter.timer);
+  pendingEnter = null;
+}
+function cancelHeldEnter() {
+  clearPendingEnter();
+  toast(enterCancelled, 1600);
+}
+// A release in a different window, draft or IME session must not send.
+for (const type of ["blur", "compositionstart"]) $("message").addEventListener(type, clearPendingEnter);
+window.addEventListener("blur", clearPendingEnter);
+document.addEventListener("visibilitychange", clearPendingEnter);
 $("message").oninput = (e) => {
+  clearPendingEnter();
   messageDraft.set(currentDraft, e.target.value);
   $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || (SessionDock.pending && !(workerModel && workerDeck===docId)) || !e.target.value.trim();
 };
 async function sendFeedback() {
+  clearPendingEnter();
   const key = currentDraft,
     message = $("message").value;
   if (feedbackSending || attachingFiles.has(key) || !message.trim()) return;
+  if ($("toast").textContent === enterCancelled) $("toast").hidden = true;
   feedbackSending = true;
   $("sendFeedback").disabled = true;
   try {
-    const scope = $("authoringScope").value;
+    const scope = authoringScope;
     if (areaMode && !region) return toast("请先在画布上划出区域");
-    const context = { slide: pageId, selection: scope === "deck" ? [] : [...selected],
-      region: scope === "deck" ? null : region, step };
-    if (scope !== "page") context.scope = scope;
+    const context = { slide: pageId, selection: feedbackSelection(), region, step };
+    if (scope === "auto") {
+      context.scope = "deck";
+      context.adaptive = true;
+    } else if (scope !== "page") context.scope = scope;
     let outgoing=message.trim();
     if(workerModel && workerDeck===docId){
       const lines=outgoing.split(/\r?\n/), attached=draftImages(key);
@@ -1631,10 +1786,42 @@ async function sendFeedback() {
 }
 $("sendFeedback").onclick = sendFeedback;
 $("message").onkeydown = (e) => {
-  if (!e.isComposing && e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-    e.preventDefault();
-    sendFeedback();
+  if (!e.repeat) clearPendingEnter();
+  // Let the IME commit a candidate without also sending the message.
+  if (e.key !== "Enter" || e.defaultPrevented || e.isComposing || e.keyCode === 229 ||
+      e.altKey || e.shiftKey || e.metaKey) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  if (!e.ctrlKey) {
+    if ($("sendFeedback").disabled) return;
+    if (workspaceOptions.holdEnterToCancel === false) {
+      $("sendFeedback").click();
+      return;
+    }
+    pendingEnter = {
+      start: e.timeStamp, code: e.code, draft: currentDraft, text: e.currentTarget.value,
+      timer: setTimeout(cancelHeldEnter, enterHoldMs),
+    };
+    return;
   }
+  // Use the native undo history in WebView2. Keep the draft in sync on fallback.
+  const box = e.currentTarget;
+  if (!document.execCommand?.("insertText", false, "\n")) {
+    box.setRangeText("\n", box.selectionStart, box.selectionEnd, "end");
+    box.dispatchEvent(new InputEvent("input", {bubbles:true, inputType:"insertLineBreak"}));
+  }
+};
+$("message").onkeyup = (e) => {
+  if (!pendingEnter || e.key !== "Enter") return;
+  const press = pendingEnter;
+  clearPendingEnter();
+  if (press.code !== e.code || e.isComposing || e.keyCode === 229 || e.defaultPrevented ||
+      e.ctrlKey || e.altKey || e.shiftKey || e.metaKey ||
+      document.activeElement !== e.currentTarget || currentDraft !== press.draft ||
+      e.currentTarget.value !== press.text) return;
+  // The main thread may have been busy when the 700 ms timer was due.
+  if (e.timeStamp - press.start >= enterHoldMs) return cancelHeldEnter();
+  $("sendFeedback").click();
 };
 $("agentTab").onclick = () => showDock("chat", true);
 $("notesTab").onclick = () => showDock("notes");
@@ -1644,19 +1831,23 @@ $("dockToggle").onclick = () => {
 };
 const grip = $("dockGrip"),
   dock = $("dock");
+function maxDockHeight() {
+  return Math.max(116, Math.min(innerHeight * 0.46, innerHeight - 190));
+}
 function sizeDock(value) {
-  const height = Math.max(116, Math.min(innerHeight * 0.46, value));
+  const height = Math.max(116, Math.min(maxDockHeight(), value));
   dock.style.setProperty("--dock-height", height + "px");
   dock.classList.add("sized");
 }
-new ResizeObserver(() => {
+function updateDockRange() {
   grip.setAttribute("aria-valuemin", "116");
-  grip.setAttribute("aria-valuemax", String(Math.round(innerHeight * 0.46)));
+  grip.setAttribute("aria-valuemax", String(Math.round(maxDockHeight())));
   grip.setAttribute(
     "aria-valuenow",
     String(Math.round(dock.getBoundingClientRect().height)),
   );
-}).observe(dock);
+}
+new ResizeObserver(updateDockRange).observe(dock);
 grip.onpointerdown = (e) => {
   if (!e.isPrimary || e.button !== 0) return;
   grip.setPointerCapture(e.pointerId);
@@ -1941,7 +2132,7 @@ function renderTimeline(body) {
     ? "为选中对象添加效果"
     : "请先在画布或图层中选择对象";
   const custom = button("AI 自定义", () => {
-    $("authoringScope").value = "scene";
+    setAuthoringScope("scene");
     showDock("chat", true);
   }, "outline");
   custom.title = "为选中对象、框选范围或当前页设计演示与互动";
@@ -2536,28 +2727,26 @@ historyPanel.onkeydown = event => {
   }
 };
 window.addEventListener("resize", () => {
+  updateDockRange();
+  // These menus are anchored to a pointer location that is no longer valid.
+  for (const menu of document.querySelectorAll("#thumbMenu:popover-open, .component-menu:popover-open"))
+    menu.hidePopover();
   if (historyPanel.matches(":popover-open")) positionHistory();
 });
 $("export").onclick = () => {
   const body = openDialog("导出幻灯片");
-  for (const [url, label, query = ""] of [
-    ["export", "可页幻灯片（.htmlppt）· 双击进入可页编辑", "?format=htmlppt"],
-    ["export", "同名 HTML · 浏览器离线放映"],
-    ["package", "幻灯片包 ZIP · HTML 和逐页图片"],
-  ])
-    body.append(
-      button(
-        label,
-        () => {
-          const a = document.createElement("a");
-          a.href = "/api/" + url + "/" + docId + query;
-          a.download = "";
-          a.click();
-          $("dialog").close();
-        },
-        "deck-row",
-      ),
-    );
+  const form = $("exportTemplate").content.firstElementChild.cloneNode(true);
+  form.querySelector('[type="button"]').onclick = () => $("dialog").close();
+  form.onsubmit = event => {
+    event.preventDefault();
+    const link = document.createElement("a");
+    link.href = "/api/export/" + docId + "?format=" + form.elements.format.value;
+    link.download = "";
+    $("dialog").close();
+    link.click();
+  };
+  body.append(form);
+  form.querySelector(":checked").focus({preventScroll:true});
 };
 function closeShow() {
   if (stopPlay) stopPlay();
@@ -2616,7 +2805,7 @@ $("fileChanges").documentHistory=async (list,message,active)=>{
   if (!S) return;
   const id=docId,h=await checkpointRequest("list");
   if (!active() || docId!==id) return;
-  $("fileChangesTitle").textContent="文件变动 · "+S.deck.title;
+  $("fileChangesTitle").textContent = $("fileChangesTitle").title = "文件变动 · " + S.deck.title;
   const stamp=JSON.stringify([id,h.versions,h.revision,h.dirty,h.events[0]?.seq]);
   if(list.dataset.stamp===stamp)return;
   list.dataset.stamp=stamp;
@@ -2769,6 +2958,7 @@ let workspaceOptions = {};
 function applyWorkspaceOptions(options) {
   const changed = options.liveComponents !== workspaceOptions.liveComponents;
   workspaceOptions = options;
+  updateSendOptions(options);
   $("workspace").classList.toggle("plain-board", !options.grid);
   EditorLayout.restoreWidths(options);
   if (changed && S) { recentPages.clear(); paint(); }
@@ -2787,6 +2977,17 @@ function finishBoxSelection(bounds) {
 const prefsDialog = $("editorSettings");
 let prefsDocument = null, prefsOpening = 0;
 const editorRetention = SettingsScreen.retention($("libraryRetention"));
+function updateSendOptions(options) {
+  workspaceOptions.sendSelection = options.sendSelection;
+  workspaceOptions.holdEnterToCancel = options.holdEnterToCancel;
+  $("message").title = options.holdEnterToCancel
+    ? "短按 Enter 发送，长按 0.7 秒取消发送，Ctrl+Enter 换行"
+    : "Enter 发送，Ctrl+Enter 换行";
+}
+const loadSelectionPreference = SettingsScreen.selectionPreference($("selectionPreference"), options => {
+  updateSendOptions(options);
+  if (S) renderDock(true);
+});
 
 function prefsCurrent(opening) {
   return prefsDialog.open && prefsDocument === docId && opening === prefsOpening;
@@ -2804,7 +3005,7 @@ async function showEditorCategory(key) {
   if (key === "agent") {
     updateConnectionSettings();
     try {
-      const [status] = await Promise.all([api("/api/agent"), SessionDock.refresh()]);
+      const [status] = await Promise.all([api("/api/agent"), SessionDock.refresh(), loadSelectionPreference()]);
       if (!prefsCurrent(opening)) return;
       workerDeck = status.deck; workerModel = status.model;
       updateConnectionSettings();
@@ -2845,7 +3046,7 @@ $("prefConnection").onclick=()=>{
   prefsDialog.close();SessionDock.dialog().catch(e=>toast(e.message));
 };
 for(const [title,items] of [
-  ["编辑",[["打开","Ctrl + O"],["保存","Ctrl + S"],["另存为","Ctrl + Shift + S"],["撤销","Ctrl + Z"],["重做","Ctrl + Y"],["查找幻灯片","Ctrl + F"],["发送协作留言","Ctrl + Enter"]]],
+  ["编辑",[["打开","Ctrl + O"],["保存","Ctrl + S"],["另存为","Ctrl + Shift + S"],["撤销","Ctrl + Z"],["重做","Ctrl + Y"],["查找幻灯片","Ctrl + F"],["发送协作留言","Enter"],["协作对话换行","Ctrl + Enter"]]],
   ["画布",[["缩放画布","Ctrl + 滚轮"],["微移选中对象","方向键"],["大步移动选中对象","Shift + 方向键"]]],
   ["放映",[["从头放映","F5"],["从当前页放映","Shift + F5"],["上一步 / 下一步","←","→"],["上一页 / 下一页","↑","↓"],["退出放映","Esc"]]],
 ]){
@@ -2992,6 +3193,14 @@ document.addEventListener("keydown", (e) => {
     present(!e.shiftKey);
     return;
   }
+  if(viewingBoards){
+    if(boardList?.length && ["ArrowUp","ArrowDown","PageUp","PageDown"].includes(e.key)){
+      e.preventDefault();
+      boardIndex=Math.max(0,boardIndex+(e.key.endsWith("Up")?-1:1));
+      renderBoards();$("boardThumbs").children[boardIndex].focus({preventScroll:true});
+    }
+    return;
+  }
   if (
     !S ||
     stopPlay ||
@@ -3053,6 +3262,12 @@ async function start() {
       const id=docId, marker=SessionDock.marker;
       const r = await api("/api/revision/" + id + SessionDock.pollQuery());
       if(id!==docId)return;
+      if (!prefsDialog.open && typeof r.sendSelection === "boolean" &&
+          (workspaceOptions.sendSelection !== r.sendSelection ||
+           workspaceOptions.holdEnterToCancel !== r.holdEnterToCancel)) {
+        updateSendOptions(r);
+        renderDock(true);
+      }
       if((workerDeck===id?workerModel:"")!==r.apiModel && r.apiModel!==undefined){
         workerModel=r.apiModel;workerDeck=r.apiModel?id:"";renderDock(true);
       }

@@ -120,6 +120,57 @@ function originalFilePaths(files, withGrant = false) {
   });
 }
 
+async function convertWithProgress(url, file, headers = {}) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "ppt-progress";
+  dialog.setAttribute("aria-label", "正在转换格式");
+  dialog.innerHTML = '<h2>正在转换格式</h2><div class="ppt-filename"></div>' +
+    '<progress aria-label="转换进度" max="100"></progress>' +
+    '<div class="ppt-status"><span role="status">正在读取原文件</span><strong></strong></div>';
+  dialog.querySelector(".ppt-filename").textContent = file.name;
+  dialog.oncancel = e => e.preventDefault();
+  document.body.append(dialog);
+  dialog.showModal();
+  const meter = dialog.querySelector("progress");
+  const status = dialog.querySelector("[role=status]");
+  const percent = dialog.querySelector("strong");
+  try {
+    const response = await fetch(url, {
+      method: "POST", body: file,
+      headers: { ...headers, "X-Filename": encodeURIComponent(file.name), "X-Keye-Progress": "1" },
+    });
+    if (!response.headers.get("Content-Type")?.includes("application/x-ndjson")) {
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || response.statusText);
+      return result;
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) throw Error("转换连接中断，请重新打开文件");
+      const records = (pending + value).split("\n");
+      pending = records.pop();
+      for (const line of records) {
+        const row = JSON.parse(line);
+        if (row.error) throw Error(row.error);
+        if (row.id) {
+          meter.value = 100;
+          percent.textContent = "100%";
+          status.textContent = url === "/api/convert-ppt" ? "准备保存文件" : "正在打开编辑器";
+          return row;
+        }
+        meter.value = row.progress;
+        percent.textContent = row.progress + "%";
+        status.textContent = row.detail;
+      }
+    }
+  } finally {
+    dialog.close();
+    dialog.remove();
+  }
+}
+
 // UI open reuses a working copy. Explicit programmatic imports can still create a new deck.
 async function openWorkspaceFile(file) {
   const headers = { "X-Studio-Open": "1" };
@@ -135,7 +186,42 @@ async function openWorkspaceFile(file) {
       { name: file.name, html: await file.text() },
       { headers },
     );
-  return api("/api/import-ppt", file, {
-    headers: { ...headers, "X-Filename": encodeURIComponent(file.name) },
-  });
+  return convertWithProgress("/api/import-ppt", file, headers);
 }
+
+// Only the trusted desktop bridge may update a local Agent profile.
+const KeyeHosts=(()=>{
+  const names={codex:"Codex",workbuddy:"WorkBuddy",dsh:"DeepSeek Harness",claude:"Claude Code"};
+  function request(host,operation="configure"){
+    const native=window.chrome?.webview;
+    if(!native)throw Error("请在可页桌面版中配置");
+    const id=crypto.randomUUID().replaceAll("-","");
+    return new Promise((resolve,reject)=>{
+      const finish=(error,result)=>{
+        clearTimeout(timer);native.removeEventListener("message",receive);
+        if(error)reject(Error(error));else resolve(result);
+      };
+      const receive=({data})=>{
+        if(data?.type==="host-configured" && data.request===id)finish(data.error,data.result);
+      };
+      const timer=setTimeout(()=>finish("尚未收到结果，请刷新核对登记状态"),60000);
+      native.addEventListener("message",receive);native.postMessage(operation+"-host:"+host+":"+id);
+    });
+  }
+  async function inspect(host,label,removable){
+    try{
+      const data=JSON.parse(await request(host,"inspect"));
+      if(!label.isConnected)return;
+      const states={managed:"已登记",stale:"旧版路径，重新登记可更新",absent:"未登记",
+        external:"由外部管理",conflict:"同名配置，请在客户端核对"};
+      label.textContent=names[host]+" · "+states[data.state]+(data.delivery?" · 含通知插件":"");
+      if(data.managed)removable();
+    }catch(e){label.textContent=names[host]+" · 无法读取登记状态";}
+  }
+  async function disconnect(host){
+    const count=await request(host,"disconnect");
+    return names[host]+" 已移除可页登记，断开 "+count+" 条会话或配对。"+
+      (host==="workbuddy"?"列表若还显示旧服务，请退出并重开 WorkBuddy，无需再点信任。":"若工具列表仍有缓存，请在该软件中重载 MCP 或重启。");
+  }
+  return {names,request,inspect,disconnect};
+})();

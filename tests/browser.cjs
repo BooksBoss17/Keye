@@ -256,7 +256,8 @@ async function until(fn) {
     done.push("timing, click order and updated presentation controls");
     await p.locator("#export").click();
     const dl = p.waitForEvent("download");
-    await p.getByRole("button", { name: /同名 HTML/ }).click();
+    await p.getByRole("radio", { name: "同名 HTML" }).check();
+    await p.getByRole("button", { name: "确认导出" }).click();
     const file = await dl;
     assert.equal(file.suggestedFilename(), "2.5 自由落体运动.html");
     const exported = path.resolve(output, file.suggestedFilename());

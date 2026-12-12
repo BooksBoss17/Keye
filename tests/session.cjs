@@ -29,7 +29,7 @@ function transport(){
   const url=new URL(uri);url.searchParams.set("deck",id);
   for(const p of [ui,other]){await p.goto(url.href);await p.getByRole("button",{name:"连接模型",exact:true}).waitFor()}
   async function pair(p,client,host,label){ await p.bringToFront();
-   await p.locator("#connectAgent").click();await p.getByRole("button",{name:"生成连接指令",exact:true}).click();const prompt=p.getByLabel("连接指令",{exact:true});const value=await prompt.inputValue();
+   await p.locator("#connectAgent").click();await p.getByRole("button",{name:"复制配对提示词",exact:true}).click();const prompt=p.getByLabel("连接指令",{exact:true});const value=await prompt.inputValue();
    await p.getByRole("button",{name:"复制连接指令",exact:true}).click();
    await p.getByText("已复制连接指令",{exact:true}).waitFor(); assert.ok((await p.evaluate(()=>navigator.clipboard.readText())).replaceAll("\r\n","\n")===value,"clipboard matches the prompt");
    const code=value.match(/CP-[A-F0-9-]{14}/)[0];
@@ -39,6 +39,61 @@ function transport(){
    return {code,...result}
   }
   const ca=await pair(ui,a,"Codex","课件审查"),cb=await pair(other,b,"DSH","另一窗口");
+  await ui.bringToFront();
+  const scopes = ui.getByRole("radiogroup", {name:"修改范围"});
+  assert.equal(await scopes.getByRole("radio",{name:"自适应"}).isChecked(),true);
+  await ui.locator("[data-inspector=layers]").click();
+  await ui.locator("[data-object-id=arrow]").click();
+  for (const [name, mode] of [["自适应","auto"],["仅当前页","page"],["全部幻灯片","deck"]]) {
+    await scopes.getByRole("radio",{name}).click();
+    assert.equal((await scopes.innerText()).trim(),name);
+    assert.equal(await scopes.locator("svg:visible").count(),2);
+    assert.match(await ui.locator("#feedbackContext").textContent(),/引力箭头标注/);
+    await ui.locator("#message").fill("图层定位 "+mode);
+    await ui.locator("#sendFeedback").click();
+    const item=await a.tool("session_receive",{credential:ca.credential,timeout:5});
+    assert.deepEqual(item.context.selection,["arrow"]);
+    assert.equal(item.context.adaptive===true,mode==="auto");
+    assert.equal(item.context.scope||"page",mode==="page"?"page":"deck");
+    assert.equal(item.objects[0].name,"引力箭头标注");
+    await a.tool("session_reply",{credential:ca.credential,feedback_id:item.feedbackId,reply:"图层定位成功"});
+  }
+  async function toggleLayers(enabled) {
+    await ui.locator("#settings").click();
+    await ui.locator("#editorSettings-tab-agent").click();
+    const pref=ui.locator("#prefSendSelection");
+    await ui.waitForFunction(()=>!document.querySelector("#prefSendSelection").disabled);
+    assert.equal(await pref.isChecked(),!enabled);
+    await pref.setChecked(enabled);
+    await ui.waitForFunction(value=>workspaceOptions.sendSelection===value,enabled);
+    await ui.locator("#editorSettings .prefs-close").click();
+  }
+  await toggleLayers(false);
+  assert.doesNotMatch(await ui.locator("#feedbackContext").textContent(),/引力箭头标注/);
+  assert.equal(await ui.locator("#canvas .layer.selected").count(),1);
+  const chatInput=ui.locator("#message");
+  await chatInput.fill("仅发要求，不附图层");
+  await chatInput.evaluate(box=>box.setSelectionRange(4,5));
+  await chatInput.press("Control+Enter");
+  const multiline="仅发要求\n不附图层";
+  assert.equal(await chatInput.inputValue(),multiline);
+  assert.equal(await chatInput.evaluate(box=>box.selectionStart),5);
+  await chatInput.dispatchEvent("keydown",{key:"Enter",isComposing:true});
+  await chatInput.dispatchEvent("keydown",{key:"Enter",keyCode:229});
+  await chatInput.dispatchEvent("keydown",{key:"Enter",repeat:true});
+  assert.deepEqual(await a.tool("session_receive",{credential:ca.credential,timeout:0}),{status:"timeout"});
+  await chatInput.press("Enter");
+  const without=await a.tool("session_receive",{credential:ca.credential,timeout:5});
+  assert.equal(without.message,multiline);
+  await ui.waitForFunction(()=>document.getElementById("message").value==="");
+  await chatInput.press("Enter");
+  assert.equal(await chatInput.inputValue(),"");
+  assert.deepEqual(without.context.selection,[]);
+  await a.tool("session_reply",{credential:ca.credential,feedback_id:without.feedbackId,reply:"未指定图层"});
+  await toggleLayers(true);
+  await ui.locator("#thumbs .thumb").nth(1).click();
+  await ui.locator("#thumbs .thumb").first().click();
+  await ui.locator("#propertiesTab").click();
   await ui.getByLabel("主题色",{exact:true}).fill("#8844cc");
   for (const [label,scope] of [["统一本页主题色","page"],["统一所有幻灯片主题色","deck"]]) {
     await ui.getByRole("button",{name:label,exact:true}).click();
@@ -53,7 +108,7 @@ function transport(){
     await a.tool("session_ack",{credential:ca.credential,feedback_id:item.feedbackId});
     await a.tool("session_reply",{credential:ca.credential,feedback_id:item.feedbackId,reply:"配色范围已确认"});
   }
-  await ui.locator("#authoringScope").selectOption("page");
+  await scopes.getByRole("radio",{name:"仅当前页"}).click();
   await b.tool("session_pair",{code:ca.code,host:"WorkBuddy"},true);
   const waiting=a.tool("session_receive",{credential:ca.credential,timeout:12});
   assert.deepEqual((await a.call("ping")).result,{});
@@ -132,7 +187,21 @@ function transport(){
   await ui.getByText("在这条会话中取件",{exact:true}).click();
   assert.ok((await ui.getByLabel("接续提示词",{exact:true}).inputValue()).includes("studio_session_receive"));
   ui.once("dialog",d=>d.accept());
-  await ui.getByRole("button",{name:"断开绑定",exact:true}).click();await ui.getByRole("button",{name:"生成连接指令"}).waitFor();
+  await ui.getByRole("button",{name:"断开绑定",exact:true}).click();await ui.getByRole("button",{name:"复制配对提示词",exact:true}).waitFor();
+  const selected=ui.getByRole("combobox",{name:"Agent 软件"});
+  assert.equal(await selected.inputValue(),"codex");
+  for(const [host,name] of [["dsh","DSH"],["workbuddy","WorkBuddy"],["claude","Claude Code"],["codex","Codex"]]){
+    await selected.selectOption(host);
+    await ui.getByRole("button",{name:"复制配对提示词",exact:true}).click();
+    const text=await ui.getByLabel("连接指令",{exact:true}).inputValue();
+    assert.ok(text.includes("host="+name+"，") && text.includes("studio_session_pair") && text.includes("/agent-guide.html#"+host));
+    assert.equal(text.includes("keye_enable_delivery"),host==="dsh");
+    assert.ok(text.includes("classpage") && !/education[-_]knowledge[-_]base/.test(text));
+    if(host==="codex")assert.ok(text.includes("mcp__classpage__studio_session_pair") && text.includes("请立即打开可页新手引导"));
+    await ui.getByRole("button",{name:"取消配对",exact:true}).click();
+    await ui.getByText("配对已取消，旧提示词已失效。",{exact:true}).waitFor();
+    assert.equal(await selected.inputValue(),host);
+  }
   await a.tool("session_receive",{credential:ca.credential,timeout:0},true);
   assert.deepEqual(errors,[]);fs.writeFileSync(path.join(outDir,"protocol.json"),JSON.stringify({two_real_stdio_clients:true,same_deck_two_windows:true,copy_pair:true,waiting_does_not_block_ping:true,one_time:true,no_cross_delivery:true,selection:received.context.selection,region:reg.context.region,flipped_and_edited_before_receive:true,original_text_preserved:true,acknowledged:true,atomic_edit_and_reply:true,idempotent:true,pending_wait_cancelled:true,revoked:true,errors},null,2));
   console.log("Passed real stdio pairing, two simultaneous rooms, click/rectangle, acknowledgement, reply and revocation.");

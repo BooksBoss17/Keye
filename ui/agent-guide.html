@@ -4,6 +4,11 @@
 main{max-width:480px;margin:auto}small{color:var(--keye-accent)}h1{font-size:22px;margin:10px 0}footer{display:flex;gap:8px;flex-wrap:wrap}
 button{font:inherit;border:1px solid var(--keye-field-line);background:white;border-radius:6px;padding:4px 12px;cursor:pointer}#next{background:var(--keye-accent);color:white}
 button:enabled:hover{background:var(--keye-hover)}#next:enabled:hover{background:var(--keye-accent-hover)}a{color:var(--keye-accent-ink)}:is(button,a):focus-visible{outline:2px solid var(--keye-focus);outline-offset:2px}button:disabled{opacity:.55}
+@media(max-height:420px){
+ body{padding:12px 16px;font-size:14px;line-height:1.55}
+ h1{margin:5px 0;font-size:19px}p{margin:8px 0}
+ footer{position:sticky;bottom:0;background:white;padding:7px 0;border-top:1px solid var(--keye-line)}
+}
 [hidden]{display:none!important}
 </style><main><small id="pos"></small><h1 id="title"></h1><p id="body" aria-live="polite"></p>
 <p id="connectors" hidden><a href="workbuddy://connectors">打开 WorkBuddy 连接器</a></p>
@@ -13,7 +18,9 @@ button:enabled:hover{background:var(--keye-hover)}#next:enabled:hover{background
 const $=id=>document.getElementById(id);
 let page=0,guide;
 function draw(){const step=guide.steps[page];$("pos").textContent=guide.name+"　"+(page+1)+" / "+guide.steps.length;
-  $("title").textContent=step.title;$("body").textContent=step.register?"如果当前聊天缺少可页工具，请在可页「连接模型」中展开「查看本机 MCP 配置」，通过宿主的 MCP 配置入口添加，再继续。":step.text.replaceAll("{service}","classpage（或提供可页工具的 education-knowledge-base）");
+  $("title").textContent=step.title;
+  $("body").textContent=step.text.replaceAll("{service}","classpage").replace(/(?:首次使用可|未登记可先|可)点下方按钮登记[^。]*。/,"首次使用请从可页「连接模型 → 查看本机 MCP 配置」获取参数，在客户端中添加服务。").replace("点下方「打开连接器」","点「打开连接器」");
+  if(guide.name==="Codex" && page===0)$("body").textContent="在 Codex「设置」里查看 MCP 服务器。已有 classpage 时，请确认已启用。否则从可页「连接模型 → 查看本机 MCP 配置」取得参数，添加服务后重载。";
   $("connectors").hidden=guide.name!=="WorkBuddy" || page!==0;
   if(!$("connectors").hidden)$("body").textContent+=" 若配置里也没有可页，请从编辑器的「查看本机 MCP 配置」取得服务条目，添加到已有的 mcpServers 中再保存。";
   $("back").disabled=page===0;$("next").textContent=page+1===guide.steps.length?"完成":"下一步";}

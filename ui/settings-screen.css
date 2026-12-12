@@ -13,7 +13,7 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
 .prefs .prefs-tab[aria-selected=true] {background:var(--keye-tint);color:var(--keye-accent-ink);font-weight:650;box-shadow:inset 3px 0 var(--keye-accent);}
 .prefs .prefs-close {position:absolute;right:10px;top:8px;display:grid;place-items:center;width:30px;height:30px;border:0;background:transparent;color:var(--keye-text);font:22px/1 system-ui;border-radius:5px;z-index:1;}
 .prefs .prefs-close:hover {background:var(--keye-hover);}
-.prefs-main {min-width:0;overflow:auto;overscroll-behavior:contain;padding:24px clamp(16px,3vw,32px);scrollbar-gutter:stable;}
+.prefs-main {min-width:0;overflow:auto;overscroll-behavior:contain;padding:24px clamp(16px,3vw,32px);scrollbar-gutter:stable;scroll-padding-block:44px 12px;}
 .prefs-page-heading {display:flex;align-items:center;gap:10px;margin:0 25px 20px 0;flex-wrap:wrap;}
 .prefs .prefs-page-heading h2 {margin:0;font-size:21px;color:var(--keye-ink);}
 .prefs .prefs-scope {font-size:11px;color:var(--keye-accent-ink);background:var(--keye-tint);padding:3px 7px;border-radius:4px;}
@@ -21,7 +21,9 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
 .prefs .prefs-card {border:1px solid var(--keye-line);border-radius:8px;background:white;padding:0 15px;}
 .prefs .prefs-row {display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;margin:0;color:var(--keye-ink);font-size:14px;}
 .prefs .prefs-row + .prefs-row {border-top:1px solid var(--keye-line);}
-.prefs .prefs-row > :last-child {flex-shrink:0;max-width:58%;}
+.prefs .prefs-row > :last-child:not(:only-child) {flex-shrink:0;max-width:58%;}
+.prefs .prefs-row > :only-child {max-width:100%;}
+.prefs .prefs-row > span, .prefs .prefs-file {min-width:0;overflow-wrap:anywhere;}
 .prefs :is(select,input[type=number]) {width:auto;max-width:100%;font:inherit;color:inherit;background:var(--keye-paper);border:1px solid var(--keye-field-line);border-radius:5px;padding:5px 7px;}
 .prefs input[type=number] {width:78px;}
 .prefs input[type=checkbox] {width:18px;height:18px;accent-color:var(--keye-accent);}
@@ -34,15 +36,18 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
 .prefs .prefs-keys {display:flex;gap:5px;align-items:center;flex-wrap:wrap;}
 .prefs .prefs-file {font-size:14px;font-weight:600;overflow-wrap:anywhere;margin:0 0 12px;}
 .prefs h3:has(.rollback-help) {position:relative;}
-.prefs .rollback-help {width:19px;height:19px;margin-left:6px;padding:0;border:1px solid currentColor;border-radius:50%;font-size:12px;}
+.prefs .rollback-help {width:24px;height:24px;margin-left:6px;padding:0;border:1px solid currentColor;border-radius:50%;font-size:13px;}
 .prefs .rollback-tip {display:none;position:absolute;inset:100% 0 auto;z-index:2;padding:10px;border:1px solid var(--keye-field-line);border-radius:6px;background:var(--keye-paper);font-size:13px;font-weight:400;line-height:1.6;}
 .prefs .rollback-help:is(:hover,:focus) + .rollback-tip {display:block;}
 .prefs #connectionFiles {list-style:none;display:grid;gap:10px;padding:0;margin:12px 0;}
 .prefs .connection-heading,.prefs .connection-line {display:flex;align-items:center;justify-content:space-between;gap:12px;}
 .prefs .connection-heading h3 {margin:0;}
+.prefs .connection-heading {margin-top:18px;}
 .prefs .connection-file {padding-block:12px;}
 .prefs .connection-heading strong,.prefs .connection-line > :first-child,.prefs #versionDeck {overflow-wrap:anywhere;min-width:0;}
 .prefs .connection-heading a,.prefs .connection-line .prefs-scope {flex:none;}
+.prefs .connection-line .prefs-action {flex:none;}
+.prefs .connection-line > :first-child {margin-right:auto;}
 .prefs .connection-path {display:block;margin:2px 0 10px;color:var(--keye-muted);overflow-wrap:anywhere;}
 .prefs .connection-line {padding:8px 0 3px;border-top:1px solid var(--keye-line);margin-top:5px;font-size:13px;}
 .prefs .prefs-row strong {overflow-wrap:anywhere;}
@@ -53,14 +58,28 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
   .prefs-sidebar {padding:18px 5px;} .prefs-title {padding:0 7px 14px;}
   .prefs .prefs-tab {padding:9px 7px;gap:6px;font-size:13px;}
   .prefs-main {padding:18px 12px;} .prefs .prefs-card {padding:0 10px;}
-  .prefs .prefs-row {flex-wrap:wrap;gap:8px;} .prefs .prefs-row > :last-child {max-width:100%;}
+  .prefs .prefs-row {flex-wrap:wrap;gap:8px;} .prefs .prefs-row > :last-child:not(:only-child) {max-width:100%;}
+  .prefs .connection-line, .prefs .connection-heading {flex-wrap:wrap;gap:6px;}
+}
+@media(max-height:420px){
+  .prefs-sidebar {padding-block:10px;} .prefs .prefs-title {padding-bottom:8px;}
+  .prefs .prefs-tab {min-height:32px;padding-block:6px;}
+  .prefs-main {padding-block:12px;}
+  .prefs .prefs-page-heading h2 {font-size:18px;}
+  .prefs .prefs-page-heading {margin-bottom:10px;}
+  .prefs h3 {margin-top:12px;}
+  .prefs .prefs-row {padding-block:9px;}
 }
 .model-manager {box-sizing:border-box;width:min(490px,94vw);max-height:88vh;padding:0;border:1px solid var(--keye-field-line);border-radius:12px;background:white;color:var(--keye-ink);overflow:auto;box-shadow:0 15px 55px #152e5035;}
 .model-manager::backdrop {background:#152e504d;}
 .model-manager header,.model-manager footer,.model-manager .model-heading {display:flex;align-items:center;justify-content:space-between;gap:10px;}
-.model-manager header {padding:14px 20px;border-bottom:1px solid var(--keye-line);}
+.model-manager[open] {display:flex;flex-direction:column;overflow:hidden;}
+.model-manager header {flex:none;background:white;padding:12px 20px;border-bottom:1px solid var(--keye-line);}
+.model-manager .model-heading {margin-bottom:6px;}
+.model-manager select[name=catalog] {margin-top:6px;}
+.model-manager summary {cursor:pointer;padding-block:5px;}
 .model-manager h2 {margin:0;font-size:19px;}
-.model-manager section {padding:14px 20px;}
+.model-manager section {min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:10px;padding:14px 20px;}
 .model-manager label,.create-api label,#creationConnection label,.create-connect label {display:grid;gap:5px;font-size:13px;margin:8px 0;}
 .model-manager input:not([type=checkbox]),.model-manager select,.create-api select,#creationConnection select,.create-connect select {box-sizing:border-box;width:100%;min-width:0;border:1px solid var(--keye-field-line);background:white;color:inherit;padding:7px 9px;border-radius:6px;font:inherit;}
 .model-manager label.model-clear {display:flex;align-items:center;gap:6px;}

@@ -1,0 +1,18 @@
+{
+  "lxml-6.0.2-cp313-cp313-win_amd64.whl": [
+    "https://files.pythonhosted.org/packages/fe/0a/4643ccc6bb8b143e9f9640aa54e38255f9d3b45feb2cbe7ae2ca47e8782e/lxml-6.0.2-cp313-cp313-win_amd64.whl",
+    "b30d46379644fbfc3ab81f8f82ae4de55179414651f110a1514f0b1f8f6cb2d7"
+  ],
+  "lxml-6.0.2-cp314-cp314-win_amd64.whl": [
+    "https://files.pythonhosted.org/packages/e3/e0/c96cf13eccd20c9421ba910304dae0f619724dcf1702864fd59dd386404d/lxml-6.0.2-cp314-cp314-win_amd64.whl",
+    "fa25afbadead523f7001caf0c2382afd272c315a033a7b06336da2637d92d6ed"
+  ],
+  "olefile-0.47-py2.py3-none-any.whl": [
+    "https://files.pythonhosted.org/packages/17/d3/b64c356a907242d719fc668b71befd73324e47ab46c8ebbbede252c154b2/olefile-0.47-py2.py3-none-any.whl",
+    "543c7da2a7adadf21214938bb79c83ea12b473a4b6ee4ad4bf854e7715e13d1f"
+  ],
+  "mathtypejx.zip": [
+    "https://codeload.github.com/a917470154/mathtypejx/zip/7d90e7274c85cf56ac28d4d15e593044693d7e70",
+    "33d9e6410aaf47406621e30b1bcf3f73eee031d21c17feb26e8dc64b789d31cd"
+  ]
+}

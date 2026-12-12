@@ -5,6 +5,7 @@ const SettingsScreen = (() => {
     library:"M3 4h4v16H3zm7 0h3v16h-3zm5 2 4-1 3 14-4 1z",
     cache:"M4 6c0-4 16-4 16 0s-16 4-16 0Zm0 0v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0",
     about:"M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 9v6m0-10v.3",
+    format:"M14 2H5v20h14V7l-5-5Zm0 0v5h5M10 10v8l6-4Z",
     canvas:"M3 4h18v16H3zM7 4v16m0-4h14",
     animation:"M3 5h18v14H3zM10 9l5 3-5 3z",
     versions:"M3 11a9 9 0 1 1 2 7M3 4v7h7m3-4v6l4 2",
@@ -22,11 +23,12 @@ const SettingsScreen = (() => {
       const key=pane.dataset.page, label=pane.dataset.title, tab=el("button","prefs-tab");
       tab.type="button";tab.id=dialog.id+"-tab-"+key;pane.id=dialog.id+"-page-"+key;
       tab.setAttribute("role","tab"); tab.setAttribute("aria-controls",pane.id);
+      if (pane.dataset.navLabel) tab.setAttribute("aria-label", label);
       pane.setAttribute("role","tabpanel");pane.setAttribute("aria-labelledby",tab.id);pane.tabIndex=0;
       const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
       svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");
       const path=document.createElementNS(svg.namespaceURI,"path");path.setAttribute("d",glyphs[key]);svg.append(path);
-      tab.append(svg,document.createTextNode(label));nav.append(tab);
+      tab.append(svg,document.createTextNode(pane.dataset.navLabel || label));nav.append(tab);
       const head=el("div","prefs-page-heading");head.append(el("h2","",label));
       if(pane.dataset.scope)head.append(el("span","prefs-scope",pane.dataset.scope));
       pane.prepend(head);main.append(pane);return {key,tab,pane};
@@ -93,5 +95,50 @@ const SettingsScreen = (() => {
     reset();
     return {load,reset};
   }
-  return {create,retention};
+  function selectionPreference(root, onUpdate) {
+    root.innerHTML = `
+      <h3>发送设置</h3>
+      <div class="prefs-card">
+        <label class="prefs-row">发送时附带选中图层
+          <input id="prefSendSelection" name="sendSelection" type="checkbox" aria-describedby="selectionHint" checked disabled />
+        </label>
+        <label class="prefs-row">长按回车取消发送
+          <input id="prefHoldEnter" name="holdEnterToCancel" type="checkbox" aria-describedby="holdEnterHint" checked disabled />
+        </label>
+      </div>
+      <p class="prefs-note" id="holdEnterHint">开启后，短按回车松开即发送，按住满 0.7 秒取消发送并保留草稿。Ctrl+Enter 换行。</p>
+      <p class="prefs-note" id="selectionHint">附带图层可帮助 Agent 或模型定位修改对象。以上设置适用于本机所有幻灯片。</p>
+      <p role="status"></p>`;
+    const inputs = [...root.querySelectorAll("input")];
+    const status = root.querySelector('[role="status"]');
+    let saving = false, generation = 0;
+    async function sync(input) {
+      if (saving) return;
+      const ticket = ++generation;
+      saving = !!input;
+      for (const box of inputs) box.disabled = true;
+      status.textContent = "";
+      try {
+        const options = await api("/api/workspace-options", input ? {[input.name]: input.checked} : undefined);
+        if (ticket !== generation) return;
+        for (const box of inputs) {
+          box.checked = options[box.name];
+          box.disabled = false;
+        }
+        onUpdate?.(options);
+      } catch (error) {
+        if (ticket !== generation) return;
+        if (input) {
+          input.checked = !input.checked;
+          for (const box of inputs) box.disabled = false;
+        }
+        status.textContent = error.message;
+      } finally {
+        if (ticket === generation) saving = false;
+      }
+    }
+    for (const box of inputs) box.onchange = () => sync(box);
+    return () => sync();
+  }
+  return {create,retention,selectionPreference};
 })();

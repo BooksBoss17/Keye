@@ -1,4 +1,4 @@
-#define Product "可页"
+﻿#define Product "可页"
 [Setup]
 AppId=ClasspageStudio.Desktop
 ChangesAssociations=yes
@@ -6,7 +6,7 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.7.1
+AppVersion=1.8.1
 AppMutex=Keye.Desktop.Editor
 DefaultDirName={userdesktop}\可页
 DefaultGroupName={#Product}
@@ -28,15 +28,17 @@ Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
 RestartApplications=no
-UsePreviousTasks=yes
+; An earlier selection must not re-create MCPs disconnected in the editor.
+UsePreviousTasks=no
 DisableDirPage=yes
 DisableWelcomePage=no
 ShowLanguageDialog=no
 
 [Tasks]
-Name: codex; Description: "Codex"; GroupDescription: "为以下 Agent 登记 可页 MCP"; Check: HasCodex
-Name: dsh; Description: "DeepSeek Harness 桌面版"; GroupDescription: "为以下 Agent 登记 可页 MCP"; Check: HasDSH
-Name: workbuddy; Description: "WorkBuddy"; GroupDescription: "为以下 Agent 登记 可页 MCP"; Check: HasWorkBuddy
+Name: codex; Description: "Codex"; GroupDescription: "为以下 Agent 额外登记可页 MCP（已有登记自动保留）"; Check: HasCodex; Flags: unchecked
+Name: dsh; Description: "DeepSeek Harness 桌面版"; GroupDescription: "为以下 Agent 额外登记可页 MCP（已有登记自动保留）"; Check: HasDSH; Flags: unchecked
+Name: workbuddy; Description: "WorkBuddy"; GroupDescription: "为以下 Agent 额外登记可页 MCP（已有登记自动保留）"; Check: HasWorkBuddy; Flags: unchecked
+Name: claude; Description: "Claude Code（本机）"; GroupDescription: "为以下 Agent 额外登记可页 MCP（已有登记自动保留）"; Check: HasClaudeCode; Flags: unchecked
 Name: desktopicon; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"; Flags: unchecked
 
 [Files]
@@ -51,6 +53,8 @@ Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\DefaultIcon"; ValueT
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell"; ValueType: string; ValueData: "open"
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell\open\command"; ValueType: string; ValueData: """{app}\Keye.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.ppt\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.pptx\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.htmlppt\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.htmlppt"; ValueType: string; ValueData: "ClasspageStudio.Slide"; Flags: createvalueifdoesntexist uninsdeletekeyifempty
 
@@ -69,7 +73,7 @@ Name: "{userdesktop}\可页"; Filename: "{app}\Keye.exe"; Tasks: desktopicon
 Filename: "{app}\Keye.exe"; Description: "打开可页"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallRun]
-Filename: "{app}\runtime\python.exe"; Parameters: "-B -X utf8 ""{app}\setup\agents.py"" remove codex dsh workbuddy"; Flags: runhidden waituntilterminated; RunOnceId: RemoveClasspageRegistrations
+Filename: "{app}\runtime\python.exe"; Parameters: "-B -X utf8 ""{app}\setup\agents.py"" remove codex dsh workbuddy claude"; Flags: runhidden waituntilterminated; RunOnceId: RemoveClasspageRegistrations
 
 [Code]
 var
@@ -93,6 +97,16 @@ function HasDSH: Boolean;
 begin
   Result := DirExists(ExpandConstant('{%USERPROFILE}\.dsh')) or (GetEnv('DSH_HOME') <> '') or
             FileExists(ExpandConstant('{localappdata}\Programs\DeepSeek Harness\DeepSeek Harness.exe'));
+end;
+
+function HasClaudeCode: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{%USERPROFILE}\.claude.json')) or
+            FileExists(ExpandConstant('{%USERPROFILE}\.local\bin\claude.exe')) or
+            FileExists(ExpandConstant('{userappdata}\npm\claude.cmd')) or
+            DirExists(ExpandConstant('{localappdata}\Claude-3p\claude-code')) or
+            DirExists(ExpandConstant('{localappdata}\Claude\claude-code')) or
+            (GetEnv('CLAUDE_CONFIG_DIR') <> '');
 end;
 
 function HasWorkBuddy: Boolean;
@@ -157,10 +171,16 @@ begin
     RegDeleteValue(HKCU, EditKey, '');
     RegDeleteKeyIfEmpty(HKCU, EditKey);
   end;
+  Command := '-B -X utf8 "' + ExpandConstant('{app}\setup\agents.py') + '" upgrade codex dsh workbuddy claude';
+  if (not Exec(ExpandConstant('{app}\runtime\python.exe'),Command,'',SW_HIDE,ewWaitUntilTerminated,RC)) or (RC <> 0) then begin
+    AgentFailure := True;
+    SuppressibleMsgBox('原有 Agent 配置无法自动更新。请在可页设置的「协作与模型」中核对。',mbError,MB_OK,IDOK);
+  end;
   Hosts := '';
   if WizardIsTaskSelected('codex') then Hosts := Hosts + ' codex';
   if WizardIsTaskSelected('dsh') then Hosts := Hosts + ' dsh';
   if WizardIsTaskSelected('workbuddy') then Hosts := Hosts + ' workbuddy';
+  if WizardIsTaskSelected('claude') then Hosts := Hosts + ' claude';
   Log('可页 MCP registration tasks:' + Hosts);
   if Hosts = '' then exit;
   Command := '-B -X utf8 "' + ExpandConstant('{app}\setup\agents.py') + '" install' + Hosts;

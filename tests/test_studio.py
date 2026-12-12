@@ -253,9 +253,17 @@ class StoreTests(unittest.TestCase):
 
     def test_workspace_options_are_shared_and_independent_of_deck_history(self):
         other = Store(self.db.path)
-        self.assertEqual(other.workspace_options(), {"grid": True, "compact": False, "liveComponents": True})
+        defaults = {"grid": True, "compact": False, "liveComponents": True,
+                    "sendSelection": True, "holdEnterToCancel": True}
+        self.assertEqual(other.workspace_options(), defaults)
         self.db.workspace_options({"compact": True})
-        self.assertEqual(other.workspace_options({"grid": False}), {"grid": False, "compact": True, "liveComponents": True})
+        self.assertEqual(other.workspace_options({"grid": False}), dict(defaults, grid=False, compact=True))
+        self.db.workspace_options({"holdEnterToCancel": False})
+        with other.db() as db:
+            self.assertFalse(other.workspace_options(connection=db)["holdEnterToCancel"])
+        self.assertTrue(other.workspace_options()["sendSelection"])
+        self.db.workspace_options({"sendSelection": False})
+        self.assertFalse(other.workspace_options()["sendSelection"])
         self.assertFalse(other.workspace_options({"liveComponents": False})["liveComponents"])
         self.assertFalse(self.db.workspace_options()["liveComponents"])
         with self.assertRaises(ValueError):

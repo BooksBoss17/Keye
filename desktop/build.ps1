@@ -44,6 +44,8 @@ try {
 } finally { $archive.Dispose() }
 $src = Split-Path $PSScriptRoot
 $app = [IO.Directory]::CreateDirectory((Join-Path $stage 'app')).FullName
+& python -B -X utf8 (Join-Path $PSScriptRoot 'setup/math_runtime.py') $app $cache cp313
+if ($LASTEXITCODE) { throw 'Cannot stage the pinned legacy equation reader' }
 Get-ChildItem -LiteralPath $src -File | Where-Object { $_.Extension -in '.py','.ps1','.cs' } | Copy-Item -Destination $app
 foreach ($name in 'ui','templates') {Copy-Item -LiteralPath (Join-Path $src $name) -Destination $app -Recurse}
 Copy-Item -LiteralPath (Join-Path $src 'codex_wake.cjs') -Destination $app
@@ -68,6 +70,7 @@ if ($LASTEXITCODE) {throw 'Compilation failed: WorkBuddy delivery'}
 $sources = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.cs' -File | Where-Object FullName -ne $deliverySource | ForEach-Object FullName
 $opts = @('/nologo','/target:winexe','/platform:x64','/optimize+','/utf8output','/codepage:65001',
     ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')),('/win32icon:' + (Join-Path $PSScriptRoot 'studio.ico')),
+    ('/resource:' + (Join-Path $PSScriptRoot 'show-guard.js') + ',Keye.ShowGuard'),
     ('/out:' + (Join-Path $stage 'Keye.exe')))
 & $compiler @opts @refs ("/link:" + $interop) @sources
 if ($LASTEXITCODE) {throw 'Compilation failed: ClasspageStudio'}

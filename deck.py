@@ -128,7 +128,21 @@ def validate(deck):
     )
     slides = ordered(deck, "slides")
     check(0 < len(slides) <= 2000, "幻灯片需要 1–2000 页")
-    for slide in slides.values():
+    boards = deck.get("boards", [])
+    check(isinstance(boards, list) and len(boards) <= 2000, "黑板列表无效")
+    board_pages = []
+    for board in boards:
+        check(isinstance(board, dict) and set(board) in ({"order", "elements"},
+                {"width", "height", "order", "elements"}), "黑板格式无效")
+        if "width" in board:
+            check(all(number(board[k],1,100000) for k in ("width","height")), "黑板尺寸无效")
+        strokes = ordered(board, "elements")
+        check(all(isinstance(o, dict) and o.get("type") == "ink" and
+                  not any(k in o for k in ("asset", "html", "pptText", "original", "poster"))
+                  for o in strokes.values()), "黑板只能包含笔迹")
+        # Reuse the slide ink checks, without putting boards into the presentation order.
+        board_pages.append(dict(board, title="", notes="", background="#ffffff", transition="none", steps=[]))
+    for slide in [*slides.values(), *board_pages]:
         if "webPage" in slide:
             check(isinstance(slide["webPage"],str) and ASSET.fullmatch(slide["webPage"]), "网页资源标识无效")
         check(string(slide["title"], 500) and string(slide["notes"]), "无效标题或备注")
@@ -277,7 +291,7 @@ def apply_edits(current, base, edits, *, authored=False):
             isinstance(path, list)
             and 0 < len(path) <= 6
             and all(isinstance(k, str) and k for k in path)
-            and path[0] in {"title", "width", "height", "theme", "order", "slides"},
+            and (path[0] in {"title", "width", "height", "theme", "order", "slides"} or path == ["boards"]),
             "无效编辑路径",
         )
         a, b = draft, prior

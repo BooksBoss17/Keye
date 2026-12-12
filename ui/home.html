@@ -57,6 +57,8 @@
         <button id="openFile" title="打开 PPT、PPTX、可页 HTMLPPT 或 HTML（Ctrl+O）">
           <svg aria-hidden="true"><use href="#folder" /></svg>打开文件
         </button>
+        <button id="convertPpt" title="将 PPT 或 PPTX 直接转换为 HTMLPPT">PPT 转 HTMLPPT</button>
+        <input id="convertInput" type="file" accept=".ppt,.pptx" hidden />
       </div>
       <nav aria-label="幻灯片导航">
         <button id="recent" aria-current="page">
@@ -90,10 +92,10 @@
         <div class="library-actions">
         <button id="batch" aria-pressed="false"><svg aria-hidden="true"><use href="#batchIcon"/></svg><span>批处理</span></button>
         <div id="sort" class="segments" role="group" aria-label="排序方式">
-          <button data-sort="opened" aria-pressed="true">按最近打开排序</button>
-          <button data-sort="name" aria-pressed="false">按名称排序</button>
-          <button data-sort="modified" aria-pressed="false">按修改时间排序</button>
-          <button data-sort="created" aria-pressed="false">按创建时间排序</button>
+          <button data-sort="opened" aria-pressed="true" aria-label="按最近打开排序"><span>按</span>最近打开<span>排序</span></button>
+          <button data-sort="name" aria-pressed="false" aria-label="按名称排序"><span>按</span>名称<span>排序</span></button>
+          <button data-sort="modified" aria-pressed="false" aria-label="按修改时间排序"><span>按</span>修改时间<span>排序</span></button>
+          <button data-sort="created" aria-pressed="false" aria-label="按创建时间排序"><span>按</span>创建时间<span>排序</span></button>
         </div>
         <div class="view segments" aria-label="显示方式">
           <button
@@ -144,6 +146,7 @@
       </div>
       <footer class="home-footer">
         <button type="button" id="openStatement" aria-haspopup="dialog" aria-controls="librarySettings">软件声明</button>
+        <button type="button" id="openFormat" aria-haspopup="dialog" aria-controls="librarySettings">HTMLPPT 格式声明</button>
       </footer>
     </main>
     <div id="deckMenu" role="menu" aria-label="幻灯片操作" hidden>
@@ -170,6 +173,12 @@
       </section>
       <section data-page="agent" data-title="协作与模型" data-scope="本机幻灯片库">
         <div class="prefs-card"><div class="prefs-row"><span>可复用的 API 模型</span><button class="prefs-action" id="configureProfiles">配置 API</button></div></div>
+        <div id="selectionPreference"></div>
+        <div id="hostServices" hidden>
+          <h3>可页 MCP</h3>
+          <div id="hostList" class="prefs-card"></div>
+          <p class="prefs-note" id="hostResult" role="status">登记状态与会话绑定分开显示。断开 MCP 会同时断开该软件的所有可页会话。</p>
+        </div>
         <div class="connection-heading"><h3>已有连接</h3><button class="prefs-action" id="refreshConnections">刷新</button></div>
         <p class="prefs-note">关闭文件后仍可查看已绑定的 Agent 会话。API 模型会在启用它的窗口关闭后移出列表。</p>
         <p id="connectionStatus" class="prefs-note" role="status"></p>
@@ -181,23 +190,53 @@
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section data-page="about" data-title="关于可页">
-        <div class="prefs-card"><div class="prefs-row"><strong>可页</strong><span>版本 1.7.0</span></div></div>
-        <p>可页是一款通用的 Agent 幻灯片编辑器。你可以直接编辑，也可以选中页面、对象或区域，让 Agent 协助修改。</p>
-      <section>
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.8.1">
+        <div class="product-intro">
+          <img src="/studio-mark.png" width="66" height="66" alt="" />
+          <div>
+            <strong>通用型 Agent 幻灯片编辑软件</strong>
+            <p>可页内置 HTMLPPT 播放器。你可以自己编辑，也可以选中图层或框出区域，让 Agent 只修改这一处。</p>
+          </div>
+        </div>
+        <h3>与 Agent 一起创作</h3>
+        <p>让 Agent 分析销售数据，用交互图表呈现趋势。介绍产品时，可以请它构建三维模型，放映时再亲手旋转模型、拆解部件。</p>
+        <h3>用一句提示词发起连接</h3>
+        <p>点「连接模型」，将提示词发给 Codex、Claude Code、WorkBuddy 或 <span class="term">DeepSeek Harness</span>。首次连接可能需要确认信任。也可在「协作与模型」中配置 API。</p>
         <h3>可页的开源立场</h3>
-        <p>可页公开源代码和幻灯片格式。你可以长期保存、分享和修改自己的幻灯片，也可以基于公开格式开发工具。</p>
-        <p>可页由 BooksBoss17 开发，自有源码采用 GNU Affero 通用公共许可证第 3 版（AGPL-3.0-only）。你可以依照这份许可证使用、研究、修改和再分发源码。第三方组件和素材沿用各自的许可。</p>
-      </section>
-      <section>
-        <h3>关于 HTMLPPT 格式</h3>
-        <p><code>.htmlppt</code> 是可页的可编辑幻灯片格式。每份幻灯片保存为一个 UTF-8 编码的 HTML 文件，页序、文字、对象和动画以 JSON 记录，素材和播放器也保存在同一文件里。</p>
-        <p>用可页打开 <code>.htmlppt</code> 可以继续编辑。要分享给没有安装可页的人，可以导出为 <code>.html</code>，对方用浏览器就能离线放映。源码仓库中的 <code>FORMAT.md</code> 记录了文件结构，供其他工具读取或生成幻灯片。</p>
-      </section>
-        <h3>源码仓库</h3>
-        <div class="source-address"><input id="sourceAddress" readonly aria-label="源码仓库地址" value="https://github.com/BooksBoss17/Keye" spellcheck="false" dir="ltr" /><button id="copySource" class="prefs-action">复制地址</button></div>
-        <p><a id="githubProject" class="prefs-action" href="https://github.com/BooksBoss17/Keye" target="_blank" rel="noopener noreferrer">在 GitHub 查看</a></p>
+        <p>可页公开源码和格式规范。你可以在本地保存、修改和分享自己的幻灯片。</p>
+        <p>可页由 BooksBoss17 开发，自有源码采用 GNU Affero 通用公共许可证第 3 版<span class="term">（AGPL-3.0-only）</span>。你可以依照该许可使用、研究、修改和再分发源码。第三方组件和素材沿用各自的许可。</p>
+        <div class="source-address">
+          <input id="sourceAddress" readonly aria-label="源码仓库地址" value="https://github.com/BooksBoss17/Keye" spellcheck="false" dir="ltr" />
+          <button id="copySource" type="button" class="prefs-action">复制地址</button>
+          <a id="githubProject" class="prefs-action" href="https://github.com/BooksBoss17/Keye" target="_blank" rel="noopener noreferrer">在 GitHub 查看</a>
+        </div>
         <p id="copyStatus" role="status"></p>
+      </section>
+      <section class="statement" data-page="format" data-title="HTMLPPT 格式声明" data-nav-label="HTMLPPT">
+        <p>HTMLPPT 是可页发起的开放幻灯片格式。它基于 Web 技术，把可编辑的页面、素材、动画、交互程序和播放器保存在一个 <code>.htmlppt</code> 文件中。</p>
+        <div class="prefs-card compatibility">
+          <section>
+            <h3><span aria-hidden="true">↑</span>向上兼容 HTML</h3>
+            <p>把图片、样式和脚本都嵌入同一个 HTML 文件，就能将网页作为一页幻灯片导入，保留布局与交互。</p>
+          </section>
+          <section>
+            <h3><span aria-hidden="true">↓</span>向下兼容 PPT</h3>
+            <p>可页调用本机 WPS 演示，将 PPT、PPTX 转为 HTMLPPT，尽量保留排版、动画和页面切换。部分特殊效果会用相近效果替代。</p>
+          </section>
+        </div>
+        <h3>把 PPT 报表变成交互演示</h3>
+        <p>让 Agent 为报表加上计算逻辑，放映时就能像下面这样拖动滑块，试算销售额。</p>
+        <div class="format-example" role="group" aria-label="销售额交互示例">
+          <label for="exampleUnits">示例 · 单价 50 元</label>
+          <input type="range" id="exampleUnits" min="0" max="200" step="10" value="120" aria-label="示例销量" aria-valuetext="120 件" />
+          <output for="exampleUnits" id="exampleSales">120 件 · 6,000 元</output>
+        </div>
+        <h3>放映与分享</h3>
+        <p>播放器能直接运行动画和交互组件，黑板与批注可随文稿保存。可页导出的 <code>.htmlppt</code> 和 <code>.html</code> 结构相同，前者方便继续编辑，后者方便用浏览器离线放映。</p>
+        <details class="format-details">
+          <summary>文件结构与开发规范</summary>
+          <p>HTMLPPT 采用 UTF-8 编码的单文件 HTML 结构，用 JSON 记录页序、对象和动画。开发者可以参照可页源码仓库中的 <code>FORMAT.md</code>，为其他软件开发读写和播放 HTMLPPT 的工具。</p>
+        </details>
       </section>
     </dialog>
     <dialog id="manage" aria-labelledby="manageTitle">

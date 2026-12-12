@@ -30,6 +30,18 @@ class SessionLinks(unittest.TestCase):
         result=sl.issue(self.db,self.key,room or self.room)
         return sl.pair(self.db,result["code"],"Codex","教学")
 
+    def test_revoke_only_selected_host(self):
+        primary=self.bind()
+        second=sl.issue(self.db,self.key,uid(),target="WorkBuddy")
+        old=sl.pair(self.db,second["code"],"WorkBuddy","one")
+        pending=sl.issue(self.db,self.key,uid(),target="WorkBuddy")
+        with self.db.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.assertEqual(sl.revoke_host(db,"WorkBuddy"),2)
+            self.assertIsNotNone(sl.authorize(db,primary["credential"]))
+            with self.assertRaises(ValueError):sl.authorize(db,old["credential"])
+        with self.assertRaises(ValueError):sl.pair(self.db,pending["code"],"WorkBuddy","two")
+
     def send(self,link,note="修改",context=None,req=None):
         return sl.send(self.db,self.key,self.room,link["link"],req or uid(),note,0,context or self.ctx)["id"]
 

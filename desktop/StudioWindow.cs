@@ -62,8 +62,6 @@ internal sealed class StudioWindow : Form
         this.editor = editor;
         route = player ? "/show.html" : "/";
         Text = player ? "可页播放器" : "可页";
-        StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1240, 800);
         MinimumSize = new Size(480, 320);
         BackColor = player ? Color.FromArgb(16,28,48) : Color.FromArgb(255,255,255);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -80,7 +78,87 @@ internal sealed class StudioWindow : Form
             web.KeyDown += EscapePlayer;
             EnterFullscreen(Screen.FromControl(editor ?? this));
         }
-        else WindowState = FormWindowState.Maximized;
+        else {
+            // Seed the normal bounds only once. Windows remembers later manual resizes.
+            StartPosition = FormStartPosition.Manual;
+            var point = Cursor.Position;
+            Bounds = InitialWindowBounds(Screen.FromPoint(point).WorkingArea, MonitorDpi(point));
+            // A fixed physical minimum can leave less than 200 CSS pixels at high DPI.
+            Load += delegate { FitMinimumWindow(DeviceDpi); };
+            DpiChanged += (sender, change) => FitMinimumWindow(change.DeviceDpiNew);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(Point point, uint flags);
+    [System.Runtime.InteropServices.DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
+
+    private static float MonitorDpi(Point point)
+    {
+        // Resolve the target monitor's scale before creating the window handle.
+        const uint nearest = 2;
+        const int effectiveDpi = 0;
+        uint x, y;
+        return GetDpiForMonitor(MonitorFromPoint(point, nearest), effectiveDpi, out x, out y) == 0
+            ? x : 96;
+    }
+
+    private static Rectangle InitialWindowBounds(Rectangle area, float dpi)
+    {
+        // Normal outer bounds include the resize borders around the visible 1075 x 765 window.
+        int width = Math.Min(area.Width * 92 / 100, (int)Math.Round(1087 * dpi / 96));
+        int height = Math.Min(area.Height * 92 / 100, (int)Math.Round(771 * dpi / 96));
+        return new Rectangle(area.Left + (area.Width - width) / 2,
+                             area.Top + (area.Height - height) / 2, width, height);
+    }
+
+    private void FitMinimumWindow(int dpi)
+    {
+        Size min = SizeFromClientSize(new Size((360 * dpi + 95) / 96, (270 * dpi + 95) / 96));
+        MinimumSize = new Size(Math.Max(480, min.Width), Math.Max(320, min.Height));
+    }
+
+    internal Action<int,string> PrepareConversion(string file)
+    {
+        if (file == null || !Regex.IsMatch(file, @"\.pptx?$", RegexOptions.IgnoreCase)) return null;
+        string name = Path.GetFileName(file);
+        Text = name + " · 正在转换格式 · 可页";
+        loading.Text = "";
+        loading.BringToFront();
+        var block = new Panel { BackColor = Color.White };
+        var heading = new Label { Text = "正在转换格式", Font = new Font(loading.Font, FontStyle.Bold) };
+        var filename = new Label { Text = name, AutoEllipsis = true, UseMnemonic = false };
+        var detail = new Label { Text = "正在读取原文件", ForeColor = Color.FromArgb(83,105,128) };
+        var number = new Label { TextAlign = ContentAlignment.TopRight, ForeColor = Color.FromArgb(25,76,156) };
+        var track = new Panel { BackColor = Color.FromArgb(226,237,255) };
+        var bar = new Panel { BackColor = Color.FromArgb(36,99,206), Dock = DockStyle.Left, Width = 0 };
+        track.Controls.Add(bar);
+        block.Font = new Font("Microsoft YaHei UI", 10);
+        block.Controls.AddRange(new Control[] {heading,filename,track,detail,number});
+        loading.Controls.Add(block);
+        int percent = 0;
+        Action layout = () => {
+            int line = block.Font.Height;
+            int width = Math.Max(1, Math.Min(24*line, loading.ClientSize.Width - 2*line));
+            block.SetBounds((loading.Width-width)/2, (loading.Height-7*line)/2, width, 7*line);
+            heading.SetBounds(0,0,width,2*line);
+            filename.SetBounds(0,2*line,width,2*line);
+            track.SetBounds(0,4*line,width,Math.Max(5,line/3));
+            detail.SetBounds(0,5*line,Math.Max(1,width-3*line),2*line);
+            number.SetBounds(width-3*line,5*line,3*line,2*line);
+            bar.Width = width*percent/100;
+        };
+        loading.Resize += delegate { layout(); };
+        layout();
+        return (value, stage) => {
+            if (IsDisposed || loading.IsDisposed) return;
+            percent = Math.Max(0, Math.Min(100,value));
+            number.Text = percent + "%";
+            detail.Text = stage;
+            bar.Width = track.Width*percent/100;
+            if (percent == 100) heading.Text = "正在打开幻灯片";
+        };
     }
 
     private void EscapePlayer(object sender, KeyEventArgs e)
@@ -124,6 +202,13 @@ internal sealed class StudioWindow : Form
         await web.EnsureCoreWebView2Async(env);
         if (IsDisposed) return;
         var core = web.CoreWebView2;
+        // The player and its sandboxed slide frames share this policy. Keep it
+        // out of the editor and the runtime embedded in portable documents.
+        if (player) {
+            using (var script = new StreamReader(typeof(StudioWindow).Assembly.GetManifestResourceStream("Keye.ShowGuard")))
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(script.ReadToEnd());
+            if (IsDisposed) return;
+        }
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsStatusBarEnabled = false;
         core.ProcessFailed += (s,e) => { if (pendingSave != null) pendingSave.TrySetResult(false); };
@@ -143,8 +228,10 @@ internal sealed class StudioWindow : Form
         core.DocumentTitleChanged += (s,e) => { if (core.DocumentTitle.Length > 0) Text = core.DocumentTitle; };
         core.NavigationCompleted += (s,e) => {
             if (!e.IsSuccess) {
-                if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) {
+                    foreach (Control control in loading.Controls) control.Hide();
                     loading.Text = "无法打开幻灯片窗口：" + e.WebErrorStatus;
+                }
                 return;
             }
             loaded = true;
@@ -200,6 +287,7 @@ internal sealed class StudioWindow : Form
 
     private void TrackExport(CoreWebView2DownloadOperation download, Uri uri, string file)
     {
+        if (uri.Query.TrimStart('?').Split('&').Contains("converted=1")) return;
         string key = uri.Segments.Last();
         bool reveal = uri.Query.TrimStart('?').Split('&').Contains("reveal=1");
         EventHandler<object> finished = null;
@@ -238,33 +326,41 @@ internal sealed class StudioWindow : Form
         try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
         if (!player) {
             if(msg=="workbuddy-delivery-focus") { backend.AllowWindowDelivery(); return; }
-            var guide=Regex.Match(msg,"^connection-guide:(workbuddy|codex|dsh)$");
+            var guide=Regex.Match(msg,"^connection-guide:(workbuddy|codex|dsh|claude)$");
             if(guide.Success){
                 try{ConnectionGuide.Launch(guide.Groups[1].Value);}catch(Exception ex){Program.Alert(ex.Message);}
                 return;
             }
-            var setup=Regex.Match(msg,"^configure-host:(dsh|workbuddy|codex):([0-9a-f]{32})$");
+            var setup=Regex.Match(msg,@"\A(configure|inspect|disconnect)-host:(dsh|workbuddy|codex|claude):([0-9a-f]{32})\z");
             if(setup.Success) {
-                var host=setup.Groups[1].Value;
-                string error=null;
-                if(configuringHost)error="正在配置另一个软件";
+                var host=setup.Groups[2].Value;
+                string operation=setup.Groups[1].Value, error=null, result="";
+                bool inspect=operation=="inspect";
+                string name=host=="codex"?"Codex":host=="dsh"?"DeepSeek Harness":host=="claude"?"Claude Code":"WorkBuddy";
+                if(!inspect && configuringHost)error="正在配置另一个软件";
+                else if(operation=="disconnect" && MessageBox.Show(this,
+                    "断开 "+name+" 的可页 MCP？\n\n将移除可页登记的服务"+(host=="dsh"?"和通知插件":"")+"，断开本机所有幻灯片与该软件的会话，取消待处理留言。其他 MCP 服务和软件不受影响。",
+                    "断开 MCP",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK)
+                    error="已取消，连接未变更";
                 else {
-                    configuringHost=true;
+                    if(!inspect)configuringHost=true;
                     try {
                         var root=AppDomain.CurrentDomain.BaseDirectory;
                         var info=new System.Diagnostics.ProcessStartInfo(Path.Combine(root,"runtime","python.exe"),
-                            "-B -X utf8 \""+Path.Combine(root,"setup","agents.py")+"\" connect "+host) {
-                            UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root
+                            "-B -X utf8 \""+Path.Combine(root,"setup","agents.py")+"\" "+(operation=="configure"?"connect":operation)+" "+host) {
+                            UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root,
+                            RedirectStandardOutput=true,StandardOutputEncoding=System.Text.Encoding.UTF8
                         };
                         using(var task=System.Diagnostics.Process.Start(info)) {
-                            await Task.Run(()=>task.WaitForExit());
-                            if(task.ExitCode!=0)error="配置未完成，请检查宿主中已有的服务及权限";
+                            await Task.Run(()=>{result=task.StandardOutput.ReadToEnd().Trim();task.WaitForExit();});
+                            if(task.ExitCode!=0)error=result.Length>0?result:"操作未完成，请检查客户端的 MCP 配置及权限";
+                            else if(operation=="disconnect")ConnectionGuide.Dismiss(host);
                         }
                     } catch(Exception ex) {error=ex.Message;}
-                    finally {configuringHost=false;}
+                    finally {if(!inspect)configuringHost=false;}
                 }
                 if(!IsDisposed)web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(
-                    new {type="host-configured",request=setup.Groups[2].Value,error}));
+                    new {type="host-configured",request=setup.Groups[3].Value,error,result}));
                 return;
             }
             var copy = Regex.Match(msg, "^save-as:([0-9a-f]{32}):([0-9]{1,10})$");
@@ -383,7 +479,8 @@ internal sealed class StudioWindow : Form
     {
         var parts = message.Split(':');
         int page;
-        if (parts.Length != 6 || !Int32.TryParse(parts[1], out page) || page < 1)
+        bool board = parts.Length == 6 && parts[1].StartsWith("board-", StringComparison.Ordinal);
+        if (parts.Length != 6 || !Int32.TryParse(board ? parts[1].Substring(6) : parts[1], out page) || page < 1)
             throw new InvalidDataException("无效的放映页码");
         var edges = parts.Skip(2).Select(Int32.Parse).ToArray();
         if (edges.Any(n => n < 0 || n > 1000000) || edges[0] >= edges[2] || edges[1] >= edges[3])
@@ -399,7 +496,7 @@ internal sealed class StudioWindow : Form
                 using (var image = full.Clone(rect, PixelFormat.Format32bppArgb))
                 using (var dialog = new SaveFileDialog {
                     Title="保存截图", Filter="PNG 图片 (*.png)|*.png", DefaultExt="png", AddExtension=true,
-                    RestoreDirectory=true, OverwritePrompt=true, FileName=title + "-第" + page + "页.png"
+                    RestoreDirectory=true, OverwritePrompt=true, FileName=title + (board ? "-黑板" + page : "-第" + page + "页") + ".png"
                 }) {
                     if (dialog.ShowDialog(this) != DialogResult.OK) return;
                     string dest = dialog.FileName;

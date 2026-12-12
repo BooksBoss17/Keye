@@ -18,7 +18,7 @@
         if (!response.ok) throw Error((await response.json()).error || "保存失败");
       },
       fullscreen: () => host.postMessage("fullscreen"),
-      screenshot: (canvas, page) => new Promise((resolve,reject) => {
+      screenshot: (canvas, page, board) => new Promise((resolve,reject) => {
         if (!query.has("capture")) { reject(Error("请重新打开可页以加载截图功能。")); return; }
         const receive = ({data}) => {
           if (data?.type !== "screenshot-done") return;
@@ -29,7 +29,7 @@
         const coordinates = [box.left/innerWidth,box.top/innerHeight,box.right/innerWidth,box.bottom/innerHeight]
           .map(v => Math.round(Math.max(0,Math.min(1,v))*1000000));
         host.addEventListener("message",receive);
-        host.postMessage(["save-screenshot",page,...coordinates].join(":"));
+        host.postMessage(["save-screenshot",board?"board-"+page:page,...coordinates].join(":"));
       }),
     });
   host.addEventListener("message", ({data}) => { if (data === "request-exit") dispose.requestExit(); });

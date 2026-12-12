@@ -14,7 +14,12 @@ async function check(page) {
       document.querySelector("#controls > span")?.textContent === p+" / 3　·　步骤 "+s, [slide,step]);
   }
   async function press(key, slide, step) {
-    await page.keyboard.press(key);
+    let timer;
+    try {
+      await Promise.race([page.keyboard.press(key),new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(Error("Key dispatch stalled: "+key+" to "+slide+"/"+step)),4000);
+      })]);
+    }finally{clearTimeout(timer);}
     await at(slide,step);
   }
   const toggle = page.locator(".controls-toggle");
@@ -54,9 +59,120 @@ async function check(page) {
   await page.keyboard.press("Escape");
   await page.getByRole("menu").waitFor({state:"hidden"});
   await press("ArrowDown",2,0);
+  // Test receivers that emulate navigation keys even when a nested document
+  // owns the focus. Verify the resulting page, not just the key event.
+  async function stays(slide,step) {
+    await page.waitForTimeout(120);
+    assert.equal(await status.innerText(),slide+" / 3　·　步骤 "+step);
+  }
+  // A scaled iframe in WebView2 has its own layout viewport. Send a real
+  // pointer click to the control's projected centre in the top-level view.
+  async function clickInFrame(locator) {
+    const point=await locator.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return [(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight];
+    });
+    const rect=await page.locator("#stage iframe").boundingBox();
+    await page.mouse.click(rect.x+point[0]*rect.width,rect.y+point[1]*rect.height);
+    assert.ok(await locator.evaluate(el=>document.activeElement===el));
+  }
+  await toggle.focus();
+  await press("PageUp",1,2);
+  await press("PageUp",1,1);
+  await press("PageUp",1,0);
+  await press("PageUp",1,0);
+  await page.keyboard.down("PageDown");
+  await at(1,1);
+  await page.keyboard.down("PageDown");
+  await page.keyboard.up("PageDown");
+  await stays(1,1);
+  await press("PageDown",1,2);
+  await press("PageDown",2,0);
+  await component.locator("#range").focus();
+  await page.keyboard.press("PageUp");
+  await stays(2,0);
+  await clickInFrame(component.locator("#range"));
+  const sliderValue=await component.locator("#range").inputValue();
+  await press("PageDown",2,1);
+  assert.equal(await component.locator("#range").inputValue(),sliderValue);
+  await press("ArrowRight",2,2);
+  assert.equal(await component.locator("#range").inputValue(),sliderValue);
+  await toggle.focus();
+  await press("ArrowUp",1,0);
+  await press("ArrowDown",2,0);
+  await component.locator("#focus").evaluate(el=>{
+    const input=document.createElement("textarea");
+    el.after(input);input.focus();
+  });
+  await page.keyboard.press("PageDown");
+  await stays(2,0);
+  await component.locator("#custom").evaluate(el=>{
+    el.addEventListener("keydown",e=>e.preventDefault(),{once:true});
+    el.focus();
+  });
+  await page.keyboard.press("PageDown");
+  await stays(2,0);
+  // A mouse click in the demo should not steal the next presenter command.
+  const play=component.locator("#focus");
+  await play.evaluate(b=>{
+    b.dataset.clicks=0;
+    b.addEventListener("click",()=>{b.dataset.clicks=Number(b.dataset.clicks)+1;});
+  });
+  await clickInFrame(play);
+  await press("PageDown",2,1);
+  await press("ArrowRight",2,2);
+  assert.equal(await play.getAttribute("data-clicks"),"1");
+  await press("PageDown",3,0);
+  const webFocus=web.locator("#focus");
+  await clickInFrame(webFocus);
+  await press("PageDown",3,1);
+  await press("PageUp",3,0);
+  await clickInFrame(webFocus);
+  await press("PageUp",2,2);
+  await clickInFrame(component.locator("#focus"));
+  await press("PageUp",2,1);
+  await toggle.focus();
+  await page.evaluate(()=>{
+    for(const extra of [{ctrlKey:true},{altKey:true},{shiftKey:true},{metaKey:true},{isComposing:true},{repeat:true}]){
+      document.dispatchEvent(new KeyboardEvent("keydown",{key:"PageDown",bubbles:true,cancelable:true,...extra}));
+    }
+  });
+  await stays(2,1);
+  await toggle.click({button:"right"});
+  await page.getByRole("menu").waitFor();
+  await page.keyboard.press("PageUp");
+  await stays(2,1);
+  await page.keyboard.press("Escape");
+  await page.getByRole("menu").waitFor({state:"hidden"});
+  for(const [key,step] of [["MediaTrackNext",2],["MediaTrackPrevious",1]]) {
+    await page.evaluate(key=>document.dispatchEvent(new KeyboardEvent("keydown",{key,bubbles:true,cancelable:true})),key);
+    await at(2,step);
+  }
+  await press("PageDown",2,2);
+  await press("PageDown",3,0);
+  await press("PageDown",3,1);
+  await press("PageDown",3,2);
+  await press("PageDown",3,2);
+  await stays(3,2);
+  await press("ArrowUp",2,0);
+  for(let pass=0;pass<4;pass++){
+    await component.locator("#focus").focus();
+    await press("PageDown",2,1);
+    await press("PageDown",2,2);
+    await press("PageDown",3,0);
+    await webFocus.focus();
+    await press("PageUp",2,2);
+    await component.locator("#focus").focus();
+    await press("PageUp",2,1);
+    await component.locator("#focus").focus();
+    await press("PageUp",2,0);
+  }
   assert.deepEqual(errors,[]);
   return {steps:true,pages:true,targetStepZero:true,firstAndLastPage:true,collapsedAndExpanded:true,
-    interactiveComponent:true,webSlide:true,rangeAndHandledKeys:true,menu:true,lastStatus:await status.textContent()};
+    interactiveComponent:true,webSlide:true,rangeAndHandledKeys:true,menu:true,
+    pageKeysInFrames:true,modifiers:true,keyRepeat:true,mouseClicksIndependent:true,
+    simulatedMediaKeys:true,textareaProtected:true,pointerRangeProtected:true,frameCycles:4,
+    lastStatus:await status.textContent()};
 }
 
 (async()=>{

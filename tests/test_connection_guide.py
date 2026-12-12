@@ -48,3 +48,185 @@ class DeliveryCleanupTests(unittest.TestCase):
                 setup.dsh_delivery(root/"studio.sqlite",remove=True)
                 setup.dsh_delivery(root/"studio.sqlite",remove=True)
             self.assertEqual(file.read_bytes(),(before+after).replace("\n","\r\n").encode("utf-8-sig"))
+
+
+class ClaudeCodeRegistrationTests(unittest.TestCase):
+    def test_user_config_round_trip_and_ownership(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            os.environ, CLAUDE_CONFIG_DIR=temp, LOCALAPPDATA=temp
+        ):
+            path = Path(temp) / ".claude.json"
+            original = {"projects": {"C:/course": {"mcpServers": {"lab": {}}}},
+                        "mcpServers": {"other": {"command": "example"}}}
+            path.write_text(json.dumps(original), encoding="utf8")
+            setup.configure("claude", False)
+            first = path.read_bytes()
+            actual = json.loads(first)
+            self.assertEqual(actual["mcpServers"].pop("classpage"), {"type": "stdio", **setup.SPEC})
+            self.assertEqual(actual, original)
+            setup.configure("claude", False)
+            self.assertEqual(first, path.read_bytes())
+            setup.configure("claude", True)
+            self.assertEqual(json.loads(path.read_bytes()), original)
+            path.write_bytes(first)
+            setup.configure("claude", False)
+            setup.configure("claude", True)
+            self.assertEqual(first, path.read_bytes())
+
+    def test_foreign_claude_service_is_preserved(self):
+        for entry in ({"command": "other"}, {**setup.SPEC, "env": {"X": "custom"}}):
+            text = json.dumps({"mcpServers": {"classpage": entry}})
+            with self.assertRaises(ValueError):
+                setup.claude(text, False)
+            self.assertEqual(setup.claude(text, True), text)
+        with self.assertRaises(ValueError):
+            setup.claude('{"mcpServers": {}, "mcpServers": {}}', False)
+
+    def test_claude_registers_only_its_own_service(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            os.environ, CLAUDE_CONFIG_DIR=temp, LOCALAPPDATA=temp
+        ), patch.object(setup.subprocess,"run",side_effect=AssertionError("unexpected external probe")):
+            path = Path(temp) / ".claude.json"
+            before = b'{"mcpServers":{"education-knowledge-base":{"command":"existing"}}}'
+            path.write_bytes(before)
+            setup.configure("claude", False)
+            servers=json.loads(path.read_bytes())["mcpServers"]
+            self.assertEqual(servers["classpage"]["command"],setup.SPEC["command"])
+            setup.configure("claude",True)
+            self.assertEqual(json.loads(path.read_bytes()),json.loads(before))
+
+
+class ManagedRegistrationTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home=Path(tmp.name)
+        self.old=self.home/"old"
+        self.new=self.home/"new"
+        for root in (self.old,self.new):
+            (root/"app").mkdir(parents=True)
+            (root/"app/dsh_wake.cjs").touch()
+        env=patch.dict(os.environ,LOCALAPPDATA=tmp.name,DSH_HOME=tmp.name,CLAUDE_CONFIG_DIR=tmp.name,
+                       CODEX_HOME=tmp.name,
+                       CLASSPAGE_STUDIO_HOME=str(self.home/"library"))
+        env.start();self.addCleanup(env.stop)
+        home=patch.object(Path,"home",return_value=self.home)
+        home.start();self.addCleanup(home.stop)
+
+    def registration(self,root,host,remove=False,upgrade=False,track=True):
+        spec=setup.launch_spec(host,str(root/"runtime/python.exe"))
+        with patch.object(setup,"APP",root),patch.object(setup,"SPEC",spec):
+            setup.configure(host,remove,upgrade=upgrade,track=track,delivery=not upgrade)
+            return setup.inspect_host(host)
+
+    def test_managed_move_and_disconnect(self):
+        for host in ("workbuddy","claude","dsh"):
+            with self.subTest(host=host):
+                cfg,_,receipt=setup.profile(host)
+                cfg.parent.mkdir(parents=True,exist_ok=True)
+                servers={"another":{"command":"test"}}
+                body=("- id: mcp-manager\n  config:\n    servers:\n      another: {command: test}\n"
+                      if host=="dsh" else json.dumps({"mcpServers":servers}))
+                cfg.write_text(body,"utf8")
+                self.registration(self.old,host,track=False)
+                self.registration(self.new,host,upgrade=True)
+                self.assertNotIn("old",cfg.read_text("utf8"))
+                first=cfg.read_bytes(),receipt.read_bytes()
+                self.registration(self.new,host)
+                self.registration(self.new,host,upgrade=True)
+                self.assertEqual((cfg.read_bytes(),receipt.read_bytes()),first)
+                entries,plugin=setup.profile_entries(host,cfg.read_text("utf8"))
+                self.assertEqual(entries["classpage"]["args"][-3:-1],["--managed",host])
+                self.assertEqual(entries["another"],servers["another"])
+                if host=="dsh":self.assertEqual(plugin["name"],str(self.new/"app/dsh_wake.cjs"))
+                self.registration(self.new,host,True)
+                self.registration(self.new,host,upgrade=True)
+                self.assertEqual(setup.profile_entries(host,cfg.read_text("utf8")),(servers,None))
+                self.assertFalse(receipt.exists())
+
+    def test_edited_profile_is_never_overwritten(self):
+        for host in ("workbuddy","claude","dsh"):
+            self.registration(self.old,host)
+            path,_,receipt=setup.profile(host)
+            data=path.read_bytes().replace(b"python.exe",b"custom.exe")
+            path.write_bytes(data)
+            for remove in (True,False):
+                with self.assertRaises(ValueError):
+                    self.registration(self.new,host,remove)
+                self.assertEqual(path.read_bytes(),data)
+                self.assertTrue(receipt.exists())
+
+    def test_foreign_delivery_aborts_entire_registration(self):
+        cfg,_,receipt=setup.profile("dsh")
+        cfg.parent.mkdir(parents=True,exist_ok=True)
+        before=b"- insert: [{id: keye-session-delivery, name: another}]\n"
+        cfg.write_bytes(before)
+        with self.assertRaises(ValueError):self.registration(self.new,"dsh")
+        self.assertEqual(cfg.read_bytes(),before)
+        self.assertFalse(receipt.exists())
+
+    def test_codex_legacy_migration_and_repeated_upgrade(self):
+        path,_,receipt=setup.profile("codex")
+        original=b'\xef\xbb\xbfmodel = "local"\r\n[mcp_servers.lab]\r\ncommand="other"\r\n'
+        path.write_bytes(original)
+        self.registration(self.old,"codex",track=False)
+        self.assertNotIn("--managed",path.read_text("utf-8-sig"))
+        self.assertEqual(self.registration(self.new,"codex",upgrade=True)["state"],"managed")
+        first=path.read_bytes(),receipt.read_bytes()
+        self.registration(self.new,"codex",upgrade=True)
+        self.registration(self.new,"codex")
+        self.assertEqual((path.read_bytes(),receipt.read_bytes()),first)
+        current=setup.tomllib.loads(path.read_text("utf-8-sig"))["mcp_servers"]
+        self.assertEqual(current["classpage"]["args"][-3:-1],["--managed","codex"])
+        self.assertEqual(current["lab"],{"command":"other"})
+        self.registration(self.new,"codex",True)
+        self.registration(self.new,"codex",upgrade=True)
+        self.assertEqual(path.read_bytes(),original)
+        self.assertFalse(receipt.exists())
+
+    def test_codex_format_variations_preserve_neighbors(self):
+        before='[features]\nplugins = false\n'
+        after='# keep the following table\n[projects."a.b"]\ntrust_level="trusted"\n'
+        text=before+'[mcp_servers."classpage"]\ncommand="ours"\nargs=[\n "first",\n "second",\n]\n'+after
+        self.assertEqual(setup.codex(text,True,{"command":"ours","args":["first","second"]}),before+after)
+
+    def test_codex_other_mcp_never_replaces_classpage(self):
+        path,_,receipt=setup.profile("codex")
+        original=b'[mcp_servers.education-knowledge-base]\ncommand="fixture"\n'
+        path.write_bytes(original)
+        with patch.object(setup.subprocess,"run",side_effect=AssertionError("unexpected external probe")):
+            self.assertEqual(setup.inspect_host("codex")["state"],"absent")
+            self.assertEqual(self.registration(self.new,"codex")["state"],"managed")
+            self.assertTrue(receipt.exists())
+            self.assertEqual(set(setup.tomllib.loads(path.read_text("utf8"))["mcp_servers"]),
+                             {"education-knowledge-base","classpage"})
+            self.registration(self.new,"codex",True)
+            self.assertFalse(receipt.exists())
+        self.assertEqual(path.read_bytes(),original)
+
+    def test_codex_manual_entry_never_acquires_ownership(self):
+        path,_,receipt=setup.profile("codex")
+        original=setup.codex("",False,setup.launch_spec("codex",str(self.new/"runtime/python.exe")))
+        path.write_text(original,"utf8")
+        self.assertEqual(self.registration(self.new,"codex")["state"],"external")
+        self.registration(self.new,"codex",True)
+        self.assertFalse(receipt.exists())
+        self.assertEqual(path.read_text("utf8"),original)
+
+    def test_codex_preserves_missing_terminal_newline(self):
+        path,_,receipt=setup.profile("codex")
+        original=b'# user preference\nmodel = "example"'
+        path.write_bytes(original)
+        self.registration(self.new,"codex")
+        self.registration(self.new,"codex",True)
+        self.assertEqual(path.read_bytes(),original)
+
+    def test_codex_preserve_user_changes(self):
+        self.registration(self.new,"codex")
+        path,_,receipt=setup.profile("codex")
+        new=path.read_bytes()+b'enabled = false\n'
+        path.write_bytes(new)
+        with self.assertRaises(ValueError):self.registration(self.old,"codex",upgrade=True)
+        with self.assertRaises(ValueError):self.registration(self.new,"codex",True)
+        self.assertTrue(receipt.exists())
+        self.assertEqual(path.read_bytes(),new)

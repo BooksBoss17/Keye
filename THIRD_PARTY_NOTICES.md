@@ -12,3 +12,7 @@
 | Natural Earth | [1:110m 陆地轮廓，公有领域](https://www.naturalearthdata.com/about/terms-of-use/) | 用于地球示例和预览。 |
 
 WPS 演示、Chrome、Edge 和 Agent 客户端由使用者安装。其使用及许可适用各自供应方的条款。
+
+中文备用字库采用 Noto Sans SC 和 Noto Serif SC。字体文件和对应的 SIL Open Font License 随软件置于 `app/ui/fonts`。导出文件内嵌字库时一并携带许可。[字体来源](https://github.com/google/fonts/tree/main/ofl)
+
+Windows 安装包按构建清单校验并分发 mathtypejx 的 MTEF 读取模块、olefile 和 lxml。各库随附的许可证位于应用目录内对应模块及发行元数据目录。[MTEF 读取器](https://github.com/a917470154/mathtypejx/tree/7d90e7274c85cf56ac28d4d15e593044693d7e70) · [olefile](https://pypi.org/project/olefile/) · [lxml](https://pypi.org/project/lxml/)

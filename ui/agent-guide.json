@@ -1,25 +1,30 @@
 {
+  "claude": {
+    "name":"Claude Code",
+    "steps":[
+      {"title":"在本机 Code 中重载服务","text":"已看到工具授权窗口？直接看下一步。否则，在本机 Code 点「Connectors（连接器）」→「Reload」→「Reload servers」。未登记可先点下方按钮。命令行用户可重开本机会话。","register":true,"target":"Connectors"},
+      {"title":"核对配对请求","text":"确认请求是可页的 studio_session_pair。仅本次使用可选「Allow once（允许一次）」。若聊天暂停，在原聊天说「继续连接可页」。回到可页，确认显示「已绑定」。","target":"Allow once"}
+    ]
+  },
   "workbuddy": {
     "name":"WorkBuddy",
     "steps":[
-      {"title":"在 WorkBuddy 载入可页","text":"点「打开连接器」，再点右上角「自定义连接器」。列表里看到 {service} 即可继续。若没看到，点「添加 MCP」，确认已有 {service}，在配置末尾加一个空格，保存后返回 MCP 列表。","target":"自定义连接器"},
-      {"title":"确认信任，绑定当前聊天","text":"在 {service} 这一行点「信任」。若已启用，直接回到原聊天说「继续连接可页」。看到可页显示「已绑定」即完成；配对码过期可重新复制。","target":"信任"}
+      {"title":"找到可页服务","text":"点下方「打开连接器」，再点「自定义连接器」。在「我的 MCP」里找 {service}。若没有，点「添加 MCP」检查已有配置，或保存工作后退出并重开 WorkBuddy。","target":"自定义连接器"},
+      {"title":"只确认可页这一项","text":"在 {service} 这一行核对来源，再点「信任」。已启用就跳过。回到原聊天说「继续连接可页」，看到可页显示「已绑定」就完成了。","target":"信任"}
     ]
   },
   "dsh": {
     "name":"DeepSeek Harness",
     "steps":[
-      {"title":"登记可页工具","text":"如果当前聊天已能使用 studio_session_pair，请直接配对。首次使用可点下方按钮登记本机服务及会话通知插件。","register":true},
-      {"title":"让 Harness 载入新工具","text":"回到原聊天，要求 Agent 再检查可页工具。如果还没有，先保存设置和进行中的工作，在空闲时退出并重新打开 DeepSeek Harness，再回到同一个聊天。"},
-      {"title":"继续配对","text":"告诉原聊天「继续连接可页」。配对成功后可页会显示「已绑定」。聊天可使用 keye_enable_delivery 将后续提醒投递到本会话。"}
+      {"title":"让当前聊天找到可页","text":"如果已登记，回到原聊天说「继续连接可页」。若仍找不到工具，先保存工作，再退出并重新打开 DeepSeek Harness。首次使用可点下方按钮登记服务和通知插件。","register":true,"target":"MCP"},
+      {"title":"确认已绑定","text":"回到原聊天说「继续连接可页」。可页显示「已绑定」后即可发送留言。若配对码已过期，回可页重新复制提示词，发给原聊天。"}
     ]
   },
   "codex": {
     "name":"Codex",
     "steps":[
-      {"title":"检查当前聊天的工具","text":"请 Agent 查找 studio_session_pair。工具可能来自可页 classpage，也可能来自已接入的教育知识库。找到即可退出引导并配对。"},
-      {"title":"接入本机 MCP","text":"如果工具列表里没有可页，可点下方按钮登记本机服务。随后刷新 Codex 的 MCP 工具；必要时在空闲时重新打开客户端，回到原聊天。","register":true},
-      {"title":"继续配对","text":"在同一个聊天中说「继续连接可页」。确认编辑器显示「已绑定」。需要再次查看步骤时，可以告诉 Agent「重新打开可页新手引导」。"}
+      {"title":"让 Codex 找到可页","text":"未登记时可点下方按钮登记。到 Codex「设置」中查看 MCP 服务器，确认 {service} 已启用。已有可页工具时无需重复添加。","register":true,"target":"Codex MCP"},
+      {"title":"回到原聊天完成配对","text":"说「继续连接可页」。若仍找不到工具，保存工作后重开 Codex。出现授权提示时核对 studio_session_pair，再自行确认。可页显示「已绑定」即完成。配对码过期请重新复制。"}
     ]
   }
 }

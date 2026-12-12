@@ -5,16 +5,46 @@ const EditorPreview = (() => {
   menu.setAttribute("role","menu");menu.setAttribute("aria-label","动画预览");
   document.body.append(menu);
   let playing=null, boxDrag=null, ignoreUntil=0, generation=0;
+  let hoveredFrame=null;
+  function clearHover(){
+    hoveredFrame?.closest(".editor-component")?.classList.remove("frame-hovered");
+    hoveredFrame=null;
+  }
+  // A frame may miss pointerout if it moves under a stationary pointer during zoom.
+  document.addEventListener("pointermove",e=>{
+    if(hoveredFrame && e.target!==hoveredFrame)clearHover();
+  },true);
+  window.addEventListener("blur",clearHover);
   function stop() {
     generation++;
     if (playing) {playing();playing=null;}
   }
   function reset() {
+    clearHover();
     stop();menu.hidePopover();boxDrag?.mark?.remove();boxDrag=null;
   }
   async function setLive(enabled) {
     applyWorkspaceOptions(await api("/api/workspace-options",{liveComponents:enabled}));
   }
+  // Reserve a small gap outside the frame so dragging doesn't activate a corner button.
+  function positionGrip(layer) {
+    const grip=layer.querySelector(".component-grip");
+    if(!grip)return;
+    const rect=layer.getBoundingClientRect(),view=$("holder").getBoundingClientRect();
+    const page=$("canvas").getBoundingClientRect();
+    const fits=(x,y)=>[page,view].every(b=>x>=b.left && y>=b.top && x+28<=b.right && y+26<=b.bottom);
+    const clear=(x,y)=>fits(x,y) && !document.elementsFromPoint(x+14,y+13)
+      .some(el=>el.matches("#canvas > .layer") && el!==layer);
+    const edge=clear(rect.right-28,rect.top-30)?"top":
+      clear(rect.right+4,rect.top)?"right":clear(rect.left-32,rect.top)?"left":
+      clear(rect.left,rect.bottom+4)?"bottom":"inside";
+    if(grip.dataset.edge!==edge)grip.dataset.edge=edge;
+  }
+  function positionGrips() {
+    for(const layer of $("canvas").querySelectorAll(".editor-component:is(:hover,.frame-hovered,.selected)"))
+      positionGrip(layer);
+  }
+  document.getElementById("holder").addEventListener("scroll",positionGrips,{passive:true});
   function mount(canvas) {
     for(const layer of canvas.querySelectorAll(":scope > .layer[data-object]")){
       const id=layer.dataset.object,o=obj(id);
@@ -26,6 +56,7 @@ const EditorPreview = (() => {
         const grip=document.createElement("span");
         grip.className="component-grip";grip.title="拖动组件";grip.textContent="⠿";
         layer.append(grip);
+        layer.onpointerenter=()=>positionGrip(layer);
       }else if(!o.poster){
         const img=new Image();
         img.alt=o.name+" · 静态预览";img.draggable=false;
@@ -150,6 +181,20 @@ const EditorPreview = (() => {
     }
     const frame=[...canvas.querySelectorAll("iframe.component-frame")].find(f=>f.contentWindow===event.source);
     if(!frame)return;
+    if(m.op==="enter" || m.op==="leave"){
+      const layer=frame.closest(".editor-component");
+      if(!layer)return;
+      if(m.op==="leave"){
+        if(hoveredFrame===frame)clearHover();
+        return;
+      }
+      if(hoveredFrame===frame)return;
+      clearHover();
+      hoveredFrame=frame;
+      layer.classList.add("frame-hovered");
+      positionGrip(layer);
+      return;
+    }
     const id=frame.closest(".layer").dataset.object,o=obj(id);
     if(!o)return;
     const rad=o.rotation*Math.PI/180, dx=(m.x-.5)*o.w,dy=(m.y-.5)*o.h;
@@ -177,5 +222,5 @@ const EditorPreview = (() => {
   document.addEventListener("keydown",e=>{
     if(e.key==="Escape" && playing){menu.hidePopover();stop();e.preventDefault();}
   });
-  return {mount,reset,setLive,context,suppressContext};
+  return {mount,reset,setLive,context,suppressContext,positionGrips};
 })();

@@ -31,14 +31,14 @@ def overview(store):
     now=time.time()
     with store.db() as db:
         rows=db.execute("""WITH links AS (
-            SELECT deck,'agent' AS kind,state,host,label FROM session_links
+            SELECT deck,'agent' AS kind,state,host,label,id AS link FROM session_links
               WHERE state='bound' OR (state='pairing' AND expires>?)
             UNION ALL
-            SELECT deck,'api','enabled','API',model FROM api_model_presence WHERE expires>?
+            SELECT deck,'api','enabled','API',model,NULL FROM api_model_presence WHERE expires>?
         )
         SELECT d.id,json_extract(v.body,'$.title') AS title,
                coalesce(nullif(w.path,''),nullif(s.path,''),f.path,'') AS path,
-               l.kind,l.state,l.host,l.label
+               l.kind,l.state,l.host,l.label,l.link
         FROM links l JOIN decks d ON d.id=l.deck JOIN versions v ON v.deck=d.id AND v.revision=d.revision
         LEFT JOIN working_files w ON w.deck=d.id LEFT JOIN source_locations s ON s.deck=d.id
         LEFT JOIN disk_locations f ON f.deck=d.id
@@ -50,4 +50,6 @@ def overview(store):
                 files[key]=dict(id=key,title=row["title"],path=row["path"],connections=[])
             files[key]["connections"].append(dict(kind=row["kind"],state=row["state"],
                                                  host=row["host"] or "",label=row["label"] or ""))
+            if row["link"] and row["state"]=="bound":
+                files[key]["connections"][-1]["link"]=row["link"]
         return list(files.values())

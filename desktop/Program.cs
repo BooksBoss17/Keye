@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("可页")]
 [assembly: System.Reflection.AssemblyProduct("可页")]
 [assembly: System.Reflection.AssemblyCompany("项目作者（GitHub 账号）：BooksBoss17")]
-[assembly: System.Reflection.AssemblyFileVersion("1.7.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.8.1.0")]
 
 internal static class Program
 {
@@ -19,7 +19,7 @@ internal static class Program
         if (!File.Exists(setup) || !Directory.Exists(state) || Directory.GetFiles(state, "verify-*.json").Length == 0) return;
         var command = new System.Diagnostics.ProcessStartInfo {
             FileName = Path.Combine(root, "runtime", "python.exe"),
-            Arguments = "-B -X utf8 \"" + setup + "\" refresh codex dsh workbuddy",
+            Arguments = "-B -X utf8 \"" + setup + "\" refresh codex dsh workbuddy claude",
             UseShellExecute = false,
             CreateNoWindow = true
         };
@@ -58,7 +58,7 @@ internal static class Program
                 using (var window = new StudioWindow(backend, false, null)) {
                     window.Shown += async delegate {
                         try {
-                            await backend.Start(home, file);
+                            await backend.Start(home, file, window.PrepareConversion(file));
                             if (window.IsDisposed) return;
                             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(scratch,"webview"));
                             if (!window.IsDisposed) await window.LoadPage(env, backend.Deck, null);

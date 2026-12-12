@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from ppt_fonts import font_css
 import time
 import json
 from functools import lru_cache
@@ -89,6 +90,7 @@ def render_image(deck, assets, step, w, h, *, fixed_viewport=False):
         html.write_text(
             "<!doctype html><meta charset=utf-8><style>"
             + (ROOT / "ui/player.css").read_text("utf8")
+            + font_css(deck)
             + (f"#h{{width:{w}px;height:{h}px;right:auto;bottom:auto}}" if fixed_viewport else "")
             + "</style><main class=show-stage id=h><div id=c></div></main><script>"
             + player_script()
