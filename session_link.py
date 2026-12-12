@@ -10,6 +10,7 @@ import time
 
 from deck import Conflict, check, uid
 from authoring import DECISION, brief, check_reply_scope, scope_of
+from component_resources import instructions as resource_instructions
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS session_links(
@@ -336,6 +337,8 @@ def receive(store, credential, timeout=20, stop=None):
                     obj = page["elements"][i]
                     data = {k:obj[k] for k in ("name","type","x","y","w","h","playbackMode","localPlayback","rememberState") if k in obj}
                     summary.append({"id":i,**data,"text":obj.get("text","")[:2000]})
+                    if obj.get("dependencies"):
+                        summary[-1]["dependencies"] = [ref["id"] for ref in obj["dependencies"]]
                     if "richText" in obj:
                         summary[-1]["richText"]=rich_summary(obj["richText"],8000 if ctx["selection"] else 2400)
                 authoring = {}
@@ -345,7 +348,7 @@ def receive(store, credential, timeout=20, stop=None):
                 if scope != "page":
                     authoring["authoring"] = brief(doc, scope, adaptive=ctx.get("adaptive", False))
                 else:
-                    authoring["componentGuidance"] = DECISION
+                    authoring["componentGuidance"] = DECISION + "\n" + resource_instructions()
                 if scope == "deck":
                     authoring["pages"] = [{"id":i,"title":doc["slides"][i]["title"]} for i in doc["order"]]
                 try:

@@ -17,6 +17,7 @@ import threading
 from deck import add_element, asset_ids, blank, check, element, slide, valid_path, validate
 from ppt_fonts import font_css
 from motion import NATIVE_EFFECT, NATIVE_TRANSITION, player_script
+import component_resources as libraries
 
 ROOT = Path(__file__).resolve().parent
 
@@ -78,6 +79,15 @@ def source_fingerprint(name, digests):
     return hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
 
 
+def decode_assets(assets):
+    for key, url in assets.items():
+        head, b64 = url.split(",", 1)
+        check(head.startswith("data:") and head.endswith(";base64"), "素材编码无效")
+        data = base64.b64decode(b64, validate=True)
+        check(hashlib.sha256(data).hexdigest() == key, "素材校验失败")
+        yield head[5:-7], data
+
+
 def read_html(store, html, name, images=None, *, reopen=False, working_file=None):
     p = PackageReader()
     p.feed(html)
@@ -110,12 +120,9 @@ def read_html(store, html, name, images=None, *, reopen=False, working_file=None
         pack = json.loads("".join(p.text))
         d = pack["deck"]
         validate(d)
-        for key, url in pack["assets"].items():
-            head, b64 = url.split(",", 1)
-            check(head.startswith("data:") and head.endswith(";base64"), "素材编码无效")
-            data = base64.b64decode(b64, validate=True)
-            check(hashlib.sha256(data).hexdigest() == key, "素材校验失败")
-            store.asset(head[5:-7], data)
+        check_package_libraries(pack)
+        for mime, data in decode_assets(pack["assets"]):
+            store.asset(mime, data)
         if working_file:
             from save_as import open_working_file
             return open_working_file(store, d, *working_file, fingerprint)
@@ -547,7 +554,18 @@ def offline(store, key, *, deck=None):
     return offline_pack(pack)
 
 
+def check_package_libraries(pack):
+    # A portable document must never borrow a missing library from the host.
+    for digest, ref in libraries.references(pack["deck"]).items():
+        value = pack["assets"].get(digest)
+        check(isinstance(value, str) and value.startswith("data:application/octet-stream;base64,"),
+              "文稿缺少内嵌资源：" + ref["id"])
+        data = base64.b64decode(value.split(",", 1)[1], validate=True)
+        check(hashlib.sha256(data).hexdigest() == digest, "内嵌资源校验失败：" + ref["id"])
+
+
 def offline_pack(pack, copy_id=None):
+    check_package_libraries(pack)
     ui = ROOT / "ui"
     marker = f"<meta name='keye-copy' content='{copy_id}'>" if copy_id else ""
     data = (

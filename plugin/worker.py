@@ -8,6 +8,7 @@ from mcp_stdio import TOOLS, invoke_tool
 from portable import export_suffix, filename
 from store import Store
 from studio import DEFAULT_HOME
+from component_resources import use_workspace
 
 
 def execute(request):
@@ -17,6 +18,7 @@ def execute(request):
     check(isinstance(args, dict), "参数必须为对象")
     workspace = Path(request["workspace"])
     roots = [Path(p) for p in request["roots"]]
+    use_workspace(workspace)
     store = Store(DEFAULT_HOME / "studio.sqlite")
     def allowed(path, scope):
         resolved = path.resolve()

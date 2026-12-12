@@ -52,7 +52,7 @@ const EditorPreview = (() => {
       layer.classList.add("editor-component");
       const face=layer.firstElementChild;
       if(workspaceOptions.liveComponents){
-        face.replaceChildren(StudioComponent.create(o,true,false,true));
+        face.replaceChildren(StudioComponent.create(o,true,false,true,null,source));
         const grip=document.createElement("span");
         grip.className="component-grip";grip.title="拖动组件";grip.textContent="⠿";
         layer.append(grip);
@@ -72,9 +72,9 @@ const EditorPreview = (() => {
     const overlay=document.createElement("div");
     overlay.className="object-preview";
     Object.assign(overlay.style,{width:S.deck.width+"px",height:S.deck.height+"px"});
-    const actor=Classpage.renderObject(o,source,true);
+    const actor=Classpage.renderObject(o,source,o.type!=="component");
     actor.dataset.object=id;
-    if(o.type==="component")actor.firstElementChild.replaceChildren(StudioComponent.create(o,true,false,true));
+    if(o.type==="component")actor.firstElementChild.replaceChildren(StudioComponent.create(o,true,false,true,null,source));
     overlay.append(actor);
     // Keep the preview in the object's normal stacking position.
     const originalFrame=layer.querySelector(".component-frame");

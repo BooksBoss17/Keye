@@ -132,7 +132,7 @@ window.Classpage = (() => {
         img.alt = obj.name;
         img.draggable = false;
         face.append(img);
-      } else face.append(StudioComponent.create(obj, live, wheelNavigation, false, resume));
+      } else face.append(StudioComponent.create(obj, live, wheelNavigation, false, resume, assetURL));
     } else if (nativeSkin || (obj.type === "image" && obj.asset)) {
       const img = el("img");
       if(nativeSkin)img.classList.add("ppt-raster");

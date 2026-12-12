@@ -47,7 +47,7 @@ $app = [IO.Directory]::CreateDirectory((Join-Path $stage 'app')).FullName
 & python -B -X utf8 (Join-Path $PSScriptRoot 'setup/math_runtime.py') $app $cache cp313
 if ($LASTEXITCODE) { throw 'Cannot stage the pinned legacy equation reader' }
 Get-ChildItem -LiteralPath $src -File | Where-Object { $_.Extension -in '.py','.ps1','.cs' } | Copy-Item -Destination $app
-foreach ($name in 'ui','templates') {Copy-Item -LiteralPath (Join-Path $src $name) -Destination $app -Recurse}
+foreach ($name in 'ui','templates','resources','resource_manifest.json') {Copy-Item -LiteralPath (Join-Path $src $name) -Destination $app -Recurse}
 Copy-Item -LiteralPath (Join-Path $src 'codex_wake.cjs') -Destination $app
 Copy-Item -LiteralPath (Join-Path $src 'dsh_wake.cjs') -Destination $app
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $stage

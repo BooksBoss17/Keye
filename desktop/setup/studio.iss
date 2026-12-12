@@ -6,7 +6,7 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.9.0
+AppVersion=1.10.0
 AppMutex=Keye.Desktop.Editor
 DefaultDirName={userdesktop}\可页
 DefaultGroupName={#Product}
@@ -70,6 +70,7 @@ Name: "{group}\卸载可页"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\可页"; Filename: "{app}\Keye.exe"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\runtime\python.exe"; Parameters: "-B -X utf8 ""{app}\app\studio.py"" init-home"; StatusMsg: "正在准备可页上手指南…"; Flags: runhidden waituntilterminated
 Filename: "{app}\Keye.exe"; Description: "打开可页"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallRun]

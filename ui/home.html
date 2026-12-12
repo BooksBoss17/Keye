@@ -151,6 +151,7 @@
     </main>
     <div id="deckMenu" role="menu" aria-label="幻灯片操作" hidden>
       <button role="menuitem" data-action="open">打开</button>
+      <button role="menuitem" data-action="pin">置顶</button>
       <button role="menuitem" data-action="copy">复制副本</button>
       <button role="menuitem" data-action="rename">重命名</button>
       <button role="menuitem" data-action="folder">打开文件目录位置</button>
@@ -184,13 +185,14 @@
         <p id="connectionStatus" class="prefs-note" role="status"></p>
         <ul id="connectionFiles" aria-label="已连接的幻灯片文件"></ul>
       </section>
+      <section data-page="resources" data-title="资源库"><div class="resource-browser"></div></section>
       <section data-page="cache" data-title="文件缓存" data-scope="本机幻灯片库">
         <div class="prefs-card"><div class="prefs-row"><strong>网页缓存总占用</strong><strong id="cacheTotal">—</strong></div></div>
         <h3>按幻灯片文件管理</h3><p class="prefs-note">内嵌网页可以在本机保存交互状态、输入内容和草稿。选择文件可清除它的网页缓存。</p>
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.9.0">
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.10.0">
         <div class="product-intro">
           <img src="/studio-mark.png" width="66" height="66" alt="" />
           <div>
@@ -280,6 +282,7 @@
     <input id="file" type="file" accept=".ppt,.pptx,.htmlppt,.html" hidden />
     <div id="dropHint" hidden>松开以打开 HTML 或 HTMLPPT 文件</div>
     <script src="/workspace.js"></script>
+    <script src="/resource-gallery.js"></script>
     <script src="/settings-screen.js"></script>
     <script src="/model-profiles.js"></script>
     <script src="/home.js"></script>

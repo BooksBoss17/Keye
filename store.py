@@ -15,6 +15,7 @@ import web_cache
 import document_history
 import workspace_connections
 import model_profiles
+import component_resources as libraries
 from equations import normalize, normalize_object
 
 
@@ -64,6 +65,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY,deck TEXT,context TEXT,message TEXT,state TEXT,reply TEXT);
             CREATE TABLE IF NOT EXISTS workspace_options(name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS opened_decks(seq INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL UNIQUE, opened_ms INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS pinned_decks(seq INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL UNIQUE);
+            CREATE TRIGGER IF NOT EXISTS remove_deck_pin AFTER DELETE ON decks BEGIN
+                DELETE FROM pinned_decks WHERE deck=OLD.id;
+            END;
             CREATE TABLE IF NOT EXISTS opened_sources(fingerprint TEXT PRIMARY KEY, deck TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS source_locations(deck TEXT PRIMARY KEY REFERENCES decks(id), path TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS working_files(deck TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -150,7 +155,7 @@ class Store:
                     options[name] = enabled
         return options
 
-    def asset(self, mime, content):
+    def asset(self, mime, content, *, connection=None):
         check(
             mime
             in {
@@ -169,7 +174,7 @@ class Store:
         )
         check(0 < len(content) <= 256 * 1024**2, "素材大小无效")
         key = hashlib.sha256(content).hexdigest()
-        with self.db() as db:
+        with (self.db() if connection is None else nullcontext(connection)) as db:
             db.execute(
                 "INSERT OR IGNORE INTO assets VALUES(?,?,?)", (key, mime, content)
             )
@@ -182,6 +187,15 @@ class Store:
                 db.execute("SELECT 1 FROM assets WHERE id=?", (key,)).fetchone(),
                 "找不到素材 " + key,
             )
+
+    def attach_libraries(self, db, deck):
+        for digest, ref in libraries.references(deck).items():
+            stored = db.execute("SELECT mime,content FROM assets WHERE id=?", (digest,)).fetchone()
+            if stored is None:
+                self.asset(libraries.MIME, libraries.resource_bytes(ref), connection=db)
+            else:
+                check(stored[0] == libraries.MIME and hashlib.sha256(stored[1]).hexdigest() == digest,
+                      "库内离线资源损坏：" + ref["id"])
 
     def source_deck(self, fingerprint):
         with self.db() as db:
@@ -245,17 +259,30 @@ class Store:
         return key
 
     def initialize_home(self, example_factory):
+        # Never bind the installer-owned file as an editable source. The copy,
+        # its assets and the first-run marker must commit or roll back together.
         with self.db() as db:
+            if db.execute("SELECT 1 FROM workspace_options WHERE name='home_initialized'").fetchone():
+                return
             db.execute("BEGIN IMMEDIATE")
-            if (not db.execute("SELECT 1 FROM decks LIMIT 1").fetchone() and
-                    not db.execute("SELECT 1 FROM workspace_options WHERE name='home_initialized'").fetchone()):
-                deck = example_factory()
-                validate(deck)
-                self.verify_assets(db, deck)
-                self.insert_deck(db, deck, "内置示例")
-            db.execute("INSERT OR IGNORE INTO workspace_options VALUES ('home_initialized',1)")
+            if not db.execute("INSERT OR IGNORE INTO workspace_options VALUES ('home_initialized',1)").rowcount:
+                return
+            if (db.execute("SELECT 1 FROM decks LIMIT 1").fetchone() or
+                    db.execute("SELECT 1 FROM file_changes LIMIT 1").fetchone()):
+                return
+            sample = example_factory()
+            deck = sample.get("deck", sample)
+            validate(deck)
+            if "deck" in sample:
+                from portable import decode_assets
+                for mime, data in decode_assets(sample["assets"]):
+                    self.asset(mime, data, connection=db)
+            self.verify_assets(db, deck)
+            self.insert_deck(db, deck, "内置教程" if "deck" in sample else "内置示例")
 
     def create(self, deck, fingerprint=None, *, actor="导入"):
+        if deck.get("format") == "classpage/1":
+            libraries.bind(deck, "classpage/1")
         validate(deck)
         with self.db() as db:
             if fingerprint:
@@ -263,6 +290,7 @@ class Store:
                 existing = db.execute("SELECT deck FROM opened_sources WHERE fingerprint=?", (fingerprint,)).fetchone()
                 if existing:
                     return existing["deck"]
+            self.attach_libraries(db, deck)
             self.verify_assets(db, deck)
             key = self.insert_deck(db, deck, actor)
             if fingerprint:
@@ -282,13 +310,16 @@ class Store:
             return [dict(row) for row in db.execute("""
                 SELECT d.id, d.revision, json_extract(v.body,'$.title') AS title,
                        json_array_length(v.body,'$.order') AS pages, h.opened_ms,
+                       (h.opened_ms IS NULL AND v.actor='内置教程' AND v.revision=0) AS unread_guide,
+                       coalesce(pin.seq,0) AS pin_order,
                        d.rowid AS created_order, v.rowid AS modified_order,
                        m.created_ms, m.modified_ms, coalesce(m.hidden,0) AS hidden, s.path AS source_path
                   FROM decks d JOIN versions v ON v.deck=d.id AND v.revision=d.revision
                   LEFT JOIN opened_decks h ON h.deck=d.id
+                  LEFT JOIN pinned_decks pin ON pin.deck=d.id
                   LEFT JOIN deck_listing m ON m.deck=d.id
                   LEFT JOIN source_locations s ON s.deck=d.id
-                 ORDER BY h.seq DESC, d.rowid DESC
+                 ORDER BY pin.seq DESC, h.seq DESC, d.rowid DESC
             """)]
 
     def remember_source(self, key, path):
@@ -440,7 +471,7 @@ class Store:
                 self._delete_record(db, key, base)
 
     def manage_items(self, action, items):
-        check(action in ("delete", "hide", "show") and isinstance(items, list) and items, "请选择幻灯片")
+        check(action in ("delete", "hide", "show", "pin", "unpin") and isinstance(items, list) and items, "请选择幻灯片")
         if action == "delete":
             return self.delete_files(items)
         with self.db() as db:
@@ -450,6 +481,12 @@ class Store:
                 row = db.execute("SELECT revision FROM decks WHERE id=?", (key,)).fetchone()
                 if not row:
                     raise Conflict("幻灯片已删除，请刷新列表")
+                if action in ("pin", "unpin"):
+                    sql = ("INSERT OR IGNORE INTO pinned_decks(deck) VALUES (?)" if action == "pin"
+                           else "DELETE FROM pinned_decks WHERE deck=?")
+                    if db.execute(sql, (key,)).rowcount:
+                        self.log_change(db, key, "置顶" if action == "pin" else "取消置顶")
+                    continue
                 if db.execute("""INSERT INTO deck_listing(deck,hidden) VALUES (?,?)
                     ON CONFLICT(deck) DO UPDATE SET hidden=excluded.hidden WHERE hidden!=excluded.hidden""",
                               (key, action=="hide")).rowcount:
@@ -596,6 +633,7 @@ class Store:
                             break
                     if review:
                         result["animationReview"] = review[:20]
+                self.attach_libraries(db, cur)
                 self.verify_assets(db, cur)
                 undo.append([rev, rev + 1])
                 redo.clear()
@@ -711,7 +749,12 @@ class Store:
     @staticmethod
     def pack_deck(db, deck):
         assets = {}
-        for aid in asset_ids(deck):
+        refs = libraries.references(deck)
+        for aid in sorted(asset_ids(deck)):
             r = db.execute("SELECT mime,content FROM assets WHERE id=?", (aid,)).fetchone()
+            check(r, "缺少离线资源或素材：" + aid)
+            if aid in refs:
+                check(r[0] == libraries.MIME and hashlib.sha256(r[1]).hexdigest() == aid,
+                      "无法导出，离线资源损坏：" + refs[aid]["id"])
             assets[aid] = f"data:{r[0]};base64," + base64.b64encode(r[1]).decode()
         return {"deck": deck, "assets": assets}

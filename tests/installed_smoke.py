@@ -25,6 +25,8 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     requests=[
         dict(jsonrpc="2.0",id=1,method="initialize",params={"protocolVersion":"2025-06-18"}),
         dict(jsonrpc="2.0",id=2,method="tools/list",params={}),
+        dict(jsonrpc="2.0",id=4,method="tools/call",params={
+            "name":"studio_catalog","arguments":{"section":"resources"}}),
         dict(jsonrpc="2.0",id=3,method="tools/call",params={
             "name":"studio_create","arguments":{"title":"Install test"}}),
     ]
@@ -39,5 +41,15 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
                      "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
         assert (root/relative).is_file(),relative
-    assert replies[1]["serverInfo"]["version"]=="1.9.0"
+    assert replies[1]["serverInfo"]["version"]=="1.10.0"
+    assert not replies[4].get("isError")
+    catalog=json.loads(replies[4]["content"][0]["text"])
+    assert {r["id"].split("@")[0] for r in catalog}=={"three","orbit-controls","gltf-loader","echarts","matter-js","d3"}
+    assert "dependencies" in result["authoring"]["instructions"]
+    assert (root/"app/templates/可页上手指南.htmlppt").is_file()
+    assert (root/"app/ui/resource-gallery.js").is_file()
+    for name, spec in json.loads((root/"app/resource_manifest.json").read_bytes()).items():
+        assert (root/"app/resources"/spec["file"]).stat().st_size==spec["bytes"]
+        assert (root/"app/ui/resource-previews"/(name+".png")).is_file()
+        assert (root/"app/ui/resource-previews"/(name+".js")).is_file()
 print("Installed license notices, 14 studio tools and isolated create verified.")

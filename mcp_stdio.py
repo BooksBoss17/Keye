@@ -45,7 +45,7 @@ TOOLS = {
                   "properties":{"path":{"type":"array","items":STR},"value":{"description":"原生 JSON 值，保留对象、数组和数字类型"},"remove":{"type":"boolean"}},
                   "required":["path"]}}}, ["credential","feedback_id","reply"]),
     ),
-    "catalog": ("Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions or templates. Supply a template name for its editable HTML and defaults.", props({"section": STR, "name": STR, "id": STR}, [])),
+    "catalog": ("Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions, templates or resources. Use section=resources for offline component libraries; optional name returns API usage. Declare dependencies on a component by name. Supply a template name for its editable HTML and defaults.", props({"section": STR, "name": STR, "id": STR}, [])),
     "library": ("List locally editable presentations.", props({}, [])),
     "inspect": (
         "Inspect page list or a single slide, stable object IDs, ordered steps and revision.",
@@ -206,7 +206,7 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.9.0",
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.10.0",
                                                 "description":"项目作者（GitHub 账号）：BooksBoss17",
                                                 "websiteUrl":"https://github.com/BooksBoss17/Keye"},
                               "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide."}

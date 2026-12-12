@@ -26,7 +26,7 @@ import webbrowser
 
 from deck import Conflict, apply_edits, blank, check, uid
 from authoring import animation_review, brief, canvas
-from example import example
+from example import guide_package
 from portable import ROOT, export_suffix, filename, import_ppt, offline, read_html
 from ppt_fonts import FONTS, font_css
 from store import Store, dump
@@ -35,6 +35,7 @@ import web_cache
 import workspace_connections
 import model_profiles
 import codex_notify
+import component_resources as libraries
 from motion import CATALOG, player_script, templates
 
 DEFAULT_HOME = Path(os.environ.get("CLASSPAGE_STUDIO_HOME") or
@@ -199,6 +200,8 @@ def record_open_source(store, key, name, header):
 def agent_call(store, name, args):
     if name == "catalog":
         section = args.get("section", "effects")
+        if section == "resources":
+            return libraries.catalog(args.get("name"))
         if section == "authoring":
             deck = store.state(args["id"])["deck"] if args.get("id") else blank("")
             return brief(deck)
@@ -365,6 +368,7 @@ class HTTP(BaseHTTPRequestHandler):
             "/editor-preview.js",
             "/editor-layout.js",
             "/settings-screen.js",
+            "/resource-gallery.js",
             "/model-profiles.js",
             "/settings-screen.css",
             "/effect-icons.js",
@@ -769,6 +773,19 @@ class HTTP(BaseHTTPRequestHandler):
                  "profileId":self.server.worker_profile["id"] if self.server.worker_model else None},
             )
             return
+        elif path == "/api/component-resources":
+            self.send(200, [{"key": k, "name": t[0], "hint": t[1]}
+                            for k, t in libraries.PREVIEWS.items()])
+            return
+        elif path.startswith("/api/component-resources/"):
+            kind, _, name = path.removeprefix("/api/component-resources/").partition("/")
+            check(name in libraries.PREVIEWS and kind in ("cover", "demo"), "未知资源预览")
+            if kind == "cover":
+                self.send(200, libraries.cover(name), "image/png")
+                return
+            # Built-in previews never import a document or write to the user's asset table.
+            self.send(200, libraries.preview_pack(name))
+            return
         elif path == "/api/components":
             self.send(200, templates(store))
             return
@@ -954,6 +971,7 @@ def main():
         default="serve",
         choices=[
             "serve",
+            "init-home",
             "convert",
             "catalog",
             "library",
@@ -978,7 +996,13 @@ def main():
         dest=args.output or args.input.with_suffix(".htmlppt")
         print(dump({"file":str(dest.resolve()),"report":convert_presentation(args.input,dest)}))
         return
-    store = Store(args.home / "studio.sqlite")
+    path = args.home / "studio.sqlite"
+    if args.action == "init-home":
+        # Setup never migrates an existing library or opens a running editor.
+        if not path.exists():
+            Store(path).initialize_home(guide_package)
+        return
+    store = Store(path)
     if args.action == "mcp":
         from mcp_stdio import serve
 
@@ -1004,10 +1028,16 @@ def main():
     if args.desktop and args.open and args.open.suffix.lower() in {".ppt",".pptx"} and os.getenv("KEYE_OPEN_PROGRESS")=="1":
         def progress(percent,detail):
             print(dump({"progress":str(percent),"detail":detail}),flush=True)
+    # Portable installs and other user profiles can first start by opening a
+    # file directly. Seed before that import, without changing the open target.
+    if not args.presentation_file:
+        try:
+            store.initialize_home(guide_package)
+        except (OSError, ValueError) as exc:
+            print(f"未能载入内置教程：{exc}", file=sys.stderr)
     target = import_path(store, args.open, reopen=True, progress=progress) if args.open else None
     if progress:
         progress(100,"正在打开编辑器")
-    store.initialize_home(example)
     server = WorkspaceHTTPServer(("127.0.0.1", args.port), HTTP)
     server.daemon_threads = True
     server.worker_deck = None

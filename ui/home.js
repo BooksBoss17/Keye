@@ -107,13 +107,22 @@ function card(item) {
   preview.append(paper);
   const title = node("strong", item.title, "card-title");
   title.title = item.title;
+  if (item.pin_order) {
+    const pin = node("span", "", "pinned-mark");
+    pin.setAttribute("aria-hidden", "true");
+    pin.title = "已置顶";
+    pin.innerHTML = '<svg viewBox="0 0 24 24"><path d="M7 3h10v2l-1.5 1.5v5L19 15v1H5v-1l3.5-3.5v-5L7 5Z"/><path d="M12 16v6"/></svg>';
+    title.prepend(pin);
+    a.setAttribute("aria-label", "打开幻灯片：" + item.title + "，已置顶");
+  }
   const meta = node("div", "", "metadata");
   const timeKind = sort === "created" ? "创建" : sort === "modified" ? "修改" : "打开";
   const time = item[{创建:"created_ms", 修改:"modified_ms", 打开:"opened_ms"}[timeKind]];
   meta.append(
     node("span", item.pages + " 页"),
     node("span", "·"),
-    node("span", time == null ? "暂无" + timeKind + "时间" : timeKind + "于 " + openedLabel(time)),
+    node("span", item.unread_guide ? "点击开始学习" :
+      time == null ? "暂无" + timeKind + "时间" : timeKind + "于 " + openedLabel(time)),
   );
   a.append(preview, title, meta);
   if (batch) {
@@ -160,7 +169,7 @@ function render() {
   visible = items.filter(
     (item) =>
       Boolean(item.hidden) === (section === "concealed") &&
-      (!recent || item.opened_ms != null) &&
+      (!recent || item.opened_ms != null || item.unread_guide || item.pin_order) &&
       item.title.toLocaleLowerCase().includes(query),
   );
   if (sort === "name") visible.sort((a,b) => nameOrder.compare(a.title,b.title) || b.created_order-a.created_order);
@@ -168,6 +177,8 @@ function render() {
     const time = sort+"_ms", order = sort+"_order";
     visible.sort((a,b) => (b[time]||0)-(a[time]||0) || b[order]-a[order]);
   }
+  // Stable sort leaves the user's selected ordering intact below the pins.
+  visible.sort((a, b) => (b.pin_order || 0) - (a.pin_order || 0));
   const visibleIds = new Set(visible.map(item => item.id));
   for (const id of selected) if (!visibleIds.has(id)) selected.delete(id);
   updateBatchBar();
@@ -251,6 +262,7 @@ function closeMenu(restore = false) {
 }
 function showMenu(item, anchor, x, y) {
   if (busy || batch) return;
+  menu.querySelector('[data-action="pin"]').textContent = item.pin_order ? "取消置顶" : "置顶";
   menu.querySelector('[data-action="visibility"]').textContent = item.hidden ? "恢复显示" : "隐藏显示";
   menuTarget = {item, anchor};
   menu.hidden = false;
@@ -291,6 +303,15 @@ menu.onclick = (event) => {
   const {item, anchor} = menuTarget;
   closeMenu(true);
   if (action === "open") return location.assign(anchor.href);
+  if (action === "pin") return runHomeAction(async () => {
+    const op = item.pin_order ? "unpin" : "pin";
+    await api("/api/home/manage", {action: op, items: [{id: item.id}]});
+    await loadHome();
+    const card = get("items").querySelector('[data-deck="' + item.id + '"]')?.closest("a");
+    (card || get("query")).focus({preventScroll: true});
+    if (op === "pin") card?.scrollIntoView({block: "nearest"});
+    get("notice").textContent = op === "pin" ? "已置顶" : "已取消置顶";
+  });
   if (action === "folder") return runHomeAction(async () => {
     const result = await api("/api/home/location", {id: item.id});
     if (result.path) {

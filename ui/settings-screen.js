@@ -10,6 +10,7 @@ const SettingsScreen = (() => {
     animation:"M3 5h18v14H3zM10 9l5 3-5 3z",
     versions:"M3 11a9 9 0 1 1 2 7M3 4v7h7m3-4v6l4 2",
     agent:"M4 4h16v12H9l-5 4zM8 9h8m-8 3h5",
+    resources:"m12 2 9 5-9 5-9-5 9-5Zm-9 5v10l9 5 9-5V7M12 12v10M7.5 4.5l9 5",
     keys:"M2 6h20v13H2zM6 10h1m3 0h1m3 0h1m3 0h.2M7 15h10",
   };
   function create(dialog, title, onSelect) {
@@ -34,11 +35,16 @@ const SettingsScreen = (() => {
       pane.prepend(head);main.append(pane);return {key,tab,pane};
     });
     dialog.replaceChildren(sidebar,main,close);dialog.setAttribute("aria-label",title);
+    const library = dialog.querySelector(".resource-browser");
+    const gallery = library && KeyeResourceGallery.create(library);
+    if (gallery) dialog.addEventListener("close", gallery.stop);
     function select(key){
       for(const entry of entries){
         const active=entry.key===key;
         entry.tab.tabIndex=active?0:-1;entry.tab.setAttribute("aria-selected",String(active));entry.pane.hidden=!active;
       }
+      if (key==="resources") gallery?.browse();
+      else gallery?.stop();
       main.scrollTop=0;onSelect?.(key);
     }
     entries.forEach(({key,tab},index)=>{

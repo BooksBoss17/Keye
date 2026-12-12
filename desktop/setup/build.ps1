@@ -23,6 +23,11 @@ foreach ($item in @(
     }
 }
 $support = [IO.Directory]::CreateDirectory((Join-Path $payload 'setup')).FullName
+# Check the actual staged guide with the private interpreter before packaging.
+& (Join-Path $payload 'runtime/python.exe') -B -X utf8 -c "from example import guide_package; from deck import validate; from portable import decode_assets; p=guide_package(); validate(p['deck']); list(decode_assets(p['assets']))"
+if ($LASTEXITCODE -ne 0) {throw 'Bundled Keye guide validation failed'}
+& (Join-Path $payload 'runtime/python.exe') -B -X utf8 -c "import component_resources as r; assert set(r.PREVIEWS)==set(r.SPECS); [r.resource_bytes(r.resolve([key])[-1]) for key in r.FILES]; [(r.cover(key), r.preview(key)) for key in r.PREVIEWS]"
+if ($LASTEXITCODE -ne 0) {throw 'Bundled Keye component library validation failed'}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'agents.py'),(Join-Path $PSScriptRoot 'service.py'),(Join-Path $PSScriptRoot 'uninstall_cache.py') -Destination $support
 # PyYAML's pure-Python parser reads DSH YAML nodes without executing custom tags.
 @'

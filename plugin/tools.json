@@ -137,7 +137,7 @@
   },
   {
     "name": "studio_catalog",
-    "description": "Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions or templates. Supply a template name for its editable HTML and defaults.",
+    "description": "Before planning a presentation, read section=authoring; pass id for an existing deck's actual canvas. Also lists effects, transitions, templates or resources. Use section=resources for offline component libraries; optional name returns API usage. Declare dependencies on a component by name. Supply a template name for its editable HTML and defaults.",
     "inputSchema": {
       "type": "object",
       "properties": {

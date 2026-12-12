@@ -35,6 +35,8 @@ def playback_catalog(deck):
 def player_script(deck=None):
     catalog = json.dumps(CATALOG if deck is None else playback_catalog(deck), ensure_ascii=True, separators=(",", ":"))
     scripts = [(UI / name).read_text("utf8") for name in ("motion.js", "morph.js", "component.js", "rich-text.js", "text-motion.js", "ink.js", "presenter-tools.js", "boards.js", "player.js")]
+    if deck is None or deck.get("format") == "classpage/2":
+        scripts[:0] = [(UI / name).read_text("utf8") for name in ("library-inflate.js", "component-resources.js")]
     return "\n".join([f"const StudioCatalog = {catalog};", *scripts])
 
 

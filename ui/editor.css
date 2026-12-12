@@ -461,8 +461,11 @@ dialog::backdrop {
 .dialog-head button {
   font-size: 22px;
 }
-#dialog:has(.export-form) .dialog-head { margin-bottom:14px; }
-#dialog:has(.export-form) .dialog-head h2 { margin:0; }
+#dialog:has(.export-form, .connection-tabs) .dialog-head { margin-bottom:14px; }
+#dialog:has(.export-form, .connection-tabs) .dialog-head h2 { margin:0; }
+#dialog:has(.connection-tabs) #dismiss {
+  display:grid; place-items:center; width:36px; height:36px; padding:0; line-height:1;
+}
 #dialog:has(.export-form) #dismiss { width:32px; height:32px; padding:0; line-height:1; }
 .export-options { display:grid; grid-auto-rows:1fr; gap:10px; }
 .export-option {
