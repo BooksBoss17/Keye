@@ -57,7 +57,7 @@ class PresentationBoards(unittest.TestCase):
         neighbour.write_bytes(b"unrelated")
         save_presentation_ink(self.server,self.key,self.command())
         target=Path(self.store.file_location(self.key)["path"])
-        self.assertEqual(target,self.root/"示例 (2).htmlppt")
+        self.assertEqual(target,self.root.resolve()/"示例 (2).htmlppt")
         self.boards.pop()
         save_presentation_ink(self.server,self.key,self.command(1))
         self.assertEqual(len(list(self.root.glob("*.htmlppt"))),2)
@@ -65,6 +65,21 @@ class PresentationBoards(unittest.TestCase):
         self.assertEqual(source.read_bytes(),b"source")
         self.assertEqual(neighbour.read_bytes(),b"unrelated")
         self.assertEqual(len(self.store.library()),1)
+
+    def test_board_saves_resolve_parent_alias_once(self):
+        folder = self.root / "Long presentation folder"
+        folder.mkdir()
+        source = folder / ".." / folder.name / "演示.pptx"
+        source.write_bytes(b"source")
+        self.store.remember_source(self.key, source)
+        save_presentation_ink(self.server, self.key, self.command())
+        self.boards.pop()
+        save_presentation_ink(self.server, self.key, self.command(1))
+        target = Path(self.store.file_location(self.key)["path"])
+        self.assertEqual(target, folder.resolve() / "演示.htmlppt")
+        self.assertEqual(self.read_fresh(target)["boards"], self.boards)
+        self.assertEqual(list(folder.glob("*.htmlppt")), [folder / "演示.htmlppt"])
+        self.assertEqual(source.read_bytes(), b"source")
 
     def test_failed_write_and_conflict_preserve_file_and_revision(self):
         save_presentation_ink(self.server,self.key,self.command())

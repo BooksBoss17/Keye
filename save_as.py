@@ -137,7 +137,9 @@ def _board_file_path(store, db, key, deck):
     source = db.execute("SELECT path FROM source_locations WHERE deck=?", (key,)).fetchone()
     original = Path(source[0]) if source else None
     if original and original.is_file() and original.suffix.lower() in {".ppt",".pptx",".html",".htmlppt"}:
-        folder, stem = original.parent, original.stem
+        # Store the same canonical directory that later saves check, even if
+        # the source arrived via a Windows 8.3 alias. Keep the new leaf intact.
+        folder, stem = original.parent.resolve(), original.stem
     else:
         folder = store.path.parent.resolve() / "documents"
         folder.mkdir(exist_ok=True)
