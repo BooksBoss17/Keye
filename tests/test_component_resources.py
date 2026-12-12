@@ -169,17 +169,33 @@ class OfflineResources(unittest.TestCase):
         target=self.tmp/"Resources"/"Keye"/resources.FILES["three"]["file"]
         target.parent.mkdir(parents=True)
         target.write_bytes(b"not an allowed script")
-        with patch.object(resources,"_workspace",self.tmp):
+        with patch.object(resources,"_workspace",None):
+            resources.use_workspace(self.tmp)
             self.submit(edits(component("three")))
         self.assertEqual(target.read_bytes(),b"not an allowed script")
         self.assertEqual(set(self.store.portable(self.key)["assets"]),{resources.FILES["three"]["asset"]})
+
+    def test_workspace_alias_writes_to_the_same_physical_cache(self):
+        # The Windows runner can supply an 8.3 alias in TEMP. Exercise the
+        # same normalization on every platform without assuming 8.3 support.
+        child = self.tmp / "workspace"
+        child.mkdir()
+        with patch.object(resources, "_workspace", None):
+            resources.use_workspace(child / "..")
+            self.assertEqual(resources._workspace, self.tmp.resolve(strict=True))
+            ref, = resources.resolve(["three"])
+            data = resources.resource_bytes(ref)
+            target = self.tmp / "Resources" / "Keye" / resources.FILES["three"]["file"]
+            self.assertEqual(target.read_bytes(), data)
+            self.assertEqual(hashlib.sha256(data).hexdigest(), ref["asset"])
 
     def test_concurrent_plugin_uses_content_addressed_store(self):
         def author(n):
             draft=blank(str(n))
             add_element(draft["slides"]["p1"],component("d3","matter-js"))
             return self.store.create(draft)
-        with patch.object(resources,"_workspace",self.tmp),ThreadPoolExecutor(4) as threads:
+        with patch.object(resources,"_workspace",None),ThreadPoolExecutor(4) as threads:
+            resources.use_workspace(self.tmp)
             keys=list(threads.map(author,range(5)))
         self.assertEqual(len(keys),5)
         self.assertEqual(self.count(),2)
