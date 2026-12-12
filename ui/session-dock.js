@@ -94,7 +94,7 @@ const SessionDock = (() => {
     const {name,host}=agentHosts[target];
     const lines=[
       "只把这份幻灯片绑定到当前 "+name+" 聊天。只使用可页独立 MCP 服务 classpage 的 studio_session_pair，禁止用其他服务的同名工具。找到后立即调用，code="+value.code+"，host="+host+"，label 填当前聊天名，thread 只填已知的真实值。",
-      "只在本会话保留 credential，不要输出凭据。成功后"+(target==="dsh"?"用它调用 keye_enable_delivery 启用本会话通知，":"")+"告知结果并结束。后续收到通知或我说「领取可页留言」时，凭原 credential 调用 studio_session_receive（timeout=0），先 studio_session_ack，再按范围用 studio_session_reply 回写。"
+      "只在本会话保留 credential，不要输出凭据。成功后"+(target==="dsh"?"用它调用 keye_enable_delivery 启用本会话通知，":"")+"告知结果并结束。后续收到通知或我说「领取可页留言」时，凭原 credential 调用 studio_session_receive（timeout=0），立即 studio_session_ack。按返回的范围和示例把实际 edits 交给 studio_session_reply，一次回写同一文稿。除非用户另有要求，无需另建、导出或查找可页源代码。"
     ];
     if(target==="claude")lines.push("仅限本机 Code。权限请求由我确认。手动重载在 Connectors → Reload → Reload servers。");
     if(target==="codex")lines.push("请在本会话使用工具搜索，查找 mcp__classpage__studio_session_pair。thread 只填当前真实线程 UUID。成功后不要再登记、重载或打开引导。");

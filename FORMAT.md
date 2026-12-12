@@ -6,6 +6,44 @@ HTML 以 application/json 脚本 classpage-data 保存 deck 和 assets。标题�
 
 ## 页面与对象
 
+### 可编辑段落与行内公式
+
+可页 1.9.0 在 `text` 和 `formula` 对象上增加可选的 `richText`。没有此字段的旧对象继续可用。版本 1 的结构示例如下。
+
+```json
+{
+  "version": 1,
+  "paragraphs": [
+    {
+      "id": "p1", "align": "left", "line": 1.5,
+      "runs": [
+        {"id":"r1","kind":"text","text":"比例","font":"宋体","latin":"Times New Roman","size":24,"color":"#0070C0"},
+        {"id":"r2","kind":"math","omml":"<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>"},
+        {"id":"r3","kind":"break"},
+        {"id":"r4","kind":"text","text":"下一行","italic":true}
+      ]
+    }
+  ]
+}
+```
+
+段落和片段 ID 在对象内唯一，采用 1 至 80 个英数字、下划线或短横线。字符属性有 `font`、`latin`、`size`、`color`、`bold`、`italic`、`underline`、`shift` 和 `tracking`。字号和几何均使用画布单位，基线偏移以字号为单位。段落可设置 `align`、倍数行距 `line`、固定行距 `linePt`、`before`、`after`、`indent`、`left` 和 `right`。自动折行不产生新段落，手动换行使用 `break`。公式表格用 `grid` 和段落的 `cell` 记录行列归属。
+
+读取时以 `richText` 为准，编辑服务派生 `text` 与整框 `omml`。正文、公式和段落在原对象中共享位置与动画。保留 `office` 中的导入属性和未知 XML 作为只读元数据。原稿的裁切图和原生排版仅供未改动的外观使用。有效编辑后以新的段落布局显示，更新动画段号，保留原形状 ID。旧稿关联的源 PPTX 需在本机存在且内容指纹、对象 ID 和内容匹配才用于恢复。仅有旧合成公式时尽量恢复段落和公式，缺失的字体与手动换行类型无法保证完全复原。
+
+### Agent 局部写入
+
+从 `studio_inspect` 读取页、修订号和真实 ID。用 `studio_edit` 或 `studio_session_reply` 传递下列 edits。下例将“比例”首字替换成“占”，再把分子从 1 改为 3。
+
+```json
+[
+  {"path":["slides","p1","elements","label","richText","r1"],"value":{"start":0,"expected":"比","text":"占"}},
+  {"path":["slides","p1","elements","label","richText","r2"],"value":{"slot":"num","expected":"1","text":"3"}}
+]
+```
+
+`start` 按 Unicode 码位从零计，省略时匹配完整片段。公式可用唯一的 `slot`（num、den、sup、sub、deg、e），也可用 `leaf` 指定从零开始的 m:t 序号或传入完整 `omml`。修改样式用 `{"style":{"bold":true}}`，段落属性路径末项用段落 ID。新增片段、分段和合并需整体提交 `richText`，不重用无关 ID。不同片段的并发编辑可合并，过期目标或旧值不匹配时整批拒绝。新公式沿用 OMML 验证。已有公式和未改的段落无需重写。
+
 普通单文件 HTML 导入后，页面的可选 `webPage` 字段保存原网页 UTF-8 资源的 SHA-256。资源随幻灯片内嵌，类型为 `application/octet-stream`。网页在编辑器和放映中使用隔离的独立视口，根据可用画布尺寸排版。页面的 `elements` 与 `order` 仍可容纳后来添加的对象或笔迹。
 
 可页编辑器在公式对象中保存 Office Math XML 字段 `omml`，并保留 `text` 供编辑和兼容读取。分式在 OMML 中以 `m:f`、`m:num` 和 `m:den` 表示。旧文稿中的文本或 MathML 公式在读取时转换，再次保存或导出时携带 OMML。基本形状可以带有 `shape` 预设名，同时保留其基础对象类型和原有位置、大小、颜色等字段。
@@ -57,6 +95,31 @@ Agent 创作的公式以 Office Math XML 为源。原生对象使用 `type: "for
 用 `studio_catalog` 查询新幻灯片可选的动画效果 ID，编辑器与 Agent 共用这份清单。导入的既有效果 ID、轨迹、触发与计时继续按原记录回放。单文件 HTML 的播放目录仅随文稿收录实际使用的效果与切换。参数 `section` 支持 `effects`、`transitions`、`templates`。查询模板时增加 `name` 可取得源码、默认参数、封面资源 ID 和动作名称。在当前工作区创建对象时，补齐位置、宽高及通用样式字段，并将对象 ID 加入页面的 `order`。参数或源码修改沿用 `studio_edit` 的版本与字段冲突检查。
 
 互动对象的 `type` 为 `component`，`html` 为自包含 HTML 字符串。可使用 SVG、Canvas、WebGL 和内嵌 JavaScript。`parameters` 保存数字、布尔值或文本，`actions` 保存组件实现的动作名。编辑态可选用 `poster` 指向本工作区已有图片素材。放映实例使用独立来源的沙箱 iframe，初始参数位于 `window.studioParams`。组件通过监听 `message` 处理 `event.source === parent`、`event.data.type === "studio-action"` 的消息，动作名在 `event.data.action`。同页前进保留实例，回退重建实例并重放此前的控制动作，离页释放实例。播放和快照时会运行组件代码，适合用户或协作 Agent 创建的自包含交互组件。
+
+### 场景的控制方式
+
+每个 `component` 的顶层字段 `playbackMode` 独立生效。无该字段的旧文稿沿用原先的时间线与直接操作行为。更改方式保留原有动作数据。先考虑画面要揭示的变化、可操作的结果和接下来的内容，再选控制方式。同页可以混合使用。
+
+| 值 | 何时使用 | 操作效果 |
+|---|---|---|
+| `auto` | 自动展示，如连续旋转的展品 | 加载即运行，循环与节奏由 HTML 内容决定。可选 `entryAction` 必须取自 actions，只在载入后发送一次。点击穿透，跳过时间线的组件控制动作。 |
+| `step` | 按既定次序说明过程 | 下一步切换阶段。每段可独立播放，回退跨过该对象的阶段时重建。 |
+| `interactive` | 自主比较、调整参数、切换视角或输入 | 操作由组件提供。翻页、同页回退均保留当前实例，不发送预设指令。 |
+| `hybrid` | 需要按步引导也需要自由操作 | 首次手动操作后，此组件切换为自主控制。仅悬停或翻页键不会接管。特殊手势可显式调用 `window.studioTakeControl()`。 |
+
+只过滤指向该组件的 `effect="component"`。跳过后为空的组不占下一步。同组其他对象、普通入场和答案揭晓照常执行。层内可用 `window.studioPlaybackMode` 读取方式。控制信息按当前页和 iframe 来源隔离。
+
+**局部播放**　`auto` 和 `step` 可选顶层 `localPlayback`。省略时不添加按钮。`pause` 提供暂停和继续，`replay` 提供重播，`basic` 两者都有，`full` 还可切换 0.5、1、1.5、2 倍速。在组件右下角给按钮留出空间。画面仍能翻页，按钮只影响本段。局部操作会取消当前的定时翻页。跨段后局部时钟从零计时，保留暂停状态和倍率。重播从本段开头播放，不重复发送步骤。
+
+在 Canvas、SVG 或 WebGL 的绘制循环中读取 `window.studioClock.now()` 获取本段秒数，按当前时刻计算画面。需要清理轨迹时监听 `studio-playback` 的 `event.detail.reset`。也可以在 CSS 动画元素本身添加 `data-studio-motion`。按钮仅在场景读过时钟或检测到标记的动画时显示，普通定时器和未标记的动画独立工作。
+
+**开场与接管**　自主或混合组件可调用 `window.studioIntro(t => draw(t))`。每帧传入开场秒数，回调返回 `false` 时结束。手动介入、恢复已保存的状态或混合组件收到首个预设后，不再执行开场回调。其他渲染逻辑继续运行。自行调度的开场可检查 `window.studioIntroSignal.aborted`，并监听信号的 `abort` 事件取消待执行的任务。仅改变节奏的自定义控件可以标 `data-studio-transport`，其点击不接管混合演示。参数选择、拖动与输入保留正常接管语义。
+
+自主和混合组件可选 `rememberState: true`。跨页默认重新进入。需要恢复时，操作后及时 `window.studioSaveState({index:2})`，初始化时用 `window.studioInitialState?.index ?? 0`。仅存放演示必需的非敏感数据，单组件 JSON 最长 16384 个 UTF-16 代码单元，传 null 清除。只保留在当次放映的内存中。宿主不会自动采集输入、DOM、脚本或截图。
+
+跨页缓存按最近写入的页面更新，最多 128 页和 2,097,152 个 UTF-16 代码单元，达到上限时淘汰较早页面。该缓存和编辑器的网页持久存储分离。
+
+本地已绑定的 MCP 会话先用 `studio_session_receive` 获取 `feedbackId`，用 `studio_session_ack` 的 `feedback_id` 确认，再通过 `studio_session_reply` 提交 `edits`。长内容可改用接收结果中的 `localDraft.path`，仅写 UTF-8 的非空编辑数组，最大 16 MiB，不存会话凭据。将最终文件字节的 SHA-256 作为 `draft_sha256` 传入，不同时传 `edits`。路径由文稿库和留言标识确定，不接受客户端指定路径。服务检查会话归属、摘要、范围、基础版本和完整文稿。成功后清理该临时草稿，相同请求可取回已有回执。校验失败时保留草稿供修正。无法使用本地目录时请直接传编辑数组。旧客户端看不到新参数时刷新该 MCP 的工具目录。
 
 时间线动作举例：
 

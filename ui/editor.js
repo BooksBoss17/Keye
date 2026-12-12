@@ -866,7 +866,7 @@ $("regionTool").onclick = () => setSelectionButton("right");
 $("areaTool").onclick = () => setAreaMode(!areaMode);
 $("holder").oncontextmenu = event => {
   if (EditorPreview.context(event)) return;
-  if (selectionButton === "right" && !event.target.closest("input,textarea")) event.preventDefault();
+  if (selectionButton === "right" && !event.target.closest("input,textarea,.rt-editing")) event.preventDefault();
 };
 $("compare").onclick = () => {
   reference = !reference;
@@ -884,9 +884,8 @@ $("holder").onpointerdown = (e) => {
   }
   const right = selectionButton === "right" && e.button === 2;
   const left = e.button === 0 && (selectionButton === "left" || e.pointerType === "touch");
-  if (!S || (!right && e.button !== 0) || drag || e.target.closest("input,textarea")) return;
+  if (!S || (!right && e.button !== 0) || drag || e.target.closest("input,textarea,.rt-editing")) return;
   if (areaMode && !left && !right) return;
-  if (document.activeElement?.matches(".formula-entry")) document.activeElement.blur();
   const at = coord(e);
   let box = e.target.closest("[data-object]");
   if (!areaMode && e.button===0 && box?.classList.contains("editor-component") &&
@@ -1109,40 +1108,30 @@ const canvasText = () => {
   selectInspector("design", true);
   $("objectText")?.focus();
 };
-function startFormulaEntry(id) {
-  const box = $("canvas").querySelector('[data-object="'+id+'"]');
-  if (!box || box.querySelector(".formula-entry")) return;
-  const input = nodes("input","","formula-entry"), source = obj(id).text;
-  const path = ep(id,"text"), base = S.revision;
-  input.value = source;
-  input.placeholder = "在此处键入公式";
-  input.setAttribute("aria-label","输入公式");
-  input.title = "可输入 a/b、(a+b)/(c+d)、x^2 或 x_1；按 Enter 完成";
-  input.style.fontSize = obj(id).size + "px";
-  let cancelled = false;
-  input.onblur = () => {
-    const value = input.value;
-    input.remove();
-    if (!cancelled && value !== source) edit([set(path,value)],base);
-  };
-  input.onkeydown = event => {
-    if (event.isComposing) return;
-    if (event.key === "Enter" || event.key === "Escape") {
-      event.preventDefault();
-      cancelled = event.key === "Escape";
-      input.blur();
-    }
-    if (!event.ctrlKey && !event.metaKey) event.stopPropagation();
-  };
-  box.append(input);
-  input.focus();
+async function openFormula(oid=null) {
+  const before=oid&&obj(oid),base=S.revision,originalPage=pageId,originalDoc=docId;
+  const data=await StudioEquation.open({xml:before?.omml,standalone:true});
+  if(!data||pageId!==originalPage||docId!==originalDoc)return;
+  if(!before)return insert("formula",data);
+  if(before.richText){
+    const doc=structuredClone(before.richText);
+    doc.paragraphs[0].runs[0].omml=data.omml;
+    return edit([set(ep(oid,"richText"),doc)],base);
+  }
+  return edit([set(ep(oid,"text"),data.text),set(ep(oid,"omml"),data.omml)],base);
+}
+function editTextBox(id,event) {
+  const o=obj(id),runs=o.richText?.paragraphs;
+  if(o.pptTableLocked)return toast("此表格含复杂结构，请在源文件中修改后再导入");
+  if(o.type==="formula" && (!runs || (runs.length===1&&runs[0].runs.length===1&&runs[0].runs[0].kind==="math")))
+    return openFormula(id);
+  if(o.type==="text"||o.type==="formula")return StudioTextEditor.begin(id,event);
+  canvasText();
 }
 $("canvas").ondblclick = event => {
-  if (areaMode) return;
-  if (event.target.closest("input,textarea")) return;
-  const id = document.elementFromPoint(event.clientX,event.clientY)?.closest("#canvas [data-object]")?.dataset.object;
-  if (id && obj(id)?.type === "formula") startFormulaEntry(id);
-  else canvasText();
+  if (areaMode || reference || StudioTextEditor.active || event.target.closest("input,textarea")) return;
+  const id=document.elementFromPoint(event.clientX,event.clientY)?.closest("#canvas [data-object]")?.dataset.object;
+  if(id&&obj(id))editTextBox(id,event);
 };
 function defaultObject(kind) {
   return {
@@ -1201,9 +1190,9 @@ $("shapeTool").onclick = () => {
         $("dialog").close();
         const options = shape ? {name,shape} : {name};
         if (["triangle","diamond","star"].includes(shape)) options.w = options.h = S.deck.height * 0.24;
+        if (kind==="formula")return StudioTextEditor.active?StudioTextEditor.inline():openFormula();
+        if(StudioTextEditor.active && !await StudioTextEditor.finish(true))return;
         await insert(kind, options);
-        if (kind === "formula" && selected.length === 1 && obj(selected[0])?.type === "formula")
-          startFormulaEntry(selected[0]);
       }, "insert-choice");
       const icon = nodes("span",kind === "formula" ? "ƒ" : kind === "table" ? "▦" : "", "insert-icon");
       icon.setAttribute("aria-hidden","true");
@@ -1319,6 +1308,7 @@ function panel() {
     trigger.setAttribute("aria-pressed", String(on));
   }
   if (inspector !== "design") return renderObjectList(body);
+  if (StudioTextEditor.active)return StudioTextEditor.tools(body);
   if (!selected.length) {
     const a = section(body, "页面");
     field(a, "页标题", slide().title, (v, b) => edit([set(pp("title"), v)], b));
@@ -1421,6 +1411,44 @@ function panel() {
   if (selected.length === 1) {
     field(a, "名称", o.name, (v, b) => props("name", v, b));
     if (o.type === "component") {
+      const mode = o.playbackMode || "";
+      const changeOption = key => (v, base) => {
+        const path = ["slides", originalPage, "elements", id, key];
+        return edit([v ? set(path, v) : del(path)], base);
+      };
+      field(a, "播放方式", mode, changeOption("playbackMode"), "text", {
+        "": "兼容原稿", auto: "自动展示", step: "分步播放",
+        interactive: "自主交互", hybrid: "混合控制",
+      });
+      const help = {
+        "": "沿用原稿设置。手动操作后，翻页仍会执行预设动作。",
+        auto: "进入页面时播放。点画面翻页，局部控件只影响这段演示。",
+        step: "下一步切换阶段。可单独暂停或重播当前片段。",
+        interactive: "可先自动示范。操作后保留结果，翻页推进其他内容。",
+        hybrid: "按步引导，也可随时接管。接管后自动跳过本模型后续预设。",
+      };
+      a.append(nodes("p", help[mode], "minor"));
+      const effects = slide().steps.filter(s => s.target === id && s.effect === "component");
+      if (mode === "auto" || mode === "step") {
+        field(a, "局部播放", o.localPlayback || "", changeOption("localPlayback"), "text", {
+          "": "不显示控件", pause: "暂停与继续", replay: "重播", basic: "暂停、重播", full: "暂停、重播、倍速",
+        });
+        if (o.localPlayback)
+          a.append(nodes("p", "仅在组件使用可页时钟或标记了 CSS 动画时显示，按钮位于右下角。", "minor"));
+      }
+      if (mode === "auto" && o.actions?.length)
+        field(a, "进入时动作", o.entryAction || "", changeOption("entryAction"), "text",
+          Object.fromEntries([["","组件自行启动"], ...o.actions.map(x => [x,x])]));
+      if (mode === "interactive" || mode === "hybrid") {
+        field(a, "跨页返回", o.rememberState ? "save" : "reset",
+          (v,b) => props("rememberState", v === "save", b), "text",
+          {reset: "重新进入", save: "恢复已提交状态"});
+        if (o.rememberState) a.append(nodes("p","只在本次放映内有效，需组件支持保存和恢复。","minor"));
+      }
+      if (effects.length && !Classpage.enabled(slide(), effects[0]))
+        a.append(nodes("p", "放映时跳过 " + effects.length + " 个组件动作，原步骤保留。", "minor"));
+      if (mode === "step" && !effects.length)
+        a.append(nodes("p","尚未绑定动作。请在动画窗格添加组件动作。","minor"));
       for (const [key, val] of Object.entries(o.parameters || {})) {
         const title =
           {
@@ -1479,6 +1507,8 @@ function panel() {
             b,
           ),
       );
+    } else if (o.richText || o.type==="formula") {
+      a.append(button(o.type==="formula"&&!o.richText?"编辑公式":"编辑文字与公式",()=>editTextBox(id),"rt-add-formula"));
     } else if (!["image", "video", "audio", "ink"].includes(o.type)) {
       const f = field(
         a,
@@ -1493,6 +1523,7 @@ function panel() {
       );
       f.id = "objectText";
       f.rows = 3;
+      if(o.type==="text")a.append(button("编辑文字与公式",()=>editTextBox(id),"rt-add-formula"));
     }
   }
   const g = nodes("div", "", "fieldgrid");
@@ -1522,15 +1553,8 @@ function panel() {
     (v, b) => props("fill", v, b),
     "color",
   );
-  field(s, "字体", o.font, (v, b) => props("font", v, b), "", {
-    "system-ui": "系统字体",
-    serif: "衬线",
-    "Microsoft YaHei": "微软雅黑",
-    "Noto Sans SC": "思源黑体（内置）",
-    "Noto Serif SC": "思源宋体（内置）",
-    KaiTi: "楷体",
-    "Cambria Math": "Cambria Math",
-  });
+  field(s, "字体", StudioTextEditor.fontName(o.font), (v, b) => props("font", v, b), "",
+        StudioTextEditor.fontChoices(o.font));
   const btns = nodes("div", "", "buttonline");
   s.append(btns);
   btns.append(
@@ -1702,8 +1726,12 @@ function renderDock(keepNotes = false) {
     row.append(nodes("small",(f.label || f.host || "外部会话")+" · "+SessionDock.labels[f.state]+" · 第 "+f.context.pageNumber+" 页"),
                nodes("p", f.message));
     if(f.reply)row.append(nodes("small",f.reply));
-    if(f.state==="queued" && ["busy","sent","uncertain","unavailable","dispatching"].includes(f.wake))
-      row.append(nodes("small",({busy:"聊天忙碌，稍后提醒",sent:"已发唤醒提醒，尚未领取",uncertain:"提醒结果未确认，等待会话领取",unavailable:"目标会话当前不可达，留言已保留",dispatching:"提醒已提交或正在确认"})[f.wake]));
+    if(f.state==="queued" && ["busy","sent","uncertain","unavailable","dispatching"].includes(f.wake)) {
+      const unavailable = f.host==="WorkBuddy"
+        ? "留言已保留。请打开已绑定的 WorkBuddy 聊天，向上滚动至配对消息或上次可页提醒，保持输入框空闲。也可在原聊天说「领取可页留言」。"
+        : "目标会话当前不可达，留言已保留";
+      row.append(nodes("small",({busy:"聊天忙碌，稍后提醒",sent:"已发唤醒提醒，尚未领取",uncertain:"提醒结果未确认，等待会话领取",unavailable,dispatching:"提醒已提交或正在确认"})[f.wake]));
+    }
     return row;
   });
   entries.unshift(...linked);
@@ -2096,7 +2124,7 @@ function syncAnimationCues() {
   canvas.querySelectorAll(".motion-cue").forEach((n) => n.remove());
   if (inspector !== "time" || reference) return;
   const perObject = new Map();
-  Classpage.groups(slide().steps).forEach((items, group) => {
+  Classpage.timeline(slide()).forEach((items, group) => {
     for (const s of items) {
       if (!perObject.has(s.target)) perObject.set(s.target, new Set());
       perObject.get(s.target).add(group);
@@ -2180,9 +2208,10 @@ function renderTimeline(body) {
   }
   const list = nodes("ol", "", "timeline-list");
   list.setAttribute("aria-label", "本页动画顺序");
-  const groups = Classpage.groups(loc.steps).flatMap((items, n) =>
+  const groups = Classpage.timeline(slide()).flatMap((items, n) =>
     items.map(() => n),
   );
+  let liveIndex = 0;
   loc.steps.forEach((s, i) => {
     const row = nodes("li", "", "step");
     row.draggable = true;
@@ -2205,11 +2234,13 @@ function renderTimeline(body) {
       },
       "step-pick",
     );
-    const group = nodes("span", String(groups[i] || "自动"), "step-number");
+    const skipped = !Classpage.enabled(slide(), s);
+    const marker = skipped ? "跳过" : s.pptTrigger ? "触发" : String(groups[liveIndex++] || "自动");
+    const group = nodes("span", marker, "step-number");
     const info = nodes("span", "", "step-caption");
     info.append(
       nodes("strong", caption),
-      nodes("small", label + " · " + triggers[s.trigger]),
+      nodes("small", label + " · " + (skipped ? "当前模式不执行" : triggers[s.trigger])),
     );
     pick.title = caption + " · " + label + " · " + triggers[s.trigger];
     pick.append(group, MotionArt.icon(s.effect, s.direction), info);
@@ -2661,8 +2692,8 @@ $("inspectorClose").onclick = () => {
   $("inspectorToggle").focus();
 };
 narrow.addEventListener("change", () => showInspector(false));
-$("undo").onclick = () => command("undo");
-$("redo").onclick = () => command("redo");
+$("undo").onclick = () => StudioTextEditor.active ? StudioTextEditor.undo(false) : command("undo");
+$("redo").onclick = () => StudioTextEditor.active ? StudioTextEditor.undo(true) : command("redo");
 const historyPanel = $("undoHistory"), historySteps = $("historySteps");
 let historyRequest = 0, historyRevision = null;
 function positionHistory() {
@@ -2756,6 +2787,7 @@ function closeShow() {
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 async function finishEdits() {
+  if (StudioTextEditor.active && !await StudioTextEditor.finish(true))return false;
   if (document.activeElement?.matches("input,textarea,select"))
     document.activeElement.blur();
   await Promise.resolve();
@@ -3255,7 +3287,7 @@ async function start() {
   if(query.has("connect"))await creationMode({mode:query.get("connect"),profile:{id:query.get("profile"),revision:query.get("profileRev")}});
   let polling = false;
   setInterval(async () => {
-    if (!S || sending || drag || polling || document.activeElement?.matches(".formula-entry") ||
+    if (!S || sending || drag || polling || StudioTextEditor.active ||
         (document.querySelector("dialog[open]") && !$("sessionSheet"))) return;
     polling = true;
     try {
@@ -3272,7 +3304,7 @@ async function start() {
         workerModel=r.apiModel;workerDeck=r.apiModel?id:"";renderDock(true);
       }
       if(r.session && marker===SessionDock.marker)SessionDock.update(r.session,id);
-      if (r.revision > S.revision && !document.activeElement?.matches(".formula-entry")) {
+      if (r.revision > S.revision && !StudioTextEditor.active) {
         await refresh();
         if (!failedWrites.has(docId) && !S.unsaved) $("saved").textContent = "● 已同步";
       }

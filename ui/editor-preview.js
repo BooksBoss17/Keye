@@ -95,7 +95,7 @@ const EditorPreview = (() => {
         timer=setTimeout(stop,end*1000+350);
       }
     }
-    if(o.type==="component" && !steps.some(s=>s.effect==="component")){
+    if(o.type==="component" && !o.playbackMode && !steps.some(s=>s.effect==="component")){
       const actions=o.actions||[];
       const start=actions.find(a=>/^(play|start|播放|开始|启动)$/i.test(a)) || actions.find(a=>!/^(pause|stop|reset|暂停|停止|复位|重置)$/i.test(a));
       if(start)StudioComponent.send(actor.querySelector("iframe"),start);

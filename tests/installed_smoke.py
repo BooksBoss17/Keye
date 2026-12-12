@@ -35,5 +35,9 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     assert not replies[3].get("isError")
     result=json.loads(replies[3]["content"][0]["text"])
     assert result["id"] and "<m:f>" in result["authoring"]["formulaExample"]["omml"]
-    assert replies[1]["serverInfo"]["version"]=="1.8.1"
+    assert "richTextEditing" in result["authoring"]
+    for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
+                     "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
+        assert (root/relative).is_file(),relative
+    assert replies[1]["serverInfo"]["version"]=="1.9.0"
 print("Installed license notices, 14 studio tools and isolated create verified.")

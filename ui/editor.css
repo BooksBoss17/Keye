@@ -1087,8 +1087,6 @@ dialog.motion-gallery {
 .insert-icon[data-geometry="arrow"] { clip-path: polygon(0 28%,72% 28%,72% 0,100% 50%,72% 100%,72% 72%,0 72%); }
 .insert-icon:is([data-geometry="table"],[data-geometry="formula"]) { background: none; color: var(--keye-accent); font: 24px/1 Georgia,serif; }
 #canvas .empty-equation::before { content: "在此处键入公式"; color: var(--keye-muted); background: var(--keye-mist); }
-#canvas input.formula-entry { position: absolute; z-index: 2; inset: 0 0 auto; width: 100%; min-height: 1.5em;
-  margin: 0; padding: 0 3px; color: var(--keye-ink); background: white; font-family: "Cambria Math",serif; }
 .selection-switch {
   --icon-slot: 24px;
   position: relative; isolation: isolate; display: grid; align-items: center;

@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" width="1024" height="1024" viewBox="0 0 1024 1024" version="1.1" id="keye-secondary-full">
+<title>可页 · HTMLPPT 文件与界面标识</title>
+<sodipodi:namedview id="view" pagecolor="#ffffff" inkscape:document-units="px" inkscape:pageopacity="0" inkscape:zoom="0.65" inkscape:cx="512" inkscape:cy="512" inkscape:current-layer="cover"/>
+<defs>
+  <linearGradient id="paperFar" gradientUnits="userSpaceOnUse" x1="59" y1="469" x2="231" y2="679">
+    <stop offset="0" stop-color="#A9F3FF"/>
+    <stop offset=".42" stop-color="#38B0FF"/>
+    <stop offset="1" stop-color="#0D63E9"/>
+  </linearGradient>
+  <linearGradient id="paperMiddle" gradientUnits="userSpaceOnUse" x1="181" y1="394" x2="367" y2="703">
+    <stop offset="0" stop-color="#CBF4FF"/>
+    <stop offset=".5" stop-color="#6DB9FF"/>
+    <stop offset="1" stop-color="#4176F4"/>
+  </linearGradient>
+  <linearGradient id="paperNear" gradientUnits="userSpaceOnUse" x1="344" y1="224" x2="542" y2="771">
+    <stop offset="0" stop-color="#D4F1FF"/>
+    <stop offset=".47" stop-color="#7CBFFF"/>
+    <stop offset="1" stop-color="#4C87F5"/>
+  </linearGradient>
+  <linearGradient id="paneLight" gradientUnits="userSpaceOnUse" x1="70" y1="456" x2="313" y2="770">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".91"/>
+    <stop offset=".7" stop-color="#FFFFFF" stop-opacity=".66"/>
+    <stop offset="1" stop-color="#DEEDFF" stop-opacity=".6"/>
+  </linearGradient>
+  <linearGradient id="sideLight" gradientUnits="userSpaceOnUse" x1="306" y1="541" x2="366" y2="541">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".62"/>
+    <stop offset=".33" stop-color="#E8F6FF" stop-opacity=".33"/>
+    <stop offset="1" stop-color="#E5F6FF" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="sheet1" gradientUnits="userSpaceOnUse" x1="68" y1="480" x2="199" y2="524">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".39"/>
+    <stop offset=".27" stop-color="#FFFFFF" stop-opacity=".07"/>
+    <stop offset=".91" stop-color="#004CCD" stop-opacity=".15"/>
+    <stop offset="1" stop-color="#0858D0" stop-opacity=".24"/>
+  </linearGradient>
+  <linearGradient id="sheet2" gradientUnits="userSpaceOnUse" x1="188" y1="478" x2="308" y2="504">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".43"/>
+    <stop offset=".41" stop-color="#FFFFFF" stop-opacity=".03"/>
+    <stop offset="1" stop-color="#005DDD" stop-opacity=".17"/>
+  </linearGradient>
+  <linearGradient id="sheet3" gradientUnits="userSpaceOnUse" x1="310" y1="413" x2="567" y2="470">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".28"/>
+    <stop offset=".34" stop-color="#FFFFFF" stop-opacity=".05"/>
+    <stop offset="1" stop-color="#0054E7" stop-opacity=".16"/>
+  </linearGradient>
+  <linearGradient id="iceWall" gradientUnits="userSpaceOnUse" x1="330" y1="350" x2="330" y2="815">
+    <stop offset="0" stop-color="#CFE7FF" stop-opacity=".64"/>
+    <stop offset=".58" stop-color="#B7D9FF" stop-opacity=".19"/>
+    <stop offset="1" stop-color="#BBD8FF" stop-opacity=".28"/>
+  </linearGradient>
+  <linearGradient id="iceSeam" gradientUnits="userSpaceOnUse" x1="235" y1="383" x2="185" y2="666">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".42"/>
+    <stop offset="1" stop-color="#B1D8FF" stop-opacity=".09"/>
+  </linearGradient>
+  <linearGradient id="clearGlass" gradientUnits="userSpaceOnUse" x1="379" y1="384" x2="728" y2="815">
+    <stop offset="0" stop-color="#FFFFFF"/>
+    <stop offset=".35" stop-color="#E5F3FF"/>
+    <stop offset=".71" stop-color="#B2D1FF"/>
+    <stop offset="1" stop-color="#7DB8FF"/>
+  </linearGradient>
+  <radialGradient id="lowerIce" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(864 865) rotate(-36) scale(457 325)">
+    <stop offset="0" stop-color="#E1FFFF"/>
+    <stop offset=".43" stop-color="#87EDFF" stop-opacity=".9"/>
+    <stop offset="1" stop-color="#4CCBFF" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="petal" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(399 923) rotate(21) scale(392 243)">
+    <stop offset="0" stop-color="#F1E9FF"/>
+    <stop offset=".53" stop-color="#B4B9FF" stop-opacity=".69"/>
+    <stop offset="1" stop-color="#A7B6FF" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="keyline" gradientUnits="userSpaceOnUse" x1="408" y1="327" x2="651" y2="866">
+    <stop offset="0" stop-color="#FFFFFF"/>
+    <stop offset="0.49" stop-color="#FFFFFF" stop-opacity=".86"/>
+    <stop offset="1" stop-color="#F1FBFF" stop-opacity=".82"/>
+  </linearGradient>
+  <linearGradient id="trim" gradientUnits="userSpaceOnUse" x1="220" y1="262" x2="604" y2="862">
+    <stop offset="0" stop-color="#7FCAFA"/>
+    <stop offset=".38" stop-color="#69ACF6"/>
+    <stop offset="1" stop-color="#4774DE"/>
+  </linearGradient>
+  <linearGradient id="foldLight" gradientUnits="userSpaceOnUse" x1="351" y1="574" x2="408" y2="574">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".6"/>
+    <stop offset=".45" stop-color="#FFFFFF" stop-opacity=".16"/>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="silk" gradientUnits="userSpaceOnUse" x1="416" y1="373" x2="683" y2="864">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".66"/>
+    <stop offset=".31" stop-color="#FFFFFF" stop-opacity="0"/>
+    <stop offset=".62" stop-color="#8EBAFD" stop-opacity=".07"/>
+    <stop offset=".9" stop-color="#6BD3FF" stop-opacity=".1"/>
+    <stop offset="1" stop-color="#E9FDFF" stop-opacity=".69"/>
+  </linearGradient>
+  <radialGradient id="water" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(713 745) rotate(-23) scale(340 125)">
+    <stop offset="0" stop-color="#56BFFF" stop-opacity=".49"/>
+    <stop offset="1" stop-color="#458DFA" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="skyReturn" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(661 421) rotate(-25) scale(248 134)">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".32"/>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+  </radialGradient>
+  <radialGradient id="coverEdgeLight" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(589 574) rotate(-12) scale(285 640)">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>
+    <stop offset=".64" stop-color="#FFFFFF" stop-opacity="0"/>
+    <stop offset=".87" stop-color="#FFFFFF" stop-opacity=".19"/>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity=".74"/>
+  </radialGradient>
+  <linearGradient id="bluePlay" gradientUnits="userSpaceOnUse" x1="517" y1="438" x2="601" y2="642">
+    <stop offset="0" stop-color="#00D9FA"/>
+    <stop offset=".38" stop-color="#00ACFF"/>
+    <stop offset=".8" stop-color="#036CF5"/>
+    <stop offset="1" stop-color="#0958EB"/>
+  </linearGradient>
+  <linearGradient id="stream" gradientUnits="userSpaceOnUse" x1="104" y1="795" x2="922" y2="317">
+    <stop offset="0" stop-color="#5F7DF4"/>
+    <stop offset=".24" stop-color="#ABCBFF"/>
+    <stop offset=".46" stop-color="#D8F5FF"/>
+    <stop offset=".77" stop-color="#40DCFF"/>
+    <stop offset="1" stop-color="#0071F5"/>
+  </linearGradient>
+  <radialGradient id="ribbonTip" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(394.77 511.79) rotate(-14.98) scale(590.24 272.15)">
+    <stop offset="0" stop-color="#E2F7FF" stop-opacity="0"/>
+    <stop offset=".80" stop-color="#E2F7FF" stop-opacity="0"/>
+    <stop offset=".90" stop-color="#FFFFFF" stop-opacity=".1"/>
+    <stop offset=".951" stop-color="#FFFFFF" stop-opacity=".35"/>
+    <stop offset=".983" stop-color="#FFFFFF" stop-opacity=".93"/>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity=".7"/>
+  </radialGradient>
+  <radialGradient id="ribbonTail" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(133 807) rotate(10) scale(162 56)">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".85"/>
+    <stop offset=".58" stop-color="#FFFFFF" stop-opacity=".36"/>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="ringLight" gradientUnits="userSpaceOnUse" x1="205" y1="678" x2="258" y2="839">
+    <stop offset="0" stop-color="#FFFFFF" stop-opacity=".64"/>
+    <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="ringKey" gradientUnits="userSpaceOnUse" x1="105" y1="810" x2="934" y2="355">
+    <stop offset="0" stop-color="#6181F3"/>
+    <stop offset=".34" stop-color="#86AAFF"/>
+    <stop offset=".68" stop-color="#24B2FA"/>
+    <stop offset="1" stop-color="#2287EC"/>
+  </linearGradient>
+  <linearGradient id="spark" gradientUnits="userSpaceOnUse" x1="781" y1="154" x2="856" y2="257">
+    <stop offset="0" stop-color="#FFFFFF"/>
+    <stop offset=".46" stop-color="#EAF8FF"/>
+    <stop offset="1" stop-color="#79D4FF"/>
+  </linearGradient>
+  <linearGradient id="starRim" gradientUnits="userSpaceOnUse" x1="800" y1="121" x2="836" y2="266">
+    <stop offset="0" stop-color="#34B8FF"/>
+    <stop offset=".39" stop-color="#52BDFF"/>
+    <stop offset="1" stop-color="#036AE9"/>
+  </linearGradient>
+</defs>
+<g inkscape:groupmode="layer" inkscape:label="后页 · 远" id="page-far">
+  <path id="distantOutline" d="M 68,482 C 68,433 104,401 152,413 L 399,474 V 676 L 154,747 C 104,761 68,728 68,678 Z" fill="none" stroke="url(#trim)" stroke-width="7" stroke-linejoin="round" opacity="0.93"/>
+  <path id="distantFace" d="M 68,482 C 68,433 104,401 152,413 L 399,474 V 676 L 154,747 C 104,761 68,728 68,678 Z" fill="url(#paperFar)"/>
+  <path id="distantShade" d="M 68,482 C 68,433 104,401 152,413 L 399,474 V 676 L 154,747 C 104,761 68,728 68,678 Z" fill="url(#sheet1)"/>
+  <path id="distantEdge" d="M 68,482 C 68,433 104,401 152,413 L 399,474 V 676 L 154,747 C 104,761 68,728 68,678 Z" fill="none" stroke="url(#paneLight)" stroke-width="3.6" stroke-linejoin="round"/>
+</g>
+<g inkscape:groupmode="layer" inkscape:label="后页 · 中" id="page-middle">
+  <path id="intermediateOutline" d="M 188,394 C 188,342 226,308 276,320 L 462,366 V 746 L 270,793 C 222,805 188,777 188,719 Z" fill="none" stroke="url(#trim)" stroke-width="7" stroke-linejoin="round" opacity="0.93"/>
+  <path id="intermediateFace" d="M 188,394 C 188,342 226,308 276,320 L 462,366 V 746 L 270,793 C 222,805 188,777 188,719 Z" fill="url(#paperMiddle)"/>
+  <path id="intermediateShade" d="M 188,394 C 188,342 226,308 276,320 L 462,366 V 746 L 270,793 C 222,805 188,777 188,719 Z" fill="url(#sheet2)"/>
+  <path id="intermediateEdge" d="M 188,394 C 188,342 226,308 276,320 L 462,366 V 746 L 270,793 C 222,805 188,777 188,719 Z" fill="none" stroke="url(#paneLight)" stroke-width="3.6" stroke-linejoin="round"/>
+  <path id="middleOverlap" d="M 188,422 L 308,451.5 V 702.4 L 189.5,736.75 Q 188,729 188,719 Z" fill="url(#iceSeam)"/>
+  <path id="middleSeamLower" d="M 189.5,736.75 L 308,702.4" fill="none" stroke="#EEF8FF" stroke-width="1.8" stroke-linejoin="round" opacity="0.38"/>
+  <path id="middleSeam" d="M188 422 L308 451.5" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round" opacity="0.45"/>
+</g>
+<g inkscape:groupmode="layer" inkscape:label="后页 · 近" id="page-near">
+  <path id="nearOutline" d="M 308,299 C 308,243 349,211 402,224 L 747,309 Q 761,313 761,332 V 671 L 401,781 C 348,797 308,770 308,714 Z" fill="none" stroke="url(#trim)" stroke-width="7" stroke-linejoin="round" opacity="0.93"/>
+  <path id="nearFace" d="M 308,299 C 308,243 349,211 402,224 L 747,309 Q 761,313 761,332 V 671 L 401,781 C 348,797 308,770 308,714 Z" fill="url(#paperNear)"/>
+  <path id="nearShade" d="M 308,299 C 308,243 349,211 402,224 L 747,309 Q 761,313 761,332 V 671 L 401,781 C 348,797 308,770 308,714 Z" fill="url(#sheet3)"/>
+  <path id="nearEdge" d="M 308,299 C 308,243 349,211 402,224 L 747,309 Q 761,313 761,332 V 671 L 401,781 C 348,797 308,770 308,714 Z" fill="none" stroke="url(#paneLight)" stroke-width="3.6" stroke-linejoin="round"/>
+  <path id="paneOverlap" d="M 308,328 L 532,383 V 746 L 401,781 C 348,797 308,770 308,714 Z" fill="url(#iceWall)"/>
+  <path id="paneReflection" d="M 308,299 C 308,243 349,211 402,224 L 747,309 Q 761,313 761,332 V 671 L 401,781 C 348,797 308,770 308,714 Z" fill="url(#sideLight)"/>
+  <path id="paneLine" d="M 308,328 L 533,383.4" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linejoin="round" opacity="0.72"/>
+</g>
+<g inkscape:groupmode="layer" inkscape:label="前页" id="cover">
+  <path id="coverOutline" d="M 352,467 C 352,421 375,391 421,380 L 734,303 C 785,290.5 824,321 824,374 V 714 C 824,761 801,790 755,801.5 L 442,878.5 C 391,891 352,860 352,807 Z" fill="none" stroke="url(#trim)" stroke-width="6.6" stroke-linejoin="round"/>
+  <path id="coverFace" d="M 352,467 C 352,421 375,391 421,380 L 734,303 C 785,290.5 824,321 824,374 V 714 C 824,761 801,790 755,801.5 L 442,878.5 C 391,891 352,860 352,807 Z" fill="url(#clearGlass)"/>
+  <path id="cyanBounce" d="M 352,467 C 352,421 375,391 421,380 L 734,303 C 785,290.5 824,321 824,374 V 714 C 824,761 801,790 755,801.5 L 442,878.5 C 391,891 352,860 352,807 Z" fill="url(#lowerIce)"/>
+  <path id="violetBounce" d="M 352,467 C 352,421 375,391 421,380 L 734,303 C 785,290.5 824,321 824,374 V 714 C 824,761 801,790 755,801.5 L 442,878.5 C 391,891 352,860 352,807 Z" fill="url(#petal)"/>
+  <path id="blueRefraction" d="M 352,467 C 352,421 375,391 421,380 L 734,303 C 785,290.5 824,321 824,374 V 714 C 824,761 801,790 755,801.5 L 442,878.5 C 391,891 352,860 352,807 Z" fill="url(#water)"/>
+  <path id="coverGlass" d="M 352,467 C 352,421 375,391 421,380 L 734,303 C 785,290.5 824,321 824,374 V 714 C 824,761 801,790 755,801.5 L 442,878.5 C 391,891 352,860 352,807 Z" fill="url(#silk)"/>
+  <path id="softFront" d="M 352,467 C 352,421 375,391 421,380 L 734,303 C 785,290.5 824,321 824,374 V 714 C 824,761 801,790 755,801.5 L 442,878.5 C 391,891 352,860 352,807 Z" fill="url(#skyReturn)"/>
+  <path id="frontRefl" d="M 352,467 C 352,421 375,391 421,380 L 734,303 C 785,290.5 824,321 824,374 V 714 C 824,761 801,790 755,801.5 L 442,878.5 C 391,891 352,860 352,807 Z" fill="url(#coverEdgeLight)"/>
+  <path id="coverFold" d="M 352,467 C 352,421 375,391 421,380 L 734,303 C 785,290.5 824,321 824,374 V 714 C 824,761 801,790 755,801.5 L 442,878.5 C 391,891 352,860 352,807 Z" fill="url(#foldLight)"/>
+  <path id="coverRim" d="M 352,467 C 352,421 375,391 421,380 L 734,303 C 785,290.5 824,321 824,374 V 714 C 824,761 801,790 755,801.5 L 442,878.5 C 391,891 352,860 352,807 Z" fill="none" stroke="url(#keyline)" stroke-width="3.2" stroke-linejoin="round"/>
+</g>
+<g inkscape:groupmode="layer" inkscape:label="播放标志" id="play">
+  <path id="playButton" d="M 498,467 C 498,443 518,430 539,441.5 L 673,514.5 C 696,527 696,550 675,563.5 L 541,649.5 C 520,663 498,650 498,626 Z" fill="url(#bluePlay)" stroke="#FFFFFF" stroke-width="2.5" stroke-linejoin="round"/>
+</g>
+<g inkscape:groupmode="layer" inkscape:label="环绕轨迹" id="orbit">
+  <path id="orbitUnder" d="M 185,622.5 C 73,709 57,799 247,777 C 460,752 735,626 852,477 C 919,391 913,308 845,256 C 951,293 989,384 927,490 C 818,676 456,797 235,808 C 16,819 -4,736 185,622.5 Z" fill="none" stroke="url(#ringKey)" stroke-width="3.5" stroke-linejoin="round" opacity="0.82"/>
+  <path id="orbitRibbon" d="M 185,622.5 C 73,709 57,799 247,777 C 460,752 735,626 852,477 C 919,391 913,308 845,256 C 951,293 989,384 927,490 C 818,676 456,797 235,808 C 16,819 -4,736 185,622.5 Z" fill="url(#stream)"/>
+  <path id="orbitReflection" d="M 185,622.5 C 73,709 57,799 247,777 C 460,752 735,626 852,477 C 919,391 913,308 845,256 C 951,293 989,384 927,490 C 818,676 456,797 235,808 C 16,819 -4,736 185,622.5 Z" fill="url(#ringLight)" opacity="0.31"/>
+  <path id="ribbonDawn" d="M 185,622.5 C 73,709 57,799 247,777 C 460,752 735,626 852,477 C 919,391 913,308 845,256 C 951,293 989,384 927,490 C 818,676 456,797 235,808 C 16,819 -4,736 185,622.5 Z" fill="url(#ribbonTip)" opacity="0.93"/>
+  <path id="ribbonGlow" d="M 185,622.5 C 73,709 57,799 247,777 C 460,752 735,626 852,477 C 919,391 913,308 845,256 C 951,293 989,384 927,490 C 818,676 456,797 235,808 C 16,819 -4,736 185,622.5 Z" fill="url(#ribbonTail)" opacity="0.76"/>
+  <path id="orbitLight" d="M 185,622.5 C 73,709 57,799 247,777 C 460,752 735,626 852,477 C 919,391 913,308 845,256" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linejoin="round" opacity="0.82"/>
+</g>
+<g inkscape:groupmode="layer" inkscape:label="四角星" id="star">
+  <path id="sparkle" d="M 812,112 C 824,169 841,184 897,197 C 841,209 824,225 812,282 C 800,225 783,209 727,197 C 783,184 800,169 812,112 Z" fill="url(#spark)" stroke="url(#starRim)" stroke-width="5.5" stroke-linejoin="round"/>
+</g>
+</svg>

@@ -22,7 +22,7 @@ const MotionGallery = (() => {
         (o) =>
           (family(key) !== "media" || ["audio", "video"].includes(o.type)) &&
           (key !== "component" ||
-            (o.type === "component" && o.actions?.length)),
+            (o.type === "component" && o.actions?.length && !["auto","interactive"].includes(o.playbackMode))),
       )
     );
   }

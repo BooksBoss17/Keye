@@ -1,5 +1,11 @@
 # 可页桌面版
 
+## 1.9.0 文字与公式
+
+双击文本框，选中文字后在“设计”中调整样式。Enter 新分一段，Shift+Enter 在段内换行，Ctrl+Enter 完成，Esc 放弃。光标处按 Alt+= 或选择“插入 → 公式”可插入行内公式，单击已有公式可修改分子、分母等输入项。没有文字光标时可插入独立公式。
+
+“宋体”和“Times New Roman”使用本机字体。旧文稿能否恢复原字体和行距取决于保留的信息。建议先核对标记为部分恢复的文本框。保存或重新导出后，新播放器随文件一起交付。
+
 适用于 Windows x64，需要 .NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。程序包内附 CPython 3.13.11、WebView2 SDK 1.0.3537.50 的运行组件和对应的许可证。缺少 WebView2 时安装微软提供的 [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
 - 解压整个压缩包，在同一目录双击 **Keye.exe** 打开操作台。无文件启动进入主页，点击最近幻灯片卡片继续编辑，或选择“新建幻灯片”“打开文件”；编辑时点左上角品牌返回主页，也可把可页 HTML、PPT、PPTX 拖到这个 exe 上打开。导入 PowerPoint 原件需要本机已注册 WPS 演示接口。
