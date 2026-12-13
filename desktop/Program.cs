@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("可页")]
 [assembly: System.Reflection.AssemblyProduct("可页")]
 [assembly: System.Reflection.AssemblyCompany("项目作者（GitHub 账号）：BooksBoss17")]
-[assembly: System.Reflection.AssemblyFileVersion("1.19.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.19.2.0")]
 
 internal static class Program
 {
@@ -33,10 +33,13 @@ internal static class Program
         string baseFolder=Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         Environment.SetEnvironmentVariable("CLASSPAGE_STUDIO_HOME",Path.Combine(baseFolder,"KeyeEffortPreview"));
 #endif
-        if(args.Length==2 && args[0]=="--guide"){
+        if(args.Length==2 && (args[0]=="--guide" || args[0]=="--guide-wait" || args[0]=="--prepare-guide")){
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            try{ConnectionGuide.ShowFor(args[1]);}catch(Exception ex){Alert(ex.Message);}
+            try{
+                string mode=args[0]=="--guide"?"manual":args[0]=="--guide-wait"?"wait":"prepare";
+                Environment.ExitCode=ConnectionGuide.ShowFor(args[1],mode) || mode=="manual"?0:2;
+            }catch(Exception ex){Environment.ExitCode=1;Alert(ex.Message);}
             return;
         }
 #if KEYE_PREVIEW

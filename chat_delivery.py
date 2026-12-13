@@ -151,6 +151,8 @@ def describe(db, binding):
         return {"mode":"manual"}
     if live(row):
         return {"mode":"listening","until":row["deadline"],"seconds":row["max_wait"]}
+    if row["policy"]=="once":
+        return {"mode":"manual"}
     if row["policy"]=="auto":
         reason=row["reason"]
         if reason=="resuming" and row["deadline"]<=time.time():
@@ -190,7 +192,12 @@ def wait_instructions(seconds):
             "若结束时有多条答复，在最终回复按提问顺序保留各条正文，不要仅报告完成。")
 
 
-def pair_result(auto,notify):
+def pair_result(auto,notify,*,once=False):
+    if once:
+        return {"delivery":"receive","waitSeconds":STANDARD,
+                "next":"仅在本聊天保管凭据。告知用户配对成功，现在可以在可页发送第一条留言。"
+                f"本轮立即调用一次 studio_session_receive（timeout={STANDARD}）。有留言则确认并回复，超时就结束，不轮询。"
+                "这次等候结束后需要手动领取，配对仍有效。"+DISPLAY}
     if notify:
         return {"delivery":"notify","next":"原聊天通知通道已核对。保管凭据，告知用户后结束本轮，收到通知再领取。"+DISPLAY}
     if auto:
@@ -212,7 +219,7 @@ def reply_hint(db,binding,queued):
             db.execute("""UPDATE chat_delivery SET reason='resuming',deadline=?,max_wait=?
                       WHERE link=? AND policy='auto' AND waiter=''""",
                        (time.time()+10,MAX_WAIT,binding["id"]))
-        elif queued and not row:
+        elif queued and (not row or row["policy"]=="once"):
             following="有排队消息。展示答复后使用原凭据调用 studio_session_receive（timeout=0）。"
     if not following and queued and binding["wake_endpoint"]:
         following="展示答复后结束本轮，等待下一次通知。"
@@ -231,19 +238,20 @@ class Wait:
     def open(self,db,binding):
         if not self.timeout:
             return True
-        row=get(db,binding["id"]) if binding["host"]=="Codex" and not binding["wake_endpoint"] else None
+        row=get(db,binding["id"]) if not binding["wake_endpoint"] else None
         if row and row["policy"]=="paused":
             return False
         if not row or row["policy"]!="auto":
             check(self.timeout<=STANDARD,"本会话未启用延长接收")
-            return True
+            if not row or row["policy"]!="once":
+                return True
         if live(row):
             raise Conflict(BUSY)
         import session_link
         self.key,self.link=uid(),binding["id"]
         now=time.time()
         db.execute("""UPDATE chat_delivery SET waiter=?,deadline=?,refreshed=?,max_wait=?,reason='waiting'
-                  WHERE link=?""",(self.key,now+self.timeout,now,MAX_WAIT,self.link))
+                  WHERE link=?""",(self.key,now+self.timeout,now,MAX_WAIT if row["policy"]=="auto" else self.timeout,self.link))
         self.next_beat=time.monotonic()+2
         session_link.touch(db,self.link)
         return True
@@ -252,7 +260,7 @@ class Wait:
         if self.stop is not None and self.stop.is_set():
             return False
         if not self.key:
-            if binding["host"]=="Codex":
+            if binding["host"] in ("Codex","Claude Code"):
                 row=get(db,binding["id"])
                 if self.timeout and row and row["policy"]=="paused":
                     return False

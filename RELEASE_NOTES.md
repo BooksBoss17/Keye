@@ -1,10 +1,11 @@
-# 可页 1.19.1
+# 可页 1.19.2
 
-连接 Agent 时，勾选「新建可打断专用会话」可在可页内开启独立对话。取消勾选即可复制配对提示词，继续使用已有聊天。
+连接已有聊天时，取消勾选新建专用会话，点「登记并复制配对提示词」。如出现首次引导，请先核对服务，再把复制的提示词发送一次。在可页看到「已绑定」即可确认配对。
 
-- 在「设置 → 协作与模型」开启「允许打断 Agent 编辑」后，支持专用会话的客户端会默认勾选。临时选择只在当前连接窗口内有效。
-- 支持本机检测到的 WorkBuddy、Codex 和 Claude Code。DeepSeek Harness 仍通过原聊天配对。已有会话、待配对指令和 API 连接保持原样。
-- 修复 Windows 上登记 WorkBuddy 时，配置文件被短暂读取可能导致写入失败的问题。每次重试都检查文件内容，发现其他修改就停止写入。
+- WorkBuddy 首次登记后，引导你找到可页服务并确认信任。关闭或退出引导不会生成新的配对码。
+- Claude Code 提示重载与逐次授权，配对后可在本轮等候首条留言 45 秒。没有自动通知时，后续留言需手动领取。
+- DeepSeek Harness 刚启动时会提示 Agent 在同一轮刷新工具。Codex 自动重载不可用时，可先按提示检查服务。
+- 配对途中可以打开等待式引导，确认后让原任务继续尝试。若客户端禁止调用工具、需要重启或不支持在当前聊天刷新工具，请先处理客户端提示。连接结果以可页显示的绑定状态为准。
 
 ## 安装说明
 
@@ -13,4 +14,4 @@
 - 升级后若 Codex 旧会话提示 `Transport closed`，请退出并重新打开 Codex，原有 MCP 登记会保留。
 - 如需卸载，请先关闭可页和接入的 Agent 客户端，避免运行中的服务占用文件。
 
-[使用说明](https://github.com/BooksBoss17/Keye/blob/v1.19.1/README.md) · [Windows 构建](https://github.com/BooksBoss17/Keye/blob/v1.19.1/desktop/README.md)
+[使用说明](https://github.com/BooksBoss17/Keye/blob/v1.19.2/README.md) · [Windows 构建](https://github.com/BooksBoss17/Keye/blob/v1.19.2/desktop/README.md)

@@ -153,7 +153,7 @@ const KeyeHosts=(()=>{
       const receive=({data})=>{
         if(data?.type==="host-configured" && data.request===id)finish(data.error,data.result);
       };
-      const timer=setTimeout(()=>finish("尚未收到结果，请刷新核对登记状态"),60000);
+      const timer=setTimeout(()=>finish("尚未收到结果，请刷新核对登记状态"),operation==="prepare"?9*60*1000:60000);
       native.addEventListener("message",receive);native.postMessage(operation+"-host:"+host+":"+id);
     });
   }

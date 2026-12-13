@@ -151,6 +151,9 @@ def pair(store, code, host, label="", thread=""):
         check(row, "配对码已使用、过期、作废或不属于此工作区")
         auto=bool(chat_delivery.get(db,row["id"]))
         check(not row["host"] or row["host"]==host,"配对软件不一致，请在可页所选的客户端使用本指令")
+        if host=="Claude Code":
+            # No wake channel here. A bounded, first-turn receive is not a permanent listener.
+            db.execute("INSERT INTO chat_delivery(link,policy) VALUES(?,'once')",(row["id"],))
         if auto:
             db.execute("UPDATE chat_delivery SET deadline=? WHERE link=?", (time.time()+15,row["id"]))
         db.execute("""UPDATE session_links SET state='bound',proof_hash=code_hash,code_hash=NULL,token_hash=?,host=?,label=?,thread=?,
@@ -158,7 +161,7 @@ def pair(store, code, host, label="", thread=""):
                    (digest(token), host, label.strip(), thread.strip(),host,row["id"]))
     notified=auto and chat_delivery.negotiate(store,row["id"],thread.strip(),digest(code.strip().upper()))
     return {"link": row["id"], "deck": row["deck"], "credential": token,
-            **chat_delivery.pair_result(auto,notified)}
+            **chat_delivery.pair_result(auto,notified,once=host=="Claude Code")}
 
 
 def disconnect(store, deck, room, link):

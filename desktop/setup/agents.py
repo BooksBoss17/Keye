@@ -554,6 +554,7 @@ def reload_codex():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("operation", choices=["install", "remove", "refresh","connect","status","inspect","disconnect","upgrade"])
+    parser.add_argument("--ui", action="store_true")
     parser.add_argument("hosts", nargs="+", choices=["codex","dsh","workbuddy","claude"])
     args = parser.parse_args()
     failures = []
@@ -562,14 +563,12 @@ if __name__ == "__main__":
             if args.operation=="status":
                 if host=="workbuddy":
                     print(registered_workbuddy())
-                elif host=="codex":
+                else:
                     state=inspect_host(host)["state"]
                     if state in ("external","managed"):
                         print("classpage")
                     else:
-                        raise ValueError("Codex 尚未登记可用的可页服务")
-                else:
-                    raise ValueError("不支持此状态查询")
+                        raise ValueError(host+" 尚未登记可用的可页服务")
                 continue
             if args.operation=="inspect":
                 print(json.dumps(inspect_host(host)))
@@ -593,13 +592,14 @@ if __name__ == "__main__":
                 print(registered_workbuddy())
             if host=="codex":
                 after=marker.read_bytes() if marker.exists() else None
+                reloaded=False
                 if before!=after or (args.operation=="connect" and after):
-                    reload_codex()
+                    reloaded=reload_codex()
                 if args.operation=="connect":
                     state=inspect_host(host)["state"]
                     if state not in ("external","managed"):
                         raise ValueError("Codex 未成功登记可页服务")
-                    print("classpage")
+                    print("reload" if args.ui and before!=after and not reloaded else "classpage")
         except (OSError, ValueError, yaml.YAMLError, TypeError, AttributeError, KeyError) as exc:
             failures.append(host + ": " + (str(exc) if type(exc) is ValueError else type(exc).__name__))
     if failures:

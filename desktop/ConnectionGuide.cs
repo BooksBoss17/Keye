@@ -14,11 +14,14 @@ internal sealed class ConnectionGuide : Form
 {
     public sealed class Step {
         public string title {get;set;} public string text {get;set;}
-        public string target {get;set;} public bool register {get;set;}
+        public string target {get;set;} public string prepare {get;set;} public bool register {get;set;}
     }
     public sealed class Host {public string name {get;set;} public Step[] steps {get;set;}}
     readonly Host guide;
-    readonly string host;
+    readonly string host, mode;
+    bool confirmed, trustPending;
+    readonly Label instruction=new Label();
+    readonly Stopwatch elapsed=Stopwatch.StartNew();
     readonly Label position=new Label(), heading=new Label(), body=new Label(), status=new Label();
     readonly Button register=new Button(), previous=new Button(), next=new Button();
     readonly Timer timer=new Timer {Interval=800};
@@ -39,25 +42,36 @@ internal sealed class ConnectionGuide : Form
             using(close)close.Set();
         }
     }
-    internal static void ShowFor(string host){
+    // A waiting caller resumes only on an explicit confirmation, never on X,
+    // cancellation, timeout or a second attempt to open an existing guide.
+    internal static bool ShowFor(string host,string mode){
         if(!Supported(host))throw new ArgumentException("未知的 Agent 软件");
         bool first;
         using(var single=new System.Threading.Mutex(true,@"Local\KeyeGuide-"+host,out first))
         using(var close=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,@"Local\KeyeGuideClose-"+host))
         using(var again=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,@"Local\KeyeGuideShow-"+host)){
-            if(!first){again.Set();return;}
-            using(var form=new ConnectionGuide(host))
+            if(!first){again.Set();return false;}
+            using(var form=new ConnectionGuide(host,mode))
             using(var wake=new Timer {Interval=250}){
                 wake.Tick+=delegate {
-                    if(close.WaitOne(0)){form.Close();return;}
+                    if(close.WaitOne(0) || (mode!="manual" && form.elapsed.Elapsed.TotalMinutes>=8)){form.Close();return;}
                     if(again.WaitOne(0)){form.WindowState=FormWindowState.Normal;form.Show();form.Activate();}
                 };
-                wake.Start();Application.Run(form);
+                wake.Start();Application.Run(form);return form.confirmed;
             }
         }
     }
-    ConnectionGuide(string host){
-        this.host=host;
+    internal static async Task<bool> PrepareForPrompt(string host) {
+        if(!Supported(host))throw new ArgumentException("未知的 Agent 软件");
+        var info=new ProcessStartInfo(Path.Combine(root,"Keye.exe"),"--prepare-guide "+host){
+            UseShellExecute=false,WorkingDirectory=root};
+        using(var p=Process.Start(info)){
+            await Task.Run(()=>p.WaitForExit());
+            return p.ExitCode==0;
+        }
+    }
+    ConnectionGuide(string host,string mode){
+        this.host=host;this.mode=mode;
         var all=new JavaScriptSerializer().Deserialize<Dictionary<string,Host>>(
             File.ReadAllText(Path.Combine(root,"app","ui","agent-guide.json"),System.Text.Encoding.UTF8));
         guide=all[host];
@@ -68,9 +82,9 @@ internal sealed class ConnectionGuide : Form
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         ForeColor=Color.FromArgb(23,45,73);
         BackColor=Color.White;TopMost=true;MaximizeBox=false;MinimizeBox=false;
-        ClientSize=new Size(px(438),px(324));FormBorderStyle=FormBorderStyle.FixedDialog;StartPosition=FormStartPosition.Manual;
-        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(px(16),px(12),px(16),px(12))};
-        foreach(int height in new[]{24,37,0,37,28,38})
+        ClientSize=new Size(px(452),px(382));FormBorderStyle=FormBorderStyle.FixedDialog;StartPosition=FormStartPosition.Manual;
+        var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=7,Padding=new Padding(px(16),px(12),px(16),px(12))};
+        foreach(int height in new[]{24,37,0,46,37,28,38})
             grid.RowStyles.Add(height==0?new RowStyle(SizeType.Percent,100):new RowStyle(SizeType.Absolute,px(height)));
         position.ForeColor=accent;heading.Font=new Font(Font.FontFamily,14,FontStyle.Bold);status.ForeColor=accent;
         foreach(var label in new[]{position,heading,body,status}){label.Dock=DockStyle.Fill;label.TextAlign=ContentAlignment.MiddleLeft;}
@@ -82,11 +96,17 @@ internal sealed class ConnectionGuide : Form
             await Prepare(false);
             if(!IsDisposed && host=="workbuddy" && service.Length>0)OpenConnectors();
         };
-        grid.Controls.Add(register,0,3);grid.Controls.Add(status,0,4);
+        instruction.Dock=DockStyle.Fill;instruction.TextAlign=ContentAlignment.MiddleLeft;
+        instruction.ForeColor=accent;
+        grid.Controls.Add(instruction,0,3);grid.Controls.Add(register,0,4);grid.Controls.Add(status,0,5);
         var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
         var close=new Button{Text="退出引导",AutoSize=true};close.Click+=delegate{Close();};CancelButton=close;
         previous.Text="上一步";previous.Click+=delegate{MoveStep(-1);};
-        next.Click+=delegate{if(index+1<guide.steps.Length)MoveStep(1);else Close();};
+        next.Click+=delegate{
+            if(index+1<guide.steps.Length){MoveStep(1);return;}
+            if(registering || service.Length==0 || (host=="workbuddy" && trustPending))return;
+            confirmed=true;Close();
+        };
         foreach(var b in new[]{next,previous,close}){b.AutoSize=true;b.MinimumSize=new Size(px(62),px(27));actions.Controls.Add(b);}
         foreach(var button in new[]{next,previous,close,register}){
             button.Margin=new Padding(px(2),0,px(2),0);
@@ -101,12 +121,12 @@ internal sealed class ConnectionGuide : Form
         }
         register.Width=px(208);register.Height=px(30);
         previous.Width=px(72);close.Width=px(84);next.Width=px(100);
-        grid.Controls.Add(actions,0,5);Controls.Add(grid);
+        grid.Controls.Add(actions,0,6);Controls.Add(grid);
         Shown+=async delegate{
             var area=Screen.FromPoint(Cursor.Position).WorkingArea;
             Location=new Point(Math.Max(area.Left,area.Right-Width-18),Math.Max(area.Top,area.Bottom-Height-18));
             MoveStep(0);timer.Start();
-            if(host=="workbuddy" || host=="codex")await Prepare(true);
+            await Prepare(true);
         };
         timer.Tick+=async delegate {await Highlight();};
         FormClosed+=delegate{timer.Dispose();outline.Dispose();};
@@ -114,22 +134,28 @@ internal sealed class ConnectionGuide : Form
     void MoveStep(int delta){
         index+=delta;var step=guide.steps[index];
         position.Text=guide.name+"   "+(index+1)+" / "+guide.steps.Length;
-        heading.Text=step.title;body.Text=step.text.Replace("{service}",service.Length>0?service:"classpage");
-        status.Text="";register.Visible=step.register;
+        heading.Text=step.title;
+        var message=mode=="prepare" && !String.IsNullOrEmpty(step.prepare)?step.prepare:step.text;
+        body.Text=message.Replace("{service}",service.Length>0?service:"classpage");
+        instruction.Text=mode=="prepare"?"确认后，可页将复制指令。请到目标聊天粘贴并发送一次。":
+            mode=="wait"?"当前配对正在等待。确认后会在原任务中重试，无需再发消息。":
+            "尚未发送时，在可页复制指令并发送一次。已发过请查看可页的绑定状态。";
+        status.Text="";register.Visible=step.register && service.Length==0;
         if(step.register)register.Text="登记可页 MCP";
-        previous.Enabled=index>0;next.Text=index+1==guide.steps.Length?"完成":"下一步";outline.Hide();
+        previous.Enabled=index>0;next.Text=index+1<guide.steps.Length?"下一步":mode=="prepare"?"准备好了":mode=="wait"?"继续配对":"关闭引导";
+        next.Enabled=!registering && service.Length>0;outline.Hide();
         if(host=="codex" && index==0){
             register.Visible=service.Length==0;
             if(service.Length>0){
                 heading.Text="检查 Codex 的 MCP 服务";
-                body.Text="在 Codex「设置」中查看 MCP 服务器，确认 "+service+" 已启用。若已看到配对授权提示，请直接看下一步。";
+                if(mode!="prepare")body.Text+=" 若已看到配对授权提示，请直接看下一步。";
                 status.Text="已登记可页服务 classpage。";
             }
         }
         if(host=="workbuddy"){
             register.Visible=index==0;
             register.Text=service.Length>0?"打开连接器":"登记并打开 WorkBuddy";
-            next.Enabled=service.Length>0 && !registering;
+            next.Enabled=service.Length>0 && !registering && (index==0 || !trustPending);
             if(index==0){
                 next.Text="已看到服务";
                 if(service.Length==0)body.Text="请先登记本机可页服务。登记完成后再到 WorkBuddy 的「自定义连接器」中确认。";
@@ -143,7 +169,7 @@ internal sealed class ConnectionGuide : Form
     }
     async Task Prepare(bool inspect){
         if(registering)return;
-        registering=true;register.Enabled=false;status.Text=inspect?"正在检查 "+guide.name+" 登记…":"正在登记…";int origin=index;
+        registering=true;register.Enabled=false;next.Enabled=false;status.Text=inspect?"正在检查 "+guide.name+" 登记…":"正在登记…";int origin=index;
         try{
             var info=new ProcessStartInfo(Path.Combine(root,"runtime","python.exe"),
                 "-B -X utf8 \""+Path.Combine(root,"setup","agents.py")+"\" "+(inspect?"status ":"connect ")+host)
@@ -151,20 +177,20 @@ internal sealed class ConnectionGuide : Form
             string result="";
             int exit=await Task.Run(()=>{using(var p=Process.Start(info)){result=p.StandardOutput.ReadToEnd().Trim();p.WaitForExit();return p.ExitCode;}});
             if(IsDisposed)return;
-            if(host=="workbuddy" || host=="codex"){
+            {
                 service=exit==0 && result=="classpage"?result:"";
                 MoveStep(0);
+                if(service.Length==0 && inspect)status.Text="尚未登记，请先点上方登记按钮。";
                 if(service.Length==0 && !inspect && index==origin)status.Text="登记失败。请检查现有同名服务或配置文件，再重试。";
-                return;
+                if(service.Length>0 && host!="workbuddy")status.Text="已登记 classpage，请在客户端核对启用状态。";
             }
-            if(!IsDisposed && index==origin)status.Text=exit==0?"已检查登记，请继续在宿主中核对。":"登记未完成，请检查现有 MCP 配置。";
         }catch(Exception){if(!IsDisposed && index==origin)status.Text="未能登记，请在编辑器中查看本机 MCP 配置。";}
-        finally{registering=false;if(!IsDisposed){register.Enabled=true;if(host=="workbuddy")next.Enabled=service.Length>0;}}
+        finally{registering=false;if(!IsDisposed){register.Enabled=true;next.Enabled=service.Length>0 && !trustPending;}}
     }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out int pid);
-    static Rectangle Target(IntPtr window,string name,string serviceName,out bool manager,out bool listed,out bool editor){
-        editor=false;
+    static Rectangle Target(IntPtr window,string name,string serviceName,out bool manager,out bool listed,out bool editor,out bool pending){
+        editor=false;pending=false;
         manager=false;listed=false;
         try{
             var uia=(IUIAutomation)new CUIAutomation8();
@@ -172,6 +198,8 @@ internal sealed class ConnectionGuide : Form
             var cache=uia.CreateCacheRequest();
             foreach(int prop in new[]{30005,30001,30022,30003})cache.AddProperty(prop);
             var condition=uia.CreateOrCondition(uia.CreatePropertyCondition(30003,50000),uia.CreatePropertyCondition(30003,50020));
+            if(name=="Connectors" || name=="Allow once" || name=="MCP" || name=="自定义连接器" || name=="studio_session_pair")
+                foreach(int kind in new[]{50005,50007,50011,50019})condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,kind));
             if(name=="Codex MCP"){
                 condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,50019));
                 condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,50011));
@@ -180,7 +208,7 @@ internal sealed class ConnectionGuide : Form
             var items=uia.ElementFromHandle(window).FindAllBuildCache(TreeScope.TreeScope_Descendants,condition,cache);
             var visible=new Dictionary<string,List<Rectangle>>();
             var wanted=new HashSet<string>{name,serviceName,"添加 MCP","我的 MCP","MCP 服务管理","信任",
-                "Reload","Reload servers","重新加载服务器","连接器","允许一次","studio_session_pair","MCP"};
+                "Connectors","Allow once","Reload","Reload servers","重新加载服务器","连接器","允许一次","studio_session_pair","MCP"};
             wanted.UnionWith(new[]{"MCP Hub","暂无 MCP 服务器","返回 MCP 列表"});
             if(name=="Codex MCP")wanted.UnionWith(new[]{"MCP 服务器","MCP servers","MCP Servers","设置","Settings"});
             var order=new List<string>();
@@ -188,7 +216,7 @@ internal sealed class ConnectionGuide : Form
             for(int i=0;i<items.Length;i++){
                 var el=items.GetElement(i);string label=(el.CachedName??"").Trim();
                 if(label.StartsWith("我的 MCP(") || label.StartsWith("我的 MCP（"))label="我的 MCP";
-                if(label.EndsWith("__studio_session_pair"))label="studio_session_pair";
+                if(label=="mcp__classpage__studio_session_pair" || label=="classpage__studio_session_pair")label="studio_session_pair";
                 if(el.CachedIsOffscreen!=0 || label.Length==0)continue;
                 if(name=="Codex MCP" && el.CachedControlType==50020 && label!=serviceName)continue;
                 var r=el.CachedBoundingRectangle;
@@ -201,7 +229,12 @@ internal sealed class ConnectionGuide : Form
                 visible[label].Add(box);
             }
             if(name=="Codex MCP")return CodexTarget(visible,serviceName);
+            if(name=="studio_session_pair" || name=="MCP"){
+                List<Rectangle> found;
+                return visible.TryGetValue(name,out found) && found.Count==1 ? Rectangle.Inflate(found[0],4,3):Rectangle.Empty;
+            }
             if(name=="Connectors" || name=="Allow once"){
+                if(name=="Allow once" && !visible.ContainsKey("studio_session_pair"))return Rectangle.Empty;
                 var actions=visible.ContainsKey("studio_session_pair")
                     ?new[]{"Allow once","允许一次","studio_session_pair"}
                     :new[]{"Reload servers","重新加载服务器","Reload","Connectors","连接器"};
@@ -223,6 +256,7 @@ internal sealed class ConnectionGuide : Form
                 if(labels.Any(r=>!r.IntersectsWith(labels[0])))return Rectangle.Empty;
                 var matches=trust.Where(b=>b.Left>=labels[0].Right && b.Top>=labels[0].Top &&
                     b.Top-labels[0].Bottom<=labels[0].Height*4).ToList();
+                pending=matches.Count>0;
                 if(matches.Count==1)return Rectangle.Inflate(matches[0],4,3);
             }
             if(!visible.ContainsKey(name) || (name=="信任" && !listed))return Rectangle.Empty;
@@ -262,26 +296,36 @@ internal sealed class ConnectionGuide : Form
         }}catch(ArgumentException){outline.Hide();return;}
         if(querying)return;querying=true;
         try{
-            bool manager=false,listed=false,editor=false;
-            var bounds=await Task.Run(()=>Target(window,target,service,out manager,out listed,out editor));
+            bool manager=false,listed=false,editor=false,pending=false;
+            var bounds=await Task.Run(()=>Target(window,target,service,out manager,out listed,out editor,out pending));
             if(IsDisposed)return;
             if(GetForegroundWindow()!=window || guide.steps[index].target!=target){outline.Hide();return;}
-            if(!registering && service.Length>0 && manager){
+            if(host=="workbuddy" && !registering && service.Length>0 && manager){
+                trustPending=pending;
                 if(listed && !sawService && index==0)MoveStep(1);
                 if(!listed && index==1)MoveStep(-1);
                 sawService=listed;
-                next.Enabled=listed;
+                next.Enabled=listed && (index==0 || !pending);
                 if(!listed){
                     heading.Text=editor?"重新保存已有配置":"刷新 WorkBuddy 列表";
                     body.Text=editor?"确认配置中已有 "+service+"。按 Ctrl + End，在末尾加一个空格，点「保存」，再点「返回 MCP 列表」。没有这一项时请取消，回到可页重新登记。"
                         :"还没看到 "+service+"？点右上角「添加 MCP」检查已有配置，无需再添加一份。也可以先保存工作，完全退出再重开 WorkBuddy。";
                 }
-                status.Text=listed?"已找到 "+service+"，请核对服务来源。":"已登记，等待 WorkBuddy 载入服务。";
-            }else if(!registering && service.Length>0){
+                status.Text=pending?"请先在 WorkBuddy 确认信任。":listed?"已找到 "+service+"，请确认服务已启用。":"已登记，等待 WorkBuddy 载入服务。";
+            }else if(host=="workbuddy" && !registering && service.Length>0){
                 if(index==0 && heading.Text!=guide.steps[0].title)MoveStep(0);
-                next.Enabled=true;
+                next.Enabled=index==0 || !trustPending;
             }
             if(bounds.IsEmpty){outline.Hide();return;}
+            if(Bounds.IntersectsWith(bounds)) {
+                var rect=Screen.FromRectangle(bounds).WorkingArea;
+                var left=rect.Left+12;
+                var top=rect.Top+12;
+                foreach(var pt in new[]{new Point(left,rect.Bottom-Height-12),new Point(left,top),new Point(rect.Right-Width-12,top)}) {
+                    var candidate=new Rectangle(pt,Size);
+                    if(rect.Contains(candidate) && !candidate.IntersectsWith(bounds)){Location=pt;break;}
+                }
+            }
             outline.Bounds=bounds;if(!outline.Visible)outline.Show();
         }catch(InvalidOperationException){if(!IsDisposed)outline.Hide();}
         finally{querying=false;}

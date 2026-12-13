@@ -217,6 +217,8 @@ function transport(){
     const text=await ui.getByLabel("连接指令",{exact:true}).inputValue();
     assert.ok(text.includes("host="+name+"，") && text.includes("studio_session_pair") && text.includes("/agent-guide.html#"+host));
     assert.equal(text.includes("keye_enable_delivery"),host==="dsh");
+    assert(!text.includes("继续连接可页"));
+    assert(text.includes("不要要求我再发消息"));
     assert.ok(text.includes("classpage") && !/education[-_]knowledge[-_]base/.test(text));
     if(host==="codex")assert.ok(text.includes("mcp__classpage__studio_session_pair") && text.includes("请立即打开可页新手引导"));
     await ui.getByRole("button",{name:"取消配对",exact:true}).click();

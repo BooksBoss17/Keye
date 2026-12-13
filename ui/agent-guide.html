@@ -23,8 +23,9 @@ function draw(){const step=guide.steps[page];$("pos").textContent=guide.name+"�
   if(guide.name==="Codex" && page===0)$("body").textContent="在 Codex「设置」里查看 MCP 服务器。已有 classpage 时，请确认已启用。否则从可页「连接模型 → 查看本机 MCP 配置」取得参数，添加服务后重载。";
   $("connectors").hidden=guide.name!=="WorkBuddy" || page!==0;
   if(!$("connectors").hidden)$("body").textContent+=" 若配置里也没有可页，请从编辑器的「查看本机 MCP 配置」取得服务条目，添加到已有的 mcpServers 中再保存。";
-  $("back").disabled=page===0;$("next").textContent=page+1===guide.steps.length?"完成":"下一步";}
-function exitGuide(){window.close();$("pos").textContent="可页";$("title").textContent="引导已退出";$("body").textContent="可关闭此页，或在原聊天中要求重新打开引导。";$("connectors").hidden=true;document.querySelector("footer").hidden=true;}
+  if(page+1===guide.steps.length)$("body").textContent+=" 请回到可页核对「已绑定」状态。关闭说明页不会自动完成配对。";
+  $("back").disabled=page===0;$("next").textContent=page+1===guide.steps.length?"关闭引导":"下一步";}
+function exitGuide(){window.close();$("pos").textContent="可页";$("title").textContent="引导已退出";$("body").textContent="可关闭此页，回到可页查看连接状态。";$("connectors").hidden=true;document.querySelector("footer").hidden=true;}
 $("back").onclick=()=>{if(page>0){page--;draw();}};$("next").onclick=()=>{if(page+1<guide.steps.length){page++;draw();}else exitGuide();};
 $("exit").onclick=exitGuide;document.addEventListener("keydown",e=>{if(e.key==="Escape")exitGuide();});
 fetch("/agent-guide.json").then(r=>r.json()).then(all=>{guide=all[location.hash.slice(1)]||all.workbuddy;draw();})

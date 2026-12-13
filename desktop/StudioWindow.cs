@@ -328,13 +328,22 @@ internal sealed class StudioWindow : Form
                 try{ConnectionGuide.Launch(guide.Groups[1].Value);}catch(Exception ex){Program.Alert(ex.Message);}
                 return;
             }
-            var setup=Regex.Match(msg,@"\A(configure|inspect|disconnect)-host:(dsh|workbuddy|codex|claude):([0-9a-f]{32})\z");
+            var setup=Regex.Match(msg,@"\A(configure|inspect|disconnect|prepare)-host:(dsh|workbuddy|codex|claude):([0-9a-f]{32})\z");
             if(setup.Success) {
                 var host=setup.Groups[2].Value;
                 string operation=setup.Groups[1].Value, error=null, result="";
                 bool inspect=operation=="inspect";
                 string name=host=="codex"?"Codex":host=="dsh"?"DeepSeek Harness":host=="claude"?"Claude Code":"WorkBuddy";
                 if(!inspect && configuringHost)error="正在配置另一个软件";
+                else if(operation=="prepare"){
+                    configuringHost=true;
+                    try{
+                        result=await ConnectionGuide.PrepareForPrompt(host)?"ready":"cancelled";
+                        if(result=="ready" && !IsDisposed){Activate();web.Focus();}
+                    }
+                    catch(Exception ex){error=ex.Message;}
+                    finally{configuringHost=false;}
+                }
                 else if(operation=="disconnect" && MessageBox.Show(this,
                     "断开 "+name+" 的可页 MCP？\n\n将移除可页登记的服务"+(host=="dsh"?"和通知插件":"")+"，断开本机所有幻灯片与该软件的会话，取消待处理留言。其他 MCP 服务和软件不受影响。",
                     "断开 MCP",MessageBoxButtons.OKCancel,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.OK)
@@ -344,7 +353,7 @@ internal sealed class StudioWindow : Form
                     try {
                         var root=AppDomain.CurrentDomain.BaseDirectory;
                         var info=new System.Diagnostics.ProcessStartInfo(Path.Combine(root,"runtime","python.exe"),
-                            "-B -X utf8 \""+Path.Combine(root,"setup","agents.py")+"\" "+(operation=="configure"?"connect":operation)+" "+host) {
+                            "-B -X utf8 \""+Path.Combine(root,"setup","agents.py")+"\" "+(operation=="configure"?"connect --ui":operation)+" "+host) {
                             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root,
                             RedirectStandardOutput=true,StandardOutputEncoding=System.Text.Encoding.UTF8
                         };

@@ -1,30 +1,30 @@
 {
-  "claude": {
-    "name":"Claude Code",
-    "steps":[
-      {"title":"在本机 Code 中重载服务","text":"已看到工具授权窗口？直接看下一步。否则，在本机 Code 点「Connectors（连接器）」→「Reload」→「Reload servers」。未登记可先点下方按钮。命令行用户可重开本机会话。","register":true,"target":"Connectors"},
-      {"title":"核对配对请求","text":"确认请求是可页的 studio_session_pair。仅本次使用可选「Allow once（允许一次）」。若聊天暂停，在原聊天说「继续连接可页」。回到可页，确认显示「已绑定」。","target":"Allow once"}
-    ]
-  },
   "workbuddy": {
-    "name":"WorkBuddy",
-    "steps":[
-      {"title":"找到可页服务","text":"点下方「打开连接器」，再点「自定义连接器」。在「我的 MCP」里找 {service}。若没有，点「添加 MCP」检查已有配置，或保存工作后退出并重开 WorkBuddy。","target":"自定义连接器"},
-      {"title":"只确认可页这一项","text":"在 {service} 这一行核对来源，再点「信任」。已启用就跳过。回到原聊天说「继续连接可页」，看到可页显示「已绑定」就完成了。","target":"信任"}
-    ]
-  },
-  "dsh": {
-    "name":"DeepSeek Harness",
-    "steps":[
-      {"title":"让当前聊天找到可页","text":"如果已登记，回到原聊天说「继续连接可页」。若仍找不到工具，先保存工作，再退出并重新打开 DeepSeek Harness。首次使用可点下方按钮登记服务和通知插件。","register":true,"target":"MCP"},
-      {"title":"确认已绑定","text":"回到原聊天说「继续连接可页」。可页显示「已绑定」后即可发送留言。若配对码已过期，回可页重新复制提示词，发给原聊天。"}
+    "name": "WorkBuddy",
+    "steps": [
+      {"title":"打开 MCP 服务列表","text":"点「打开连接器」，选择「自定义连接器」。在「我的 MCP」下找到 {service}。如果已打开服务列表，直接查找该行。不要再添加同名服务。","target":"自定义连接器"},
+      {"title":"核对并启用可页","text":"只在 {service} 这一行操作。核对命令指向可页安装目录，点「信任」，如有确认请核对后允许。看到已启用和工具数即可继续。配对时若出现工具授权，请核对工具名后允许本次操作。","target":"信任"}
     ]
   },
   "codex": {
-    "name":"Codex",
-    "steps":[
-      {"title":"让 Codex 找到可页","text":"未登记时可点下方按钮登记。到 Codex「设置」中查看 MCP 服务器，确认 {service} 已启用。已有可页工具时无需重复添加。","register":true,"target":"Codex MCP"},
-      {"title":"回到原聊天完成配对","text":"说「继续连接可页」。若仍找不到工具，保存工作后重开 Codex。出现授权提示时核对 studio_session_pair，再自行确认。可页显示「已绑定」即完成。配对码过期请重新复制。"}
+    "name": "Codex",
+    "steps": [
+      {"title":"检查可页服务","text":"打开 Codex 设置，进入「MCP 服务器」。找到 {service} 并确认已启用。如有重新加载按钮，点它。如果服务未出现，先保存工作并重新打开 Codex。","register":true,"target":"Codex MCP"},
+      {"title":"选择要连接的聊天","text":"可页服务启用后，打开要配对的聊天。若之前的聊天仍载入旧工具，请在发送指令前新开聊天。看到权限提示时核对 {service} 的 studio_session_pair，再允许本次调用。","target":"studio_session_pair"}
+    ]
+  },
+  "claude": {
+    "name": "Claude Code",
+    "steps": [
+      {"title":"在本机 Code 重载连接器","text":"选择本机 Code 项目，打开 Connectors（连接器）→ Reload → Reload servers。确认 {service} 已连接。命令行请在登记后启动新会话。若已出现工具授权卡，直接看下一步。","register":true,"target":"Connectors"},
+      {"title":"允许本次配对","text":"在配对请求中核对 {service} 和 studio_session_pair。展开授权按钮旁的菜单，选择 Allow once（允许一次）。接收、确认、回复也可能分别申请权限，逐次核对后允许一次。无需再发消息。","prepare":"打开本机 Code 的目标聊天。发送指令后，若出现 {service} 的 studio_session_pair 请求，选 Allow once（允许一次）。接收、确认、回复可能分别申请权限，每次核对后允许一次即可。","target":"Allow once"}
+    ]
+  },
+  "dsh": {
+    "name": "DeepSeek Harness",
+    "steps": [
+      {"title":"检查可页连接","text":"打开 DeepSeek Harness 设置中的 MCP，查看 {service}。首次使用需要同时登记服务和通知插件。若刚启动，等几秒再查看。仍未加载时，发送提示词前先保存工作并重开客户端。","register":true,"target":"MCP"},
+      {"title":"核对服务和通知","text":"在目标聊天使用可页的 studio_session_pair。若提示确认工具，请核对后允许本次配对和 keye_enable_delivery 通知。可页显示「已绑定」表示配对成功，显示「自动」才表示通知可用。","target":"studio_session_pair"}
     ]
   }
 }
