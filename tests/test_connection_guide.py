@@ -12,6 +12,53 @@ setup=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(setup)
 
 
+class ProfileWriteTests(unittest.TestCase):
+    @staticmethod
+    def busy(code):
+        exc = PermissionError("profile in use")
+        exc.winerror = code
+        return exc
+
+    def test_short_lock_recovers_and_rechecks_original(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mcp.json"
+            path.write_bytes(b"before")
+            replace = os.replace
+            attempts = []
+
+            def retry(src, dst):
+                attempts.append(dst)
+                if len(attempts) == 1:
+                    raise self.busy(5)
+                replace(src, dst)
+
+            with patch.object(setup.os, "replace", side_effect=retry), patch.object(setup.time, "sleep"):
+                setup.atomic(path, b"new", b"before")
+            self.assertEqual(path.read_bytes(), b"new")
+            self.assertEqual(len(attempts), 2)
+            with patch.object(setup.os, "replace", side_effect=self.busy(32)) as write, \
+                 patch.object(setup.time, "sleep", side_effect=lambda delay: path.write_bytes(b"external")):
+                with self.assertRaisesRegex(ValueError, "同时被修改"):
+                    setup.atomic(path, b"ours", b"new")
+                write.assert_called_once()
+            self.assertEqual(path.read_bytes(), b"external")
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_retry_bounded_and_unrelated_errors_surface(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mcp.json"
+            path.write_bytes(b"before")
+            for error, count in ((self.busy(33), 5), (OSError("disk full"), 1)):
+                with patch.object(setup.os, "replace", side_effect=error) as write, \
+                     patch.object(setup.time, "sleep") as pause:
+                    with self.assertRaises(OSError):
+                        setup.atomic(path, b"ours", b"before")
+                    self.assertEqual(write.call_count, count)
+                    self.assertEqual(pause.call_count, count - 1)
+                self.assertEqual(path.read_bytes(), b"before")
+                self.assertEqual(list(path.parent.iterdir()), [path])
+
+
 class DeliveryCleanupTests(unittest.TestCase):
     def test_workbuddy_registration_precedes_guide(self):
         with tempfile.TemporaryDirectory() as temp:

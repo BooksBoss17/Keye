@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import uuid
 
@@ -27,9 +28,19 @@ def atomic(path, data, previous):
         temp = Path(file.name)
         file.write(data)
     try:
-        if (path.read_bytes() if path.exists() else None) != previous:
-            raise ValueError("配置文件同时被修改，请重新运行安装程序")
-        os.replace(temp, path)
+        # A Windows reader can briefly deny replacement. Recheck the original
+        # bytes after every delay so a concurrent profile edit always wins.
+        delays = (0.04, 0.10, 0.20, 0.40)
+        for attempt in range(len(delays) + 1):
+            try:
+                if (path.read_bytes() if path.exists() else None) != previous:
+                    raise ValueError("配置文件同时被修改，请重新运行安装程序")
+                os.replace(temp, path)
+                return
+            except OSError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == len(delays):
+                    raise
+                time.sleep(delays[attempt])
     finally:
         temp.unlink(missing_ok=True)
 

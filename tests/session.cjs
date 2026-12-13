@@ -28,9 +28,15 @@ function transport(){
   const ui=await ctx.newPage(),other=await ctx.newPage();for(const p of [ui,other])p.on("pageerror",e=>errors.push(e.message));
   const url=new URL(uri);url.searchParams.set("deck",id);
   for(const p of [ui,other]){await p.goto(url.href);await p.getByRole("button",{name:"连接模型",exact:true}).waitFor()}
+  async function useExisting(p){
+   const option=p.locator("#privateChat");
+   if(await option.isVisible())await option.uncheck();
+   await p.getByRole("button",{name:"复制配对提示词",exact:true}).waitFor();
+  }
   async function pair(p,client,host,label){ await p.bringToFront();
    await p.locator("#connectAgent").click();
    await p.getByLabel("Agent 软件",{exact:true}).selectOption(host.toLowerCase());
+   await useExisting(p);
    await p.getByRole("button",{name:"复制配对提示词",exact:true}).click();const prompt=p.getByLabel("连接指令",{exact:true});const value=await prompt.inputValue();
    await p.getByRole("button",{name:"复制连接指令",exact:true}).click();
    await p.getByText("已复制连接指令",{exact:true}).waitFor(); assert.ok((await p.evaluate(()=>navigator.clipboard.readText())).replaceAll("\r\n","\n")===value,"clipboard matches the prompt");
@@ -200,11 +206,13 @@ function transport(){
   await ui.getByText("在这条会话中取件",{exact:true}).click();
   assert.ok((await ui.getByLabel("接续提示词",{exact:true}).inputValue()).includes("studio_session_receive"));
   ui.once("dialog",d=>d.accept());
-  await ui.getByRole("button",{name:"断开绑定",exact:true}).click();await ui.getByRole("button",{name:"复制配对提示词",exact:true}).waitFor();
+  await ui.getByRole("button",{name:"断开绑定",exact:true}).click();
+  await ui.getByRole("combobox",{name:"Agent 软件"}).waitFor();
   const selected=ui.getByRole("combobox",{name:"Agent 软件"});
   assert.equal(await selected.inputValue(),"codex");
   for(const [host,name] of [["dsh","DSH"],["workbuddy","WorkBuddy"],["claude","Claude Code"],["codex","Codex"]]){
     await selected.selectOption(host);
+    await useExisting(ui);
     await ui.getByRole("button",{name:"复制配对提示词",exact:true}).click();
     const text=await ui.getByLabel("连接指令",{exact:true}).inputValue();
     assert.ok(text.includes("host="+name+"，") && text.includes("studio_session_pair") && text.includes("/agent-guide.html#"+host));

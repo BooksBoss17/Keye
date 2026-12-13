@@ -38,6 +38,9 @@ editor = (root / "app/ui/index.html").read_text("utf-8-sig")
 assert all(f'id="{name}"' in editor for name in ("designRibbon", "designBody", "chatTab", "chatPane", "feedbackLog"))
 assert 'href="/ribbon.css"' in editor and (root / "app/ui/ribbon.css").is_file()
 assert 'data-inspector="design"' not in editor and '处理记录' not in editor
+sheet = (root / "app/ui/session-dock.js").read_text("utf-8-sig")
+assert 'checkbox.id="privateChat"' in sheet and 'action("新建可打断专用会话"' not in sheet
+assert 'name="allowAgentInterrupt"' in (root / "app/ui/settings-screen.js").read_text("utf-8-sig")
 import winreg
 with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, ".htmlppt") as key:
     assert winreg.QueryValueEx(key, "")[0] == "ClasspageStudio.Slide"
@@ -65,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
                      "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
         assert (root/relative).is_file(),relative
-    assert replies[1]["serverInfo"]["version"]=="1.19.0"
+    assert replies[1]["serverInfo"]["version"]=="1.19.1"
     assert not replies[4].get("isError")
     catalog=json.loads(replies[4]["content"][0]["text"])
     assert {r["id"].split("@")[0] for r in catalog}=={"three","orbit-controls","gltf-loader","echarts","matter-js","d3"}

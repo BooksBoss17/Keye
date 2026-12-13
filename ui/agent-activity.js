@@ -50,7 +50,9 @@ const AgentActivity = (() => {
   function preferences(value) {
     if (value.followAgentEdits !== options.followAgentEdits) paused.clear();
     const visibilityChanged = value.showAgentEdits !== options.showAgentEdits;
+    const interruptsChanged = value.allowAgentInterrupt !== (options.allowAgentInterrupt ?? workspaceOptions.allowAgentInterrupt);
     options = value;
+    if (interruptsChanged) SessionDock.interruptPreferenceChanged();
     if (visibilityChanged && key) updateTranscript();
     AgentInbox.setAllowed(value.allowAgentInterrupt);
     if (key) show();
@@ -447,5 +449,7 @@ const AgentActivity = (() => {
     clearTimeout(timer);
     await poll(++generation);
   }
-  return {reset, start, pause, preferences, reposition, sync, updateTranscript, deliveryChanged:()=>{if(current?.phase==="queued")show();}};
+  return {reset, start, pause, preferences, reposition, sync, updateTranscript,
+    get interruptAllowed(){return options.allowAgentInterrupt ?? workspaceOptions.allowAgentInterrupt ?? true;},
+    deliveryChanged:()=>{if(current?.phase==="queued")show();}};
 })();

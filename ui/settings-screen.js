@@ -129,7 +129,7 @@ const SettingsScreen = (() => {
         </label>
       </div>
       <p class="prefs-note" id="agentVisualHint">显示编辑目标与蓝色呼吸光。开启跟随后会切到正在编辑的页面，手动切页或编辑时暂停跟随。</p>
-      <p class="prefs-note" id="agentCancelHint">打断会保留已写入的修改。可页先拦截旧任务的写入，再请求客户端停止对应回合。如果无法核实，请在客户端停止后回到可页确认。关闭过程显示后仍可打断。</p>
+      <p class="prefs-note" id="agentCancelHint">开启后，连接支持的 Agent 时默认勾选「新建可打断专用会话」。取消勾选可连接已有聊天。打断会保留已写入的修改，必要时请在客户端停止后回到可页确认。</p>
       <p role="status"></p>`;
     const inputs = [...root.querySelectorAll("input")];
     const status = root.querySelector('[role="status"]');

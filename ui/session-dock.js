@@ -208,6 +208,12 @@ const SessionDock = (() => {
     body.append(box,copy,note);
   }
   let privateHosts=[],candidates=[],explicitDisconnect=false,tab="agent",config=null,software="dsh",setupMessage="",canConfigure=false,guideExe=null,guideTickets={},issuedHost="";
+  // No override survives closing the dialog. Repainting it (including on
+  // focus and API tab changes) must not reset an explicit choice.
+  let privateChoice = null;
+  function interruptPreferenceChanged() {
+    if ((!link || link.private) && $("sessionSheet") && $("dialog").open) paintDialog();
+  }
   window.addEventListener("focus",()=>{
     if(!busy && canConfigure && tab==="agent" && dialogDeck===deck && $("dialog")?.open)paintDialog();
   });
@@ -220,6 +226,7 @@ const SessionDock = (() => {
     candidates=result.recoverable||[];
     privateHosts=setup.privateHosts||[];
     config=setup.config;canConfigure=setup.canConfigure && !!window.chrome?.webview;guideExe=setup.guideExe;guideTickets=setup.guideTickets||{};setupMessage="";
+    privateChoice=null;
     tab="agent";
     const parent=openDialog("连接模型");
     const tabs=nodes("div","","connection-tabs");
@@ -262,13 +269,51 @@ const SessionDock = (() => {
     paintDialog();
     await AgentActivity.sync();
   }
+  function pairingControls(body) {
+    const claudeHint=canConfigure
+      ?"首次使用可登记本机用户级 MCP。已有可页工具时选「仅复制配对提示词」。"
+      :"请在 Claude Code 本机会话中配对。首次使用可从「查看本机 MCP 配置」取得服务参数。";
+    const hints={
+      claude:claudeHint,
+      codex:"连接原聊天后，答复保留在 Codex 和可页。先核对自动通知，不可用时由原聊天在线等候。"+(canConfigure?"点登记时仅为可页管理的 Codex 服务设置 11 分钟的工具超时，支持单次等候 10 分钟。":"")+"普通连接每次可等候 45 秒。",
+      workbuddy:"把连接指令发到目标聊天。发送留言时可页会短暂切换到已校验的 WorkBuddy 聊天，并在空白输入框中发送提醒。"
+    };
+    const tip=nodes("p",setupMessage || hints[software] || "把连接指令发给目标聊天。已有可页工具时可直接配对。","minor");
+    tip.id="connectionHint";
+    body.append(tip);
+    if(link && code?.link===link.id && issuedHost===software) {
+      body.append(nodes("p","配对码 "+code.code+" · 有效至 "+new Date(code.expires*1000).toLocaleTimeString()));
+      copyBox(body,pairingText(code,config,issuedHost),"连接指令");
+    }
+    const issuePrompt=async configure=>{
+      const target=software,id=deck,currentRoom=room;
+      if(configure){
+        try{await KeyeHosts.request(target);}
+        catch(error){setupMessage=error.message;paintDialog();return;}
+      }
+      if(id!==deck || currentRoom!==room)return;
+      code=await post("issue",{target:agentHosts[target].host,automatic:target==="codex",notify_host:target==="workbuddy"?"workbuddy":""});
+      if(id!==deck || currentRoom!==room)return;
+      issuedHost=target;
+      let copied=false;
+      try{await navigator.clipboard.writeText(pairingText(code,config,target));copied=true;}catch{}
+      setupMessage=(copied?"已复制。":"已生成，可手动复制。")+(target==="claude"?"发到本机 Code 会话。若提示配置变更，选择 Connectors → Reload → Reload servers。首次配对时请核对并确认工具权限。":"发到目标聊天，Agent 将直接尝试配对。");
+      await refresh();paintDialog();
+    };
+    const prepareHost=canConfigure;
+    const promptLabel=prepareHost?"登记并复制配对提示词":link?"重新生成配对提示词":"复制配对提示词";
+    body.append(action(promptLabel,()=>issuePrompt(prepareHost),"primary"));
+    if(prepareHost)body.append(action("仅复制配对提示词",()=>issuePrompt(false)));
+  }
   function paintDialog() {
     const body=$("sessionSheet");
     if (!body || dialogDeck!==deck || tab!=="agent")return;
     body.replaceChildren();
+    let privateMode = false;
     if(link?.state==="bound") {
       body.append(nodes("h3",link.host+(link.label?" · "+link.label:"")),
-        nodes("p",link.private ? (link.online ? "已连接本机客户端。可打断当前回合并优先处理新消息。关闭可页后需要重新连接。" :
+        nodes("p",link.private ? (link.online ?
+          (AgentActivity.interruptAllowed ? "可打断当前任务并优先处理新消息。" : "已在设置中关闭打断。") + "关闭可页后需要重新连接。" :
           "专用会话已离线。请确认本机客户端已登录，再重新连接。上次未完成的任务不会自动重发。") :
           "答复请在原聊天中阅读。可页保留预览和全文副本。","minor"));
 
@@ -319,7 +364,7 @@ const SessionDock = (() => {
         continuation.append(nodes("p",link.wakeEnabled ? "打断时会核对原会话和回合。无法确定时，请在客户端停止后回到可页确认。" :
           "在线等候或手动取件时，可页会先拦截旧任务的写入。请在客户端停止后回到可页确认。","minor"));
         if(!link.wakeEnabled && privateHosts.includes(link.host))continuation.append(nodes("p",
-          "需要自动停止时，可在处理完待办并断开绑定后，选择「新建可打断专用会话」。","minor"));
+          "需要直接打断时，请在设置中允许打断，处理完待办并断开绑定后，勾选「新建可打断专用会话」。","minor"));
       }
       body.append(action("断开绑定",async()=>{
         if(!window.confirm("断开该聊天并取消尚未完成的定向留言？"))return;
@@ -338,45 +383,34 @@ const SessionDock = (() => {
         const option=nodes("option",name);option.value=id;host.append(option);
       }
       host.value=software;host.onchange=()=>{software=host.value;setupMessage="";paintDialog();};
-      body.append(nodes("h3","连接现有聊天"),host);
-      const claudeHint=canConfigure
-        ?"首次使用可登记本机用户级 MCP。已有可页工具时选「仅复制配对提示词」。"
-        :"请在 Claude Code 本机会话中配对。首次使用可从「查看本机 MCP 配置」取得服务参数。";
-      const hints={
-        claude:claudeHint,
-        codex:"连接原聊天后，答复保留在 Codex 和可页。先核对自动通知，不可用时由原聊天在线等候。"+(canConfigure?"点登记时仅为可页管理的 Codex 服务设置 11 分钟的工具超时，支持单次等候 10 分钟。":"")+"普通连接每次可等候 45 秒。",
-        workbuddy:"把连接指令发到目标聊天。发送留言时可页会短暂切换到已校验的 WorkBuddy 聊天，并在空白输入框中发送提醒。"
-      };
-      body.append(nodes("p",setupMessage || hints[software] || "把连接指令发给目标聊天。已有可页工具时可直接配对。","minor"));
-      if(link && code?.link===link.id && issuedHost===software) {
-        body.append(nodes("p","配对码 "+code.code+" · 有效至 "+new Date(code.expires*1000).toLocaleTimeString()));
-        copyBox(body,pairingText(code,config,issuedHost),"连接指令");
-      }
-      const issuePrompt=async configure=>{
-        const target=software,id=deck,currentRoom=room;
-        if(configure){
-          try{await KeyeHosts.request(target);}
-          catch(error){setupMessage=error.message;paintDialog();return;}
-        }
-        if(id!==deck || currentRoom!==room)return;
-        code=await post("issue",{target:agentHosts[target].host,automatic:target==="codex",notify_host:target==="workbuddy"?"workbuddy":""});
-        if(id!==deck || currentRoom!==room)return;
-        issuedHost=target;
-        let copied=false;
-        try{await navigator.clipboard.writeText(pairingText(code,config,target));copied=true;}catch{}
-        setupMessage=(copied?"已复制。":"已生成，可手动复制。")+(target==="claude"?"发到本机 Code 会话。若提示配置变更，选择 Connectors → Reload → Reload servers。首次配对时请核对并确认工具权限。":"发到目标聊天，Agent 将直接尝试配对。");
-        await refresh();paintDialog();
-      };
-      const prepareHost=canConfigure;
-      const promptLabel=prepareHost?"登记并复制配对提示词":link?"重新生成配对提示词":"复制配对提示词";
-      body.append(action(promptLabel,()=>issuePrompt(prepareHost),"primary"));
-      if(prepareHost)body.append(action("仅复制配对提示词",()=>issuePrompt(false)));
-      if(!link && privateHosts.includes(agentHosts[software].host)) {
-        const selected=agentHosts[software].host;
-        const option=nodes("div","","private-chat-option");
-        option.append(nodes("p","在可页内新开 "+selected+" 专用会话，使用本机客户端的登录和额度。可直接打断，答案仅在可页阅读，不会接管原聊天。","minor"),
-          action("新建可打断专用会话",()=>connectPrivate(selected)));
+      body.append(nodes("h3","选择 Agent"),host);
+      const selectedHost=agentHosts[software].host;
+      if (!link && privateHosts.includes(selectedHost)) {
+        const allowed=AgentActivity.interruptAllowed;
+        privateMode=privateChoice ?? allowed;
+        const option=nodes("label","","private-chat-option");
+        const checkbox=nodes("input");
+        checkbox.id="privateChat";
+        checkbox.type="checkbox";
+        checkbox.checked=privateMode;
+        checkbox.setAttribute("aria-describedby","connectionHint");
+        checkbox.onchange=()=>{
+          privateChoice=checkbox.checked;
+          setupMessage="";
+          paintDialog();
+          $("privateChat")?.focus({preventScroll:true});
+        };
+        option.append(checkbox,allowed ? "新建可打断专用会话" : "新建专用会话");
         body.append(option);
+      }
+      if (privateMode) {
+        const tip=nodes("p","使用 "+selectedHost+" 的账号和额度。答复仅在可页显示，取消勾选可连接原聊天。"+
+          (AgentActivity.interruptAllowed ? "" : "打断功能已在设置中关闭。"),"minor");
+        tip.id="connectionHint";
+        if(setupMessage)body.append(nodes("p",setupMessage,"minor"));
+        body.append(tip,action("连接",()=>connectPrivate(selectedHost),"primary"));
+      } else {
+        pairingControls(body);
       }
       if(link)body.append(action("取消配对",async()=>{
         await post("disconnect",{link:link.id});code=null;setupMessage="配对已取消，旧提示词已失效。";await refresh();paintDialog();
@@ -389,6 +423,8 @@ const SessionDock = (() => {
         }));
       }
     }
+    // Private clients are managed directly, without pairing or MCP setup.
+    if (privateMode) return;
     body.append(action("新手引导",async()=>{
       const host=link?.state==="bound"?Object.keys(agentHosts).find(id=>agentHosts[id].host===link.host)||software:software;
       if(guideExe && window.chrome?.webview){
@@ -438,7 +474,7 @@ const SessionDock = (() => {
     };
     body.append(info);
   }
-  return {enter,send,refresh,pollQuery,update,describe,dialog,labels,paintStatus,needsPrompt,manualSend,manualTask,addReceiptAction,
+  return {enter,send,refresh,pollQuery,update,describe,dialog,interruptPreferenceChanged,labels,paintStatus,needsPrompt,manualSend,manualTask,addReceiptAction,
     get room(){return room},get marker(){return marker},get history(){return history},get bound(){return link?.state==="bound"},
     get pending(){return link?.state==="pairing"},get ready(){return ready}};
 })();
