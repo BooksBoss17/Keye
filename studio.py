@@ -152,9 +152,9 @@ def reveal_slide_file(file):
     return True
 
 
-def import_path(store, path, *, reopen=False, progress=None):
+def import_path(store, path, *, reopen=False, progress=None, save_converted=False):
     path = Path(path).resolve(strict=True)
-    key = _read_path(store,path,reopen=reopen,progress=progress)
+    key = _read_path(store,path,reopen=reopen,progress=progress,save_converted=save_converted)
     if reopen:
         store.remember_source(key,path)
     else:
@@ -162,10 +162,10 @@ def import_path(store, path, *, reopen=False, progress=None):
     return key
 
 
-def _read_path(store, path, *, reopen, progress=None):
+def _read_path(store, path, *, reopen, progress=None, save_converted=False):
     path = Path(path).resolve(strict=True)
     if path.suffix.lower() in {".ppt", ".pptx"}:
-        return import_ppt(store, path, reopen=reopen, progress=progress)
+        return import_ppt(store, path, reopen=reopen, progress=progress, save_converted=save_converted)
     check(path.suffix.lower() in {".html", ".htmlppt"}, "支持 PPT、PPTX、可页 HTMLPPT 或 HTML")
     images = path.parent / "images"
     raw = path.read_bytes()
@@ -493,6 +493,14 @@ class HTTP(BaseHTTPRequestHandler):
                     src.write_bytes(data)
                     if path=="/api/convert-ppt":
                         ticket=uid()
+                        if self.server.save_secret and self.headers.get("X-Keye-Conversion-File")=="1":
+                            from save_as import available_htmlppt, conversion_folder
+                            folder = conversion_folder(store, check_writable=True)
+                            with store.db() as db:
+                                target = available_htmlppt(db, folder, filename(src.stem, ""))
+                            report = convert_presentation(src, target, progress=progress)
+                            self.send(201, {"id":ticket, "file":str(target), "report":report})
+                            return
                         spool=Path(self.server.conversions.name)
                         for old in spool.glob("*.htmlppt"):
                             try:
@@ -501,7 +509,9 @@ class HTTP(BaseHTTPRequestHandler):
                         report=convert_presentation(src,spool/(ticket+".htmlppt"),progress=progress)
                         self.send(201,{"id":ticket,"report":report})
                         return
-                    key = import_ppt(store, src, reopen=self.headers.get("X-Studio-Open") == "1",progress=progress)
+                    reopen = self.headers.get("X-Studio-Open") == "1"
+                    key = import_ppt(store, src, reopen=reopen, progress=progress,
+                                     save_converted=bool(self.server.save_secret and reopen))
                 record_open_source(store, key, name, self.headers.get("X-Studio-Source"))
                 self.send(201, {"id": key, "report":store.state(key)["deck"].get("importReport",[])})
                 return
@@ -547,6 +557,22 @@ class HTTP(BaseHTTPRequestHandler):
                         db.execute("INSERT OR REPLACE INTO workspace_options VALUES('home_list',?)",(args["list"],))
                     row=db.execute("SELECT enabled FROM workspace_options WHERE name='home_list'").fetchone()
                 self.send(200,{"list":bool(row and row[0])})
+                return
+            if path == "/api/home/conversion-folder":
+                from save_as import configure_conversion_folder, conversion_folder, conversion_settings
+                check(self.server.save_secret is not None, "请在可页桌面版设置保存位置")
+                if args.get("action") == "show":
+                    folder = conversion_folder(store)
+                    os.startfile(str(folder))
+                    self.send(200, conversion_settings(store))
+                    return
+                if args.get("action") == "reset":
+                    self.send(200, configure_conversion_folder(store, None))
+                    return
+                check(hmac.compare_digest(self.headers.get("X-Keye-Save",""),self.server.save_secret),
+                      "请选择桌面文件夹")
+                check(isinstance(args.get("path"),str) and args["path"], "未选择文件夹")
+                self.send(200, configure_conversion_folder(store, args["path"]))
                 return
             if path=="/api/web-cache/open":
                 grant=web_cache.open_page(store,self.server.token,**args)
@@ -772,6 +798,11 @@ class HTTP(BaseHTTPRequestHandler):
                 {"model": self.server.worker_model, "deck": self.server.worker_deck,
                  "profileId":self.server.worker_profile["id"] if self.server.worker_model else None},
             )
+            return
+        elif path == "/api/home/conversion-folder":
+            from save_as import conversion_settings
+            check(self.server.save_secret is not None, "保存位置由可页桌面版管理")
+            self.send(200, conversion_settings(store))
             return
         elif path == "/api/component-resources":
             self.send(200, [{"key": k, "name": t[0], "hint": t[1]}
@@ -1035,7 +1066,8 @@ def main():
             store.initialize_home(guide_package)
         except (OSError, ValueError) as exc:
             print(f"未能载入内置教程：{exc}", file=sys.stderr)
-    target = import_path(store, args.open, reopen=True, progress=progress) if args.open else None
+    target = import_path(store, args.open, reopen=True, progress=progress,
+                         save_converted=args.desktop and not args.presentation_file) if args.open else None
     if progress:
         progress(100,"正在打开编辑器")
     server = WorkspaceHTTPServer(("127.0.0.1", args.port), HTTP)

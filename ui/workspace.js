@@ -157,7 +157,7 @@ async function convertWithProgress(url, file, headers = {}) {
         if (row.id) {
           meter.value = 100;
           percent.textContent = "100%";
-          status.textContent = url === "/api/convert-ppt" ? "准备保存文件" : "正在打开编辑器";
+          status.textContent = url === "/api/convert-ppt" ? (row.file ? "已保存文件" : "准备保存文件") : "正在打开编辑器";
           return row;
         }
         meter.value = row.progress;

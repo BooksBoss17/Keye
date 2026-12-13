@@ -70,6 +70,12 @@ class Store:
                 DELETE FROM pinned_decks WHERE deck=OLD.id;
             END;
             CREATE TABLE IF NOT EXISTS opened_sources(fingerprint TEXT PRIMARY KEY, deck TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS ppt_conversion_folder(
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), path TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS ppt_origins(deck TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE);
+            CREATE TRIGGER IF NOT EXISTS forget_ppt_origin AFTER DELETE ON decks BEGIN
+                DELETE FROM ppt_origins WHERE deck=OLD.id;
+            END;
             CREATE TABLE IF NOT EXISTS source_locations(deck TEXT PRIMARY KEY REFERENCES decks(id), path TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS working_files(deck TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE COLLATE NOCASE,
                 digest TEXT NOT NULL);

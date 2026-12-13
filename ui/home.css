@@ -642,10 +642,19 @@ dialog input {
 }
 #dropHint {
   position: fixed; inset: 8px; z-index: 20; pointer-events: none;
-  display: grid; place-items: center; border: 2px dashed var(--keye-accent); border-radius: 10px;
-  background: #f0f6ffed; color: var(--keye-accent-ink); font-size: 18px; font-weight: 600;
+  display:grid; place-content:center; justify-items:center; gap:6px; padding:18px;
+  border: 2px dashed var(--keye-accent); border-radius: 10px;
+  background:#f0f6ffed; color:var(--keye-text); text-align:center; font-size:14px;
 }
+#dropHint strong { color:var(--keye-accent-ink); font-size:22px; margin-bottom:5px; }
 #dropHint[hidden] { display: none; }
+#conversionPath { overflow-wrap:anywhere; user-select:text; color:var(--keye-muted); font-size:13px; line-height:1.6; }
+.conversion-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 0 14px; }
+#conversionStatus { margin:0; overflow-wrap:anywhere; }
+.prefs [data-page=library]:has(#conversionSettings:not([hidden])) .prefs-row { padding-block:9px; }
+.prefs [data-page=library] h3 { margin-top:14px; }
+.prefs [data-page=library] .prefs-page-heading { margin-bottom:14px; }
+#notice { overflow-wrap:anywhere; }
 
 .dialog-actions .confirm:not(:disabled):hover { background: var(--keye-accent-hover); }
 .dialog-actions button.danger:hover, #deckMenu button.danger:hover { background: var(--keye-danger-bg); }

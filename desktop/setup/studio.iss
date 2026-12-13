@@ -6,7 +6,7 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.10.0
+AppVersion=1.10.1
 AppMutex=Keye.Desktop.Editor
 DefaultDirName={userdesktop}\可页
 DefaultGroupName={#Product}
@@ -40,6 +40,9 @@ Name: dsh; Description: "DeepSeek Harness 桌面版"; GroupDescription: "为以�
 Name: workbuddy; Description: "WorkBuddy"; GroupDescription: "为以下 Agent 额外登记可页 MCP（已有登记自动保留）"; Check: HasWorkBuddy; Flags: unchecked
 Name: claude; Description: "Claude Code（本机）"; GroupDescription: "为以下 Agent 额外登记可页 MCP（已有登记自动保留）"; Check: HasClaudeCode; Flags: unchecked
 Name: desktopicon; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"; Flags: unchecked
+
+[Dirs]
+Name: "{app}\转换文件"
 
 [Files]
 #include BuildRoot + "\files.iss"

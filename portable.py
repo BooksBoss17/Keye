@@ -454,8 +454,10 @@ def _wps_progress(line, progress):
 
 def _run_wps(command, env, progress):
     # Keep stderr separate so a warning cannot corrupt the progress records or fill the pipe.
+    # The desktop backend blocks on its stdin until its window closes. Inheriting
+    # that pipe can stall the legacy PPT metadata helper before Python starts.
     with tempfile.TemporaryFile() as errors, subprocess.Popen(
-        command, env=env, stdout=subprocess.PIPE, stderr=errors,
+        command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
         creationflags=subprocess.CREATE_NO_WINDOW,
     ) as process:
         deadline=threading.Timer(1200,process.kill)
@@ -478,8 +480,9 @@ def _run_wps(command, env, progress):
             raise ValueError("WPS 导出失败："+errors.read().decode(errors="replace")[-600:])
 
 
-def import_ppt(store, source, *, reopen=False, progress=None):
+def import_ppt(store, source, *, reopen=False, progress=None, save_converted=False):
     check(source.suffix.lower() in {".ppt", ".pptx"}, "请选择 PPT 或 PPTX")
+    check(not save_converted or reopen, "转换文件需要关联原始文稿")
     if progress:
         progress(1,"正在读取原文件")
     with tempfile.TemporaryDirectory(prefix="classpage-wps-") as tmp:
@@ -495,7 +498,13 @@ def import_ppt(store, source, *, reopen=False, progress=None):
             if existing and not store.needs_ppt_refresh(existing,fingerprint):
                 if progress:
                     progress(99,"正在打开已有的幻灯片")
+                if save_converted:
+                    from save_as import save_ppt_conversion
+                    save_ppt_conversion(store, existing, source.name, fingerprint, progress)
                 return existing
+            if save_converted:
+                from save_as import conversion_folder
+                conversion_folder(store, check_writable=True)  # Check before the expensive WPS pass.
         if progress:
             progress(3,"正在更新旧版 PPT 的文字和高清图层" if existing else "正在启动 WPS 并读取页面")
         try:
@@ -511,8 +520,12 @@ def import_ppt(store, source, *, reopen=False, progress=None):
                 progress(99,"无法更新转换，正在打开已保留的幻灯片")
             return existing
         upgraded = folder / "legacy.pptx"
-        return from_layers(store, folder, source.stem, upgraded if upgraded.is_file() else copy,
-                           fingerprint=fingerprint, progress=progress, refresh_key=existing)
+        key = from_layers(store, folder, source.stem, upgraded if upgraded.is_file() else copy,
+                          fingerprint=fingerprint, progress=progress, refresh_key=existing)
+        if save_converted:
+            from save_as import save_ppt_conversion
+            save_ppt_conversion(store, key, source.name, fingerprint, progress)
+        return key
 
 
 def _export_ppt(copy, folder, progress):

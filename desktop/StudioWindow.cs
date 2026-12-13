@@ -24,6 +24,7 @@ internal sealed class StudioWindow : Form
     private TaskCompletionSource<bool> exitResponding;
     private bool savingScreenshot;
     private bool choosingCopy;
+    private bool choosingFolder;
     private bool configuringHost;
     private string presentationKey;
     private readonly string route;
@@ -319,6 +320,38 @@ internal sealed class StudioWindow : Form
                 new JavaScriptSerializer().Serialize(new {id=key,path=file,reveal}));
         }
     }
+    private async void ChooseConversionFolder(string request)
+    {
+        var json = new JavaScriptSerializer();
+        string error = null;
+        bool changed = false;
+        try {
+            using (var client = new System.Net.WebClient()) {
+                client.Proxy = null;
+                client.Encoding = System.Text.Encoding.UTF8;
+                client.Headers["Authorization"] = "Bearer " + backend.Token;
+                var address = new Uri(backend.Origin, "/api/home/conversion-folder");
+                var settings = json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(
+                    await client.DownloadStringTaskAsync(address));
+                if (IsDisposed) return;
+                var path = ConversionFolderPicker.Show(Handle, (string)settings["path"]);
+                if (path != null) {
+                    client.Headers["X-Keye-Save"] = backend.SaveSecret;
+                    client.Headers["Content-Type"] = "application/json";
+                    await client.UploadStringTaskAsync(address, json.Serialize(new {path}));
+                    changed = true;
+                }
+            }
+        } catch (System.Net.WebException) {
+            error = "保存位置未更改，请确认所选文件夹可写。";
+        } catch (Exception ex) { error = ex.Message; }
+        finally {
+            choosingFolder = false;
+            if (!IsDisposed && !web.IsDisposed)
+                web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {type="conversion-folder-picked",request,changed,error}));
+        }
+    }
+
     private async void Message(object sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         if (!Allowed(e.Source,false)) return;
@@ -361,6 +394,14 @@ internal sealed class StudioWindow : Form
                 }
                 if(!IsDisposed)web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(
                     new {type="host-configured",request=setup.Groups[3].Value,error,result}));
+                return;
+            }
+            var folder = Regex.Match(msg, "^choose-conversion-folder:([0-9a-f]{32})$");
+            if (folder.Success) {
+                if (!choosingFolder) {
+                    choosingFolder = true;
+                    BeginInvoke(new Action(() => ChooseConversionFolder(folder.Groups[1].Value)));
+                }
                 return;
             }
             var copy = Regex.Match(msg, "^save-as:([0-9a-f]{32}):([0-9]{1,10})$");

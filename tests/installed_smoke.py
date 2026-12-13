@@ -14,6 +14,8 @@ for name in ("Keye.exe","runtime/LICENSE.txt",
              "WebView2-LICENSE.txt","WebView2-NOTICE.txt","setup/PyYAML-LICENSE.txt"):
     assert (root/name).is_file(),name
 assert not (root/"ClasspagePlayer.exe").exists(), "Expected a single desktop entry"
+assert (root/"转换文件").is_dir()
+assert 'id="conversionSettings"' in (root/"app/ui/home.html").read_text("utf-8-sig")
 import winreg
 with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, ".htmlppt") as key:
     assert winreg.QueryValueEx(key, "")[0] == "ClasspageStudio.Slide"
@@ -41,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
                      "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
         assert (root/relative).is_file(),relative
-    assert replies[1]["serverInfo"]["version"]=="1.10.0"
+    assert replies[1]["serverInfo"]["version"]=="1.10.1"
     assert not replies[4].get("isError")
     catalog=json.loads(replies[4]["content"][0]["text"])
     assert {r["id"].split("@")[0] for r in catalog}=={"three","orbit-controls","gltf-loader","echarts","matter-js","d3"}

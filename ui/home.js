@@ -477,6 +477,7 @@ get("createForm").onsubmit = (e) => {
   if(connection)openDocument(() => api("/api/create", { title }),connection);
 };
 get("openFile").onclick = () => get("file").click();
+const nativeConversion = !!window.chrome?.webview && new URLSearchParams(location.search).has("desktop");
 get("convertPpt").onclick = () => get("convertInput").click();
 get("convertInput").onchange = async e => {
   const input=e.target, file=input.files[0];
@@ -485,13 +486,18 @@ get("convertInput").onchange = async e => {
   setBusy(true);
   get("notice").textContent="正在转换 "+file.name+"…";
   try {
-    const result=await convertWithProgress("/api/convert-ppt",file);
-    const link=document.createElement("a");
-    link.href="/api/export/"+result.id+"?converted=1&title="+encodeURIComponent(file.name.replace(/\.pptx?$/i,""));
-    link.download=file.name.replace(/\.pptx?$/i,".htmlppt");
-    link.click();
+    const result=await convertWithProgress("/api/convert-ppt",file,
+      nativeConversion ? {"X-Keye-Conversion-File":"1"} : {});
     const notice=get("notice");
-    notice.textContent="已转换，可保存 HTMLPPT。";
+    if (result.file) {
+      notice.textContent="已转换并保存到 "+result.file;
+    } else {
+      const link=document.createElement("a");
+      link.href="/api/export/"+result.id+"?converted=1&title="+encodeURIComponent(file.name.replace(/\.pptx?$/i,""));
+      link.download=file.name.replace(/\.pptx?$/i,".htmlppt");
+      link.click();
+      notice.textContent="已转换，可保存 HTMLPPT。";
+    }
     if(result.report?.length){
       const details=document.createElement("details"),summary=document.createElement("summary");
       summary.textContent="转换说明（"+result.report.length+"）";details.append(summary);
@@ -501,27 +507,46 @@ get("convertInput").onchange = async e => {
   } catch(error){report(error);}
   finally {setBusy(false);}
 };
-get("file").onchange = () => {
-  const file = get("file").files[0];
-  get("file").value = "";
-  if (file) openDocument(() => openWorkspaceFile(file));
+// Both the picker and a drop use the same accepted extensions, progress and working copy.
+const homeFile = get("file");
+const homeFormats = homeFile.accept.split(",").map(ext => ext.trim().toLowerCase()).filter(Boolean);
+function openHomeFile(file) {
+  if (!file || busy) return;
+  const lowerName = file.name.toLowerCase();
+  if (!homeFormats.some(ext => lowerName.endsWith(ext)))
+    return report(Error("支持打开 PPT、PPTX、HTMLPPT 和 HTML 文件。"));
+  openDocument(() => openWorkspaceFile(file));
+}
+homeFile.onchange = () => {
+  const file = homeFile.files[0];
+  homeFile.value = "";
+  openHomeFile(file);
 };
 const isFileDrag = event => event.dataTransfer?.types.includes("Files");
 const dropAvailable = () => !busy && !document.querySelector("dialog[open]");
-let dragDepth = 0;
+let dragDepth = 0, dropTimeout;
 function clearDropHint() {
+  clearTimeout(dropTimeout);
   dragDepth = 0;
   get("dropHint").hidden = true;
+}
+function showDropHint() {
+  if (!dropAvailable()) return clearDropHint();
+  get("dropHint").hidden = false;
+  // WebView2 can stop delivering events when an external Windows drag is cancelled.
+  clearTimeout(dropTimeout);
+  dropTimeout = setTimeout(clearDropHint, 1500);
 }
 document.addEventListener("dragenter", event => {
   if (!isFileDrag(event)) return;
   event.preventDefault();
   dragDepth++;
-  get("dropHint").hidden = !dropAvailable();
+  showDropHint();
 });
 document.addEventListener("dragover", event => {
   if (!isFileDrag(event)) return;
   event.preventDefault();
+  showDropHint();
   event.dataTransfer.dropEffect = dropAvailable() ? "copy" : "none";
 });
 document.addEventListener("dragleave", () => {
@@ -533,14 +558,14 @@ document.addEventListener("drop", event => {
   event.preventDefault();
   if (!dropAvailable()) return;
   const {files, items} = event.dataTransfer;
-  if (files.length !== 1 || [...items].some(item => item.webkitGetAsEntry?.()?.isDirectory))
-    return report(Error("请一次拖入一份 HTML 或 HTMLPPT 文件。"));
-  const file = files[0];
-  if (!/\.(html|htmlppt)$/i.test(file.name))
-    return report(Error("拖入打开支持 .html 和 .htmlppt 文件。"));
-  openDocument(() => openWorkspaceFile(file));
+  if (files.length !== 1 || Array.from(items || []).some(item => item.webkitGetAsEntry?.()?.isDirectory))
+    return report(Error("请一次拖入一份文件，不支持文件夹。"));
+  openHomeFile(files[0]);
 });
 window.addEventListener("dragend", clearDropHint);
+window.addEventListener("blur", clearDropHint);
+window.addEventListener("pointerdown", clearDropHint);
+window.addEventListener("keydown", event => { if (event.key === "Escape") clearDropHint(); });
 window.addEventListener("pagehide", clearDropHint);
 get("all").onclick = get("browseAll").onclick = () => changeSection("all");
 get("concealed").onclick = () => changeSection("concealed");
@@ -684,6 +709,52 @@ window.addEventListener("focus",()=>{if(connectionsVisible())loadHosts();});
 get("librarySettings").addEventListener("close",()=>{if(!get("librarySettings").open)stopConnectionRefresh();});
 document.addEventListener("visibilitychange",()=>{if(connectionsVisible())refreshConnections();else stopConnectionRefresh();});
 const loadSelectionPreference = SettingsScreen.selectionPreference(get("selectionPreference"));
+const conversionRoute = "/api/home/conversion-folder";
+let folderRequest = "", folderRead = 0, folderIsDefault = true;
+function lockFolderControls(locked) {
+  get("chooseConversionFolder").disabled = locked;
+  get("openConversionFolder").disabled = locked;
+  get("resetConversionFolder").disabled = locked || folderIsDefault;
+}
+async function updateFolder(action, message = "") {
+  const ticket = ++folderRead;
+  lockFolderControls(true);
+  get("conversionStatus").textContent = "";
+  try {
+    const info = await api(conversionRoute, action ? {action} : undefined);
+    if (ticket !== folderRead) return;
+    folderIsDefault = info.isDefault;
+    get("conversionPath").textContent = info.path;
+    get("conversionStatus").textContent = message;
+  } catch(error) {
+    if (ticket === folderRead) get("conversionStatus").textContent = error.message;
+  } finally {
+    if (ticket === folderRead && !folderRequest) lockFolderControls(false);
+  }
+}
+if (nativeConversion) {
+  get("conversionSettings").hidden = false;
+  get("chooseConversionFolder").onclick = () => {
+    if (folderRequest) return;
+    lockFolderControls(true);
+    get("conversionStatus").textContent = "";
+    folderRequest = crypto.randomUUID().replaceAll("-", "");
+    try {
+      window.chrome.webview.postMessage("choose-conversion-folder:"+folderRequest);
+    } catch(error) {
+      folderRequest = "";
+      lockFolderControls(false);
+      get("conversionStatus").textContent = error.message;
+    }
+  };
+  window.chrome.webview.addEventListener("message", ({data}) => {
+    if (!folderRequest || data?.type !== "conversion-folder-picked" || data.request !== folderRequest) return;
+    folderRequest = "";
+    updateFolder(null, data.error || (data.changed ? "保存位置已更改" : ""));
+  });
+  get("openConversionFolder").onclick = () => updateFolder("show");
+  get("resetConversionFolder").onclick = () => updateFolder("reset", "已恢复默认保存位置");
+}
 const homePreferences=SettingsScreen.create(get("librarySettings"),"主页设置",async key=>{
   const ticket=++settingsRead;
   stopConnectionRefresh();
@@ -694,6 +765,7 @@ const homePreferences=SettingsScreen.create(get("librarySettings"),"主页设置
     await Promise.all([loadSelectionPreference(), refreshConnections(),loadHosts()]);return;
   }
   if(key==="library"){
+    if (nativeConversion) updateFolder();
     get("sortSummary").textContent=get("sort").querySelector("[aria-pressed=true]")?.textContent || "";
     get("layoutStatus").textContent="";get("homeLayout").disabled=true;
     try{
