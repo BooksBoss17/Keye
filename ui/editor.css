@@ -454,19 +454,30 @@ dialog {
 dialog::backdrop {
   background: #152e5057;
 }
-.dialog-head h2 {
-  font-size: 18px;
-  margin: 2px 0 12px;
+#dialog[open] {
+  display:flex; flex-direction:column; max-height:calc(100dvh - 24px); overflow:hidden;
 }
-.dialog-head button {
-  font-size: 22px;
+.dialog-head { flex:none; gap:12px; margin-bottom:14px; }
+.dialog-head h2 { font-size:18px; margin:0; overflow-wrap:anywhere; }
+#dismiss {
+  flex:none; display:grid; place-items:center; width:32px; height:32px; padding:0;
+  font-size:22px; line-height:1;
 }
-#dialog:has(.export-form, .connection-tabs) .dialog-head { margin-bottom:14px; }
-#dialog:has(.export-form, .connection-tabs) .dialog-head h2 { margin:0; }
-#dialog:has(.connection-tabs) #dismiss {
-  display:grid; place-items:center; width:36px; height:36px; padding:0; line-height:1;
+#dialog:has(.connection-tabs) #dismiss { width:36px; height:36px; }
+/* Leave room inside the scrolling region for keyboard focus outlines. */
+#dialogbody {
+  min-height:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere;
+  padding:4px; margin:-4px; scroll-padding-block:5px;
 }
-#dialog:has(.export-form) #dismiss { width:32px; height:32px; padding:0; line-height:1; }
+#dialogActions:not(:empty) {
+  flex:none; display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; margin-top:14px;
+}
+#dialogbody:has(> .export-form), .export-form {
+  display:flex; flex-direction:column; min-height:0; overflow:hidden;
+}
+.export-form { padding:4px; margin:-4px; }
+.export-form .export-options { min-height:0; overflow:auto; margin:-4px; padding:4px; }
+.export-form .export-actions { flex:none; }
 .export-options { display:grid; grid-auto-rows:1fr; gap:10px; }
 .export-option {
   position:relative; display:flex; align-items:center; gap:10px;
@@ -538,6 +549,9 @@ dialog::backdrop {
 .importlist {
   max-height: 240px;
   overflow: auto;
+}
+@media (max-height:540px) {
+  #dialogbody .importlist { max-height:none; overflow:visible; }
 }
 .remote-change {
   animation: changed 1.1s ease-out;
@@ -1235,8 +1249,9 @@ dialog.motion-gallery {
   .desk .status { padding-block:1px; }
   .rail-head { padding-block:3px; }
   dialog#dialog { padding:12px 16px; }
-  .dialog-head h2 { margin-block:0 6px; }
-  .dialog-head button { padding:2px 6px; }
+  .dialog-head { margin-bottom:8px; }
+  #dialog:has(.connection-tabs) .dialog-head { margin-bottom:14px; }
+  #dialogActions:not(:empty) { margin-top:8px; }
 }
 @media (max-height:365px) {
   .canvas-label { display:none; }

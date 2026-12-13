@@ -332,6 +332,8 @@ const StudioTextEditor = (() => {
     },options);
     document.addEventListener("pointerdown",e=>{
       if(c.modal||body.contains(e.target)||c.tools?.contains(e.target)||e.target.closest("#shapeTool"))return;
+      // Interrupting the remote task must not commit or blur a local text draft.
+      if(e.target.closest("#agentStop")){e.preventDefault();return;}
       if(e.target.closest("#dialog") && $("dialogbody").querySelector(".insert-grid"))return;
       if(e.target.closest("#undo,#redo") && (c.undo.length||c.redo.length)){
         e.preventDefault();return;
@@ -494,3 +496,4 @@ const StudioTextEditor = (() => {
     begin,finish,tools,fontChoices,fontName,inline:()=>current&&formula(current),undo:redo=>current&&history(current,redo),
   };
 })();
+

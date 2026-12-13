@@ -2,6 +2,7 @@
 import os
 import json
 import threading
+import tomllib
 import time
 from pathlib import Path
 import runpy
@@ -38,6 +39,19 @@ if sys.argv[1:2]==["--managed"]:
     if not active():
         raise SystemExit(1)
     threading.Thread(target=monitor,daemon=True).start()
+    if host=="codex":
+        try:
+            owner=json.loads(receipt.read_bytes())
+            if owner.get("receiveTimeout")==660:
+                config=Path(owner["path"])
+                entry=tomllib.loads(config.read_text("utf-8-sig"))["mcp_servers"]["classpage"]
+                if (entry["tool_timeout_sec"]==660 and Path(entry["command"])==Path(sys.executable)
+                        and entry["args"]==["-B","-X","utf8",str(Path(__file__).resolve()),"--managed",host,key]):
+                    sys.path.insert(0, str(app))
+                    import chat_delivery
+                    chat_delivery.MAX_WAIT=chat_delivery.EXTENDED
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # Honor the standard short timeout if not explicitly configured.
 home = os.environ.get("CLASSPAGE_STUDIO_HOME") or str(Path(os.environ["LOCALAPPDATA"]) / "ClasspageStudio")
 sys.path.insert(0, str(app))
 sys.argv = [str(app / "studio.py"), "--home", home, "mcp"]

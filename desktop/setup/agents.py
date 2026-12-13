@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -252,7 +251,7 @@ def matches(entry, spec):
     return (isinstance(entry, dict) and all(entry.get(k)==v for k,v in spec.items())
             and entry.get("transport","stdio")=="stdio" and entry.get("type","stdio")=="stdio"
             and entry.get("enabled",True) is True and entry.get("disabled",False) is False
-            and not set(entry)-{"type","transport","command","args","enabled","disabled"})
+            and not set(entry)-({"type","transport","command","args","enabled","disabled"} | set(spec)))
 
 
 def launch_spec(host, command, key=None):
@@ -311,6 +310,8 @@ def registration(host,path,text,ownership):
     old=None
     if ownership and Path(ownership["path"])==path:
         recorded=launch_spec(host,ownership["command"],ownership.get("key"))
+        if host=="codex" and ownership.get("receiveTimeout")==660:
+            recorded=dict(recorded,tool_timeout_sec=660)
         if matches(entry,recorded):
             old=recorded
     if old:
@@ -331,7 +332,7 @@ def inspect_host(host):
     return dict(state=state,delivery=own_plugin,managed=bool(old or own_plugin))
 
 
-def configure(host, remove, refresh=False, *, track=False, upgrade=False, delivery=False):
+def configure(host, remove, refresh=False, *, track=False, upgrade=False, delivery=False, extended=False):
     path,edit,receipt=profile(host)
     pending = receipt.with_name("verify-" + host + ".json")
     if refresh:
@@ -364,6 +365,10 @@ def configure(host, remove, refresh=False, *, track=False, upgrade=False, delive
         if track:
             key=(ownership.get("key") if state=="managed" else None) or uuid.uuid4().hex
         desired=launch_spec(host,SPEC["command"],key)
+        # Only an explicit Connect action opts a receipt-owned Codex entry into
+        # longer waits. A plain installation or upgrade keeps existing settings.
+        if host=="codex" and key and (extended or ownership.get("receiveTimeout")==660):
+            desired=dict(desired,tool_timeout_sec=660)
     else:
         desired=None
     if old and old!=desired:
@@ -418,6 +423,8 @@ def configure(host, remove, refresh=False, *, track=False, upgrade=False, delive
     if record:
         item={"path":str(path),"command":SPEC["command"]}
         if key:item["key"]=key
+        if host=="codex" and desired.get("tool_timeout_sec")==660:
+            item["receiveTimeout"]=660
         if added_separator:item["addedSeparator"]=True
         if host=="dsh" and (ownership.get("createdManager") or
                 not any(r.get("id")=="mcp-manager" for r in (yaml.safe_load(plain) or []))):
@@ -524,15 +531,12 @@ def disconnect_host(host):
 
 def reload_codex():
     """Best effort only. Attach to an existing local Codex server, never start one."""
-    node=shutil.which("node")
-    script=APP/"app/codex_wake.cjs"
-    if not node or not script.is_file():
+    if not (APP/"app/codex_wake.cjs").is_file():
         return False
     try:
-        result=subprocess.run([node,str(script)],input=b'{"action":"reload"}',capture_output=True,
-                              timeout=9,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        return json.loads(result.stdout).get("status")=="reloaded"
-    except (OSError,ValueError,AttributeError,subprocess.TimeoutExpired):
+        import codex_notify
+        return codex_notify.invoke("reload", "") == "reloaded"
+    except (ImportError,OSError,ValueError):
         return False
 
 
@@ -572,6 +576,7 @@ if __name__ == "__main__":
             before=marker.read_bytes() if marker and marker.exists() else None
             configure(host, args.operation=="remove", args.operation=="refresh",
                       track=True,upgrade=args.operation=="upgrade",
+                      extended=host=="codex" and args.operation=="connect",
                       delivery=host=="dsh" and args.operation in ("connect","install","remove"))
             if host=="workbuddy" and args.operation=="connect":
                 print(registered_workbuddy())

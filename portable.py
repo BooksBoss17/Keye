@@ -1,13 +1,13 @@
-"""Read WPS native object exports, legacy knowledge packages and Keye HTML."""
+"""Read native PowerPoint files, optional WPS layers, legacy packages and Keye HTML."""
 
 import base64
+from contextlib import nullcontext
 import hashlib
 from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import struct
 import sys
 import subprocess
@@ -430,7 +430,7 @@ def _wps_host():
         except FileNotFoundError:
             continue
     else:
-        raise ValueError("本机未注册 WPS 演示接口")
+        raise ValueError("本机未注册 WPS 演示接口。请在主页设置的「幻灯片库 → PPT 转换」中选择「可页原生」。")
     return host
 
 
@@ -459,7 +459,8 @@ def _run_wps(command, env, progress):
     with tempfile.TemporaryFile() as errors, subprocess.Popen(
         command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
         creationflags=subprocess.CREATE_NO_WINDOW,
-    ) as process:
+    ) as process, (progress.rendering(process, env["ST_OUT"])
+                   if hasattr(progress, "rendering") else nullcontext()):
         deadline=threading.Timer(1200,process.kill)
         deadline.start()
         try:
@@ -480,20 +481,56 @@ def _run_wps(command, env, progress):
             raise ValueError("WPS 导出失败："+errors.read().decode(errors="replace")[-600:])
 
 
-def import_ppt(store, source, *, reopen=False, progress=None, save_converted=False):
+def _stage_ppt(source, copy, reopen, progress, native):
+    """Take one cancellable snapshot. Hash exactly the bytes passed to the reader."""
+    digest = hashlib.sha256() if reopen else None
+    poll = getattr(progress, "check", None)
+    with source.open("rb") as src, copy.open("xb") as dest:
+        before = os.fstat(src.fileno())
+        if native:
+            check(0 < before.st_size <= 2 * 1024**3, "演示文稿为空或超过 2 GiB")
+        while block := src.read(1024 * 1024):
+            if poll:
+                poll()
+            check(dest.tell() + len(block) <= before.st_size, "读取时原文稿发生变化，请重新选择")
+            dest.write(block)
+            if digest:
+                digest.update(block)
+        after = os.fstat(src.fileno())
+        check(before.st_size == dest.tell() == after.st_size and before.st_mtime_ns == after.st_mtime_ns,
+              "读取时原文稿发生变化，请重新选择")
+    if poll:
+        poll()
+    return source_fingerprint(source.name, [digest.hexdigest()]) if digest else None
+
+
+def import_ppt(store, source, *, reopen=False, progress=None, save_converted=False, ppt_mode=None, ppt_engine=None, local_video=None):
     check(source.suffix.lower() in {".ppt", ".pptx"}, "请选择 PPT 或 PPTX")
     check(not save_converted or reopen, "转换文件需要关联原始文稿")
+    # Snapshot once per file. A preference change never switches an in-flight renderer.
+    if ppt_engine is None or ppt_mode is None or local_video is None:
+        preferences = getattr(progress, "preferences", None) or store.home_preferences()
+        if ppt_mode is None:
+            ppt_mode = preferences["pptMode"]
+        if ppt_engine is None:
+            ppt_engine = preferences["pptEngine"]
+        if local_video is None:
+            local_video = preferences["pptLocalVideo"]
+    check(type(local_video) is bool,"同目录视频设置无效")
+    check(ppt_engine in ("native", "wps"), "未知的 PPT 转换引擎")
+    check(ppt_mode in ("auto", "serial", "parallel"), "请选择自动、串行或并行")
+    # The queue schedules whole documents in auto. Do not stack page workers
+    # on top of the document pool or send a new flag to older WPS hosts.
+    if ppt_mode == "auto":
+        ppt_mode = "serial"
     if progress:
         progress(1,"正在读取原文件")
-    with tempfile.TemporaryDirectory(prefix="classpage-wps-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="classpage-wps-" if ppt_engine == "wps" else "keye-source-") as tmp:
         folder = Path(tmp)
         copy = folder / ("source" + source.suffix)
-        shutil.copyfile(source, copy)
-        fingerprint = None
+        fingerprint = _stage_ppt(source, copy, reopen, progress, ppt_engine == "native")
         existing = None
         if reopen:
-            with copy.open("rb") as stream:
-                fingerprint = source_fingerprint(source.name, [hashlib.file_digest(stream, "sha256").hexdigest()])
             existing = store.source_deck(fingerprint)
             if existing and not store.needs_ppt_refresh(existing,fingerprint):
                 if progress:
@@ -504,11 +541,17 @@ def import_ppt(store, source, *, reopen=False, progress=None, save_converted=Fal
                 return existing
             if save_converted:
                 from save_as import conversion_folder
-                conversion_folder(store, check_writable=True)  # Check before the expensive WPS pass.
-        if progress:
-            progress(3,"正在更新旧版 PPT 的文字和高清图层" if existing else "正在启动 WPS 并读取页面")
+                conversion_folder(store, check_writable=True)
         try:
-            _export_ppt(copy, folder, progress)
+            if ppt_engine == "native":
+                from ppt_native import convert
+                key = convert(store, copy, source.stem, mode=ppt_mode, progress=progress,
+                              fingerprint=fingerprint, refresh_key=existing,
+                              media_dir=source.absolute().parent if local_video else None)
+            else:
+                if progress:
+                    progress(3,"正在更新旧版 PPT 的文字和高清图层" if existing else "正在启动 WPS 并读取页面")
+                _export_ppt(copy, folder, progress, ppt_mode)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             # Refresh is opportunistic. A missing WPS installation should not
             # prevent opening a previously usable local document.
@@ -519,16 +562,17 @@ def import_ppt(store, source, *, reopen=False, progress=None, save_converted=Fal
             if progress:
                 progress(99,"无法更新转换，正在打开已保留的幻灯片")
             return existing
-        upgraded = folder / "legacy.pptx"
-        key = from_layers(store, folder, source.stem, upgraded if upgraded.is_file() else copy,
-                          fingerprint=fingerprint, progress=progress, refresh_key=existing)
+        if ppt_engine == "wps":
+            upgraded = folder / "legacy.pptx"
+            key = from_layers(store, folder, source.stem, upgraded if upgraded.is_file() else copy,
+                              fingerprint=fingerprint, progress=progress, refresh_key=existing)
         if save_converted:
             from save_as import save_ppt_conversion
             save_ppt_conversion(store, key, source.name, fingerprint, progress)
         return key
 
 
-def _export_ppt(copy, folder, progress):
+def _export_ppt(copy, folder, progress, ppt_mode):
     host = _wps_host()
     if copy.suffix.lower()==".pptx":
         from pptx_media import groups_for_export
@@ -539,6 +583,8 @@ def _export_ppt(copy, folder, progress):
         except (BadZipFile,ParseError,KeyError) as exc:
             raise ValueError("无法读取 PPTX，请检查原文件是否损坏或需要密码。") from exc
         (folder/"groups.json").write_text(json.dumps(groups),encoding="utf8")
+    if hasattr(progress, "check"):
+        progress.check()
     _run_wps(
         [
             str(host),
@@ -553,6 +599,7 @@ def _export_ppt(copy, folder, progress):
             "ST_SRC": str(copy),
             "ST_OUT": str(folder),
             "ST_SCRIPT": str(ROOT / "wps_layers.ps1"),
+            "ST_PPT_MODE": ppt_mode,
             "ST_PYTHON": sys.executable,
         },
         progress=progress,
@@ -577,31 +624,34 @@ def check_package_libraries(pack):
         check(hashlib.sha256(data).hexdigest() == digest, "内嵌资源校验失败：" + ref["id"])
 
 
-def offline_pack(pack, copy_id=None):
-    check_package_libraries(pack)
+def offline_parts(deck, copy_id=None):
+    """One shell for in-memory exports and the streaming import writer."""
     ui = ROOT / "ui"
     marker = f"<meta name='keye-copy' content='{copy_id}'>" if copy_id else ""
-    data = (
-        json.dumps(pack, ensure_ascii=True, separators=(",", ":"))
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-        .replace("&", "\\u0026")
-    )
-    return (
+    head = (
         "<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>幻灯片</title>"
         + marker
         + "<link rel='icon' type='image/png' href='data:image/png;base64,"
         + base64.b64encode((ui / "studio-mark.png").read_bytes()).decode("ascii")
         + "'><style>"
         + (ui / "player.css").read_text("utf8")
-        + font_css(pack["deck"])
-        + "</style><main id='stage'></main><nav id='controls'></nav>"
-        + "<script type='application/json' id='classpage-data'>"
-        + data
-        + "</script><script>"
-        + player_script(pack["deck"])
-        + "</script><script>Classpage.playOffline();</script></html>"
     )
+    body = ("</style><main id='stage'></main><nav id='controls'></nav>"
+            "<script type='application/json' id='classpage-data'>")
+    tail = ("</script><script>" + player_script(deck)
+            + "</script><script>Classpage.playOffline();</script></html>")
+    return head, body, tail
+
+
+def offline_json(value):
+    return (json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+            .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
+
+
+def offline_pack(pack, copy_id=None):
+    check_package_libraries(pack)
+    head, body, tail = offline_parts(pack["deck"], copy_id)
+    return "".join((head, font_css(pack["deck"]), body, offline_json(pack), tail))
 
 
 def export_suffix(args):

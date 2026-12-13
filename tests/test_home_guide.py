@@ -149,3 +149,4 @@ class HomeGuideTests(unittest.TestCase):
         upgraded.manage_items("pin",[dict(id=key)])
         self.assertTrue(upgraded.home_items()[0]["pin_order"])
         self.assertEqual(upgraded.home_items()[0]["title"],"旧库")
+

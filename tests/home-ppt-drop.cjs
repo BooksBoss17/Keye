@@ -96,7 +96,8 @@ async function prepareRestart(){
 async function externalOpen(){
  const id=await opened();
  const expected=path.join(custom,"早期演示.htmlppt");
- assert.equal(pack(expected).deck.pptImportVersion,2);
+ assert.equal(pack(expected).deck.pptImportVersion,3);
+ assert.equal(pack(expected).deck.pptEngine,"native");
  await back();await settings();assert.equal(await p.locator("#conversionPath").textContent(),custom);
  await closeSettings();await watch();
  await p.setInputFiles("#file",sample("图形 演示.PpTx"));
@@ -138,8 +139,13 @@ async function exercise(){
  await p.locator("#dropHint").waitFor({state:"hidden",timeout:2600});
  await expectError([sample("无效文件.txt")],/PPTX/);
  await expectError([sample("目录.pptx")],/文件夹/);
- await expectError([first,second],/一次/);
- ok("cursor cancel, open settings, wrong extension, folder and multiple items");
+ await drag([sample("损坏测试.pptx"),sample("无效文件.txt")]);
+ await p.locator("#importMenu[open] [data-state=failed]").waitFor();
+ assert.match(await p.locator(".import-error").innerText(),/跳过/);
+ await p.click("#clearImports");
+ await p.locator("#importList li").waitFor({state:"detached"});
+ await p.click("#backgroundImports");
+ ok("cursor cancel, open settings, wrong extension, folder and mixed drop");
  await drag([sample("损坏测试.pptx")]);
  await p.waitForFunction(()=>!document.querySelector("#newDeck").disabled && document.querySelector("#notice").textContent.includes("无法读取"),null,{timeout:22000});
  assert.equal(await p.locator(".ppt-progress").count(),0);
@@ -150,7 +156,8 @@ async function exercise(){
  await p.locator(".ppt-progress").screenshot({path:path.join(dir,"progress.png"),scale:"css"});
  id=await opened();
  const file=path.join(folder,"图形 演示.htmlppt");
- assert.equal(pack(file).deck.pptImportVersion,2);
+ assert.equal(pack(file).deck.pptImportVersion,3);
+ assert.equal(pack(file).deck.pptFormat,"pptx");
  assert(report.progress.some(([f,v])=>f===path.basename(first)&&v>=3&&v<99));
  await p.click("#notesTab");
  const area=p.locator("#notesPane textarea"),text=(await area.inputValue())+"\n已修改并保存";
@@ -164,7 +171,7 @@ async function exercise(){
  assert.equal(saveState.file,file);
  assert.equal(pack(file).deck.slides.p1.notes,text);
  await back();await drag([first]);assert.equal(await opened(),id);
- assert(report.progress.some(([,v,txt])=>v===99&&txt.includes("已有的幻灯片")));
+ assert.equal(await p.evaluate(async () => (await api("/api/imports")).at(-1).result.deck),id);
  await back();await drag([file]);assert.equal(await opened(),id);
  await back();assert.deepEqual(output(folder),["图形 演示.htmlppt"]);
  const rows=await p.evaluate(()=>api("/api/home"));
@@ -186,7 +193,9 @@ async function exercise(){
  const id2=await opened();
  const saved=path.join(custom,"早期演示 (2).htmlppt");
  const legacy=pack(saved).deck;
- assert.equal(legacy.pptImportVersion,2);
+ assert.equal(legacy.pptImportVersion,3);
+ assert.equal(legacy.pptEngine,"native");
+ assert.equal(legacy.pptFormat,"ppt");
  assert(Object.values(legacy.slides).some(item=>item.steps.length>0));
  assert.equal(fs.readFileSync(conflict,"utf8"),"preserve");
  assert(report.progress.some(([f,v])=>f===path.basename(second)&&v>=3&&v<99));
@@ -197,10 +206,13 @@ async function exercise(){
  ok("old PPT with animation, custom path, no overwrite, prior path is stable");
  await watch();
  const beforeCount=await p.evaluate(async()=> (await api("/api/home")).length);
+ await p.click("#convertPpt");
  await p.setInputFiles("#convertInput",sample("逐字播放.pptx"));
- await p.waitForFunction(()=>document.querySelector("#notice").textContent.includes("已转换并保存到"),null,{timeout:160000});
+ await p.locator("#importList li[data-state=done]").filter({hasText:"逐字播放.htmlppt"}).waitFor({timeout:160000});
+ await p.click("#backgroundImports");
  const single=path.join(custom,"逐字播放.htmlppt");
- assert.equal(pack(single).deck.pptImportVersion,2);
+ assert.equal(pack(single).deck.pptImportVersion,3);
+ assert.equal(pack(single).deck.pptEngine,"native");
  assert.equal(beforeCount,await p.evaluate(async()=> (await api("/api/home")).length));
  assert.deepEqual(report.downloads,[]);ok("separate conversion uses preference without adding a home entry");
  await settings();await p.click('#resetConversionFolder');
@@ -214,8 +226,9 @@ async function exercise(){
  await p.frameLocator("#canvas > .web-page-frame").getByText("拖入网页",{exact:true}).waitFor();
  await back();ok("HTML and HTMLPPT still open");
  assert.deepEqual(report.errors,[]);
- assert.equal(report.requests.filter(r=>r.route==="/api/convert-ppt").length,1);
- assert(report.requests.filter(r=>r.route==="/api/import-ppt").every(x=>x.open&&x.progress));
+ const history=await p.evaluate(()=>api("/api/imports"));
+ assert.equal(history.filter(j=>j.mode==="convert" && j.state==="done").length,1);
+ assert(history.some(j=>j.mode==="open" && j.state==="done" && j.result.deck===id));
 }
 (async()=>{
  try{
@@ -231,7 +244,7 @@ async function exercise(){
    p.on("download",d=>report.downloads.push(d.suggestedFilename()));
    p.on("request",r=>{
      const route=new URL(r.url()).pathname;
-     if(["/api/import-ppt","/api/convert-ppt","/api/import-html"].includes(route)){
+     if(r.method()==="POST" && ["/api/imports","/api/import-html"].includes(route)){
        const h=r.headers();
        report.requests.push({route,open:h["x-studio-open"]==="1",progress:h["x-keye-progress"]==="1"});
      }

@@ -29,7 +29,9 @@ function transport(){
   const url=new URL(uri);url.searchParams.set("deck",id);
   for(const p of [ui,other]){await p.goto(url.href);await p.getByRole("button",{name:"连接模型",exact:true}).waitFor()}
   async function pair(p,client,host,label){ await p.bringToFront();
-   await p.locator("#connectAgent").click();await p.getByRole("button",{name:"复制配对提示词",exact:true}).click();const prompt=p.getByLabel("连接指令",{exact:true});const value=await prompt.inputValue();
+   await p.locator("#connectAgent").click();
+   await p.getByLabel("Agent 软件",{exact:true}).selectOption(host.toLowerCase());
+   await p.getByRole("button",{name:"复制配对提示词",exact:true}).click();const prompt=p.getByLabel("连接指令",{exact:true});const value=await prompt.inputValue();
    await p.getByRole("button",{name:"复制连接指令",exact:true}).click();
    await p.getByText("已复制连接指令",{exact:true}).waitFor(); assert.ok((await p.evaluate(()=>navigator.clipboard.readText())).replaceAll("\r\n","\n")===value,"clipboard matches the prompt");
    const code=value.match(/CP-[A-F0-9-]{14}/)[0];
@@ -101,8 +103,10 @@ function transport(){
     const message=await ui.locator("#message").inputValue();
     assert.match(message,/#8844cc/i);
     assert.deepEqual(await a.tool("session_receive",{credential:ca.credential,timeout:0}),{status:"timeout"});
+    const pending=a.tool("session_receive",{credential:ca.credential,timeout:12});
+    await ui.waitForFunction(()=>chatDelivery.textContent.includes("在线接收"));
     await ui.getByRole("button",{name:"发送",exact:true}).click();
-    const item=await a.tool("session_receive",{credential:ca.credential,timeout:5});
+    const item=await pending;
     assert.equal(item.message,message);assert.equal(item.context.scope||"page",scope);
     assert.deepEqual(item.context.selection,[]);
     await a.tool("session_ack",{credential:ca.credential,feedback_id:item.feedbackId});

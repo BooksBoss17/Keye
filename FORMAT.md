@@ -68,7 +68,17 @@ HTML 以 application/json 脚本 classpage-data 保存 deck 和 assets。标题�
 
 ## 幻灯片结构
 
-文稿用 width、height 表示同一个逻辑画布上的单位。slides 是稳定页 ID 到页面的映射；order 表示页序。每页同样具有 elements 映射和 order，数组从底层到顶层。reference 是 WPS 全页 PNG 的 SHA256，backdrop 是独立背景。对象的 x、y、w、h 为编辑画布中的包围框，rotation 为顺时针角度。对象可以包含 asset、poster、Unicode 文本、字号及样式。导入对象的 original 记录初始样式，用于判断是否沿用原生外观。资源通过内容哈希去重。表格的换行分行，Tab 分列；图表使用名称与数值两列。
+文稿用 width、height 表示同一个逻辑画布上的单位。slides 是稳定页 ID 到页面的映射；order 表示页序。每页同样具有 elements 映射和 order，数组从底层到顶层。reference 是可选的 WPS 全页 PNG 的 SHA256，backdrop 是独立背景。对象的 x、y、w、h 为编辑画布中的包围框，rotation 为顺时针角度。对象可以包含 asset、poster、Unicode 文本、字号及样式。导入对象的 original 记录初始样式，用于判断是否沿用原生外观。资源通过内容哈希去重。表格的换行分行，Tab 分列；图表使用名称与数值两列。
+
+1.13 原生导入的文稿记录 `pptEngine=native`、`pptImportVersion=3` 和检测到的 `pptFormat`。页面可含 `pptBackground`、平铺尺寸 `pptTile`、隐藏标志 `pptSkip` 和自动切页间隔 `pptAdvanceMs`。矢量绘制使用 `pptDrawing` 中的路径和画笔数据，裁切和镜像由 `pptCrop`、`pptFlip` 描述。内部跳转优先采用稳定的 `pptJumpId`。这些可选字段不依赖外部文件或 WPS 进程。
+
+原生段落、表格和行内公式使用 `richText`。旧公式和嵌入文档可同时有 `original` 和 `asset`，以便未修改时显示原预览。更改文字或公式后使用当前数据重新排版。请按段落和片段 ID 修改，保留未修改的 OMML 节点。`importReport` 保存原生读取器给出的提示。
+
+旧编码 MP4 转换成功时，视频对象的 `asset` 指向 H.264 播放副本，`pptOriginalMedia` 指向未经改写的原视频。两者与 `poster` 一样由文稿按 SHA-256 引用。无需转码的 MP4 只存一份。
+
+可选的 `pptFonts` 保存每个字形的 `family`、`bold`、`italic` 和 `asset`。每个资源引用指向该 PPTX 中原有的 EOT 数据，随文稿一并保存在素材集合里，以 SHA-256 校验。仅在文稿内临时加载，字体使用受原有许可约束。单份文稿最多保留 24 个字形，单项上限 24 MiB，合计不超过 72 MiB。此字段可省略，缺少时沿用本机和随附替代字体。
+
+导入的带数据图表沿用 `chart` 对象的 `text`。一行表示一个类别，首列是标签，其余各列按系列顺序放数值，用 Tab 分隔，空值与 0 分开处理。`pptChart` 保存类型、标题、系列名称、配色及图例设置。播放器从当前文本重绘，不读取原 Excel 文件。旧版普通条形图仍使用两列文本。
 
 steps 数组元素包含 target、effect、trigger、duration 和 delay。click 开启新的点击组，with 与前一个效果同起点，after 跟随前一个效果终点，再叠加 delay。首个点击之前的自动效果属于第 0 步。进入效果的对象在首次进入前隐藏。transition 与 transitionDuration 属于页面。播放、编辑和代理快照复用同一绘制模块。
 

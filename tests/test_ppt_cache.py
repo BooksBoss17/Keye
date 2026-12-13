@@ -21,6 +21,7 @@ class PptCacheUpgrade(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         folder = Path(temp.name)
         self.db = Store(folder/"library.sqlite")
+        self.db.home_preferences({"pptEngine":"wps"})
         self.source = folder/"slides.pptx"
         self.source.write_bytes(b"test-deck")
         self.fp = source_fingerprint(self.source.name, [hashlib.sha256(self.source.read_bytes()).hexdigest()])
@@ -37,7 +38,7 @@ class PptCacheUpgrade(unittest.TestCase):
         doc["slides"]["p1"]["reference"]=self.db.asset("image/png",self.header(width))
         return doc
 
-    def export(self, copy, folder, progress):
+    def export(self, copy, folder, progress, ppt_mode):
         (folder/"ref.png").write_bytes(self.header(3840))
         page = dict(page=1, reference="ref.png", background="ref.png", transition=0, elements=[], sequence=[])
         (folder/"deck.json").write_text(json.dumps(dict(width=960,height=540,slides=[page])), "utf8")

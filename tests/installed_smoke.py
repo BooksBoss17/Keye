@@ -1,6 +1,7 @@
 """Check the installed notices and the standalone Keye MCP."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -13,9 +14,20 @@ for name in ("LICENSE","NOTICE","THIRD_PARTY_NOTICES.md"):
 for name in ("Keye.exe","runtime/LICENSE.txt",
              "WebView2-LICENSE.txt","WebView2-NOTICE.txt","setup/PyYAML-LICENSE.txt"):
     assert (root/name).is_file(),name
+for item in ("GUIDE.md","FORMAT.md","app/StudioVideo.exe","app/ppt_native.py","app/import_queue.py",
+             "app/chat_delivery.py","app/ui/reply-reader.js","app/ui/imports.js","app/ui/vendor/mtx-decompressor/index.mjs"):
+    assert (root/item).is_file(),item
 assert not (root/"ClasspagePlayer.exe").exists(), "Expected a single desktop entry"
 assert (root/"转换文件").is_dir()
 assert 'id="conversionSettings"' in (root/"app/ui/home.html").read_text("utf-8-sig")
+for name in ("GUIDE.md", "README.md", "THIRD_PARTY_NOTICES.md", "FORMAT.md"):
+    links = re.findall(r"\]\(([^)]+)\)", (root/name).read_text("utf-8-sig"))
+    for link in links:
+        if link.startswith(("https:", "http:", "#")):
+            continue
+        target = (root / link.split("#")[0]).resolve()
+        assert target.is_relative_to(root) and target.exists(), (name, link)
+assert (root/"app/ui/vendor/mtx-decompressor/LICENSE").is_file()
 import winreg
 with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, ".htmlppt") as key:
     assert winreg.QueryValueEx(key, "")[0] == "ClasspageStudio.Slide"
@@ -43,7 +55,7 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
                      "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
         assert (root/relative).is_file(),relative
-    assert replies[1]["serverInfo"]["version"]=="1.10.1"
+    assert replies[1]["serverInfo"]["version"]=="1.17.0"
     assert not replies[4].get("isError")
     catalog=json.loads(replies[4]["content"][0]["text"])
     assert {r["id"].split("@")[0] for r in catalog}=={"three","orbit-controls","gltf-loader","echarts","matter-js","d3"}

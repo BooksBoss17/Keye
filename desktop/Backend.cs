@@ -13,6 +13,7 @@ internal sealed class Backend : IDisposable
     internal string Token { get; private set; }
     internal string SaveSecret { get; private set; }
     internal string Deck { get; private set; }
+    internal string PendingImport { get; private set; }
     private Process process;
     internal readonly long WindowToken=BitConverter.ToInt64(Guid.NewGuid().ToByteArray(),0);
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -23,38 +24,32 @@ internal sealed class Backend : IDisposable
         if(process!=null && !process.HasExited) AllowSetForegroundWindow(process.Id);
     }
 
-    internal async Task Start(string home, string file, Action<int,string> progress)
+    internal async Task Start(string home, string[] files)
     {
         string root = AppDomain.CurrentDomain.BaseDirectory;
         string script = Path.Combine(root, "app", "studio.py");
         string args = "-B -X utf8 " + Quote(script) + " --desktop --home " + Quote(home);
-        if (file != null) args += " --open " + Quote(file);
+        foreach (string file in files) args += " --open " + Quote(file);
         var info = new ProcessStartInfo(Path.Combine(root, "runtime", "python.exe"), args) {
             WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
         info.EnvironmentVariables["KEYE_WINDOW_DELIVERY_TOKEN"]=WindowToken.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (progress != null) info.EnvironmentVariables["KEYE_OPEN_PROGRESS"]="1";
         process = Process.Start(info);
         var error = process.StandardError.ReadToEndAsync();
-        var deadline = Task.Delay(TimeSpan.FromMinutes(file == null ? 1 : 22));
+        var deadline = Task.Delay(TimeSpan.FromMinutes(files.Length == 0 ? 1 : 22));
         var json = new JavaScriptSerializer();
-        Dictionary<string,string> message;
-        while (true) {
-            var next = process.StandardOutput.ReadLineAsync();
-            if (await Task.WhenAny(next,deadline) != next)
-                throw new TimeoutException("幻灯片服务启动超时。");
-            string line = await next;
-            if (String.IsNullOrWhiteSpace(line)) {
-                string reason = (await error).Trim();
-                throw new IOException("幻灯片服务未能启动。\n" + reason.Substring(Math.Max(0, reason.Length - 500)));
-            }
-            message = json.Deserialize<Dictionary<string,string>>(line);
-            string percent;
-            if (!message.TryGetValue("progress",out percent)) break;
-            if (progress != null) progress(int.Parse(percent), message["detail"]);
+        var next = process.StandardOutput.ReadLineAsync();
+        if (await Task.WhenAny(next,deadline) != next)
+            throw new TimeoutException("幻灯片服务启动超时。");
+        string line = await next;
+        if (String.IsNullOrWhiteSpace(line)) {
+            string reason = (await error).Trim();
+            throw new IOException("幻灯片服务未能启动。\n" + reason.Substring(Math.Max(0, reason.Length - 500)));
         }
+        var message = json.Deserialize<Dictionary<string,string>>(line);
+        PendingImport = message["import"];
         var uri = new Uri(message["url"]);
         if (uri.Scheme != "http" || uri.Host != "127.0.0.1" || !uri.Fragment.StartsWith("#access="))
             throw new InvalidDataException("本地幻灯片服务地址无效。");
@@ -77,7 +72,7 @@ internal sealed class Backend : IDisposable
         if (process == null) return;
         try {
             process.StandardInput.Close();
-            if (!process.WaitForExit(3500)) {
+            if (!process.WaitForExit(12000)) {
                 process.Kill();
                 process.WaitForExit(3000);
             }

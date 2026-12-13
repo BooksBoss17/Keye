@@ -7,8 +7,11 @@
     <link rel="icon" type="image/png" href="/studio-mark.png" />
     <link rel="stylesheet" href="/player.css" />
     <link rel="stylesheet" href="/editor.css" />
+    <link rel="stylesheet" href="/agent-activity.css" />
+    <link rel="stylesheet" href="/reply-reader.css" />
     <link rel="stylesheet" href="/text-editor.css" />
     <link rel="stylesheet" href="/file-changes.css" />
+    <link rel="stylesheet" href="/imports.css" />
     <link rel="stylesheet" href="/settings-screen.css" />
   </head>
   <body>
@@ -93,7 +96,11 @@
           <svg class="ui-icon" aria-hidden="true">
             <use href="#i-open"></use></svg
           ></button
-        ><button
+        ><button id="importStatus" class="quick" aria-label="导入状态" title="查看导入状态" aria-haspopup="dialog" aria-controls="importMenu" hidden>
+          <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>
+          </svg>
+        </button><button
           id="save"
           class="quick"
           aria-label="保存"
@@ -170,6 +177,42 @@
         </button>
       </div>
     </header>
+    <section id="agentBar" aria-label="Agent 编辑任务" hidden>
+      <svg class="agent-spark" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M10 3C11 10 12 11 19 12C12 13 11 14 10 21C9 14 8 13 1 12C8 11 9 10 10 3Z"/>
+        <path d="M19 0Q19.6 4.4 24 5Q19.6 5.6 19 10Q18.4 5.6 14 5Q18.4 4.4 19 0Z"/>
+      </svg>
+      <select id="agentJobs" aria-label="切换编辑任务" hidden></select>
+      <div id="agentSummary" role="status" aria-live="polite" aria-atomic="true">
+        <strong id="agentState"></strong><span id="agentTarget"></span><button id="agentSteps" type="button" popovertarget="agentHistory" title="查看已写入步骤" hidden></button>
+      </div>
+      <button id="agentFollow" type="button" aria-pressed="false" hidden>
+        <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>
+        </svg><span>跟随</span>
+      </button>
+      <button id="agentStop" type="button" hidden><span aria-hidden="true"></span><b>打断</b></button>
+      <button id="agentRetryStop" type="button" hidden>重试停止</button>
+      <button id="agentConfirmStop" type="button" hidden>我已停止，继续</button>
+      <button id="agentUndo" type="button" hidden>撤销本次</button>
+      <button id="agentDismiss" type="button" aria-label="关闭任务结果" hidden>×</button>
+    </section>
+    <section id="agentHistory" popover="auto" aria-label="本次 Agent 编辑记录">
+      <div><strong>本次已写入</strong>
+        <button type="button" popovertarget="agentHistory" popovertargetaction="hide" aria-label="关闭编辑记录">×</button>
+      </div>
+      <ol id="agentStepList"></ol>
+    </section>
+    <section id="queueMenu" popover="auto" aria-labelledby="queueHeading">
+      <header><strong id="queueHeading">排队消息</strong>
+        <button type="button" aria-label="关闭排队消息" popovertarget="queueMenu" popovertargetaction="hide">×</button>
+      </header>
+      <p id="queueCurrent"></p>
+      <ol id="queueItems"></ol>
+      <p id="queueHint"></p>
+    </section>
+    <div id="agentGlow" aria-hidden="true" hidden></div>
+    <div id="agentFocus" aria-hidden="true" hidden></div>
     <div id="workspace">
       <aside id="slideRail" class="rail" aria-label="幻灯片导航">
         <div id="railGrip" class="side-grip" role="separator" tabindex="0" aria-orientation="vertical"
@@ -351,6 +394,11 @@
                 >演讲备注
               </button>
             </div>
+            <button type="button" id="chatDelivery" hidden aria-label="查看当前接收方式"><span></span></button>
+            <button id="queueButton" type="button" popovertarget="queueMenu" aria-label="查看排队消息" hidden>
+              <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h7M3 5h.4M3 10h.4M3 15h.4"/></svg>
+              <span>排队中</span><b id="queueCount"></b>
+            </button>
             <button
               id="dockToggle"
               aria-label="收起下方面板"
@@ -403,6 +451,12 @@
                 <input id="feedbackFiles" type="file" multiple hidden />
                 <button id="addFeedbackFiles" type="button" title="添加文件路径" aria-label="添加文件路径">＋ 文件</button>
                 <button id="connectAgent" class="connection" type="button">连接模型</button>
+                <button id="interruptFeedback" type="button" hidden title="打断当前任务并优先发送这条消息，保留其他排队消息" aria-label="打断并发送">
+                  <svg class="ui-icon" viewBox="0 0 18 18" aria-hidden="true">
+                    <rect x="2" y="4" width="7" height="10" rx="1.8" fill="currentColor" stroke="none"/>
+                    <path d="m12 5 4 4-4 4"/>
+                  </svg><span>打断并发送</span>
+                </button>
                 <button
                   id="sendFeedback"
                   class="primary"
@@ -411,7 +465,7 @@
                 >
                   <svg class="ui-icon" aria-hidden="true">
                     <use href="#i-send"></use></svg
-                  >发送
+                  ><span id="sendLabel">发送</span>
                 </button>
               </div>
             </div>
@@ -521,18 +575,41 @@
         </div>
       </form>
     </template>
+    <dialog id="replyReader" aria-labelledby="readerTitle">
+      <header>
+        <div><h2 id="readerTitle">答复全文</h2><div id="readerMeta"></div></div>
+        <button id="readerClose" type="button" aria-label="关闭全文" title="关闭（Esc）">×</button>
+      </header>
+      <div id="readerBody" tabindex="0" aria-label="阅读内容">
+        <div class="reader-page">
+          <div id="readerQuestion"></div>
+          <article id="readerText"></article>
+        </div>
+      </div>
+      <footer>
+        <div class="reader-fonts" role="group" aria-label="阅读字号">
+          <button type="button" id="readerMinus" aria-label="减小字号">A−</button>
+          <output id="readerSize" aria-label="当前字号">18</output>
+          <button type="button" id="readerPlus" aria-label="增大字号">A+</button>
+        </div>
+        <span id="readerNote" role="status"></span>
+        <button id="readerRaw" type="button">查看原文</button>
+        <button id="readerCopy" type="button" class="primary">复制答复</button>
+      </footer>
+    </dialog>
     <dialog id="dialog" aria-labelledby="dtitle">
       <div class="dialog-head">
         <h2 id="dtitle"></h2>
         <button id="dismiss" aria-label="关闭">×</button>
       </div>
       <div id="dialogbody"></div>
+      <div id="dialogActions"></div>
     </dialog>
     <div id="presentation" hidden>
       <div id="stage"></div>
       <nav id="controls"></nav>
     </div>
-    <input id="file" type="file" accept=".ppt,.pptx,.htmlppt,.html" hidden /><input
+    <input id="file" type="file" accept=".ppt,.pptx,.htmlppt,.html" multiple hidden /><input
       id="asset"
       type="file"
       accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,audio/mpeg,audio/wav,audio/ogg"
@@ -547,6 +624,8 @@
       <div id="historySteps"></div>
     </section>
     <script src="/workspace.js"></script>
+    <script src="/imports.js"></script>
+    <script src="/reply-reader.js"></script>
     <script src="/session-dock.js"></script>
     <script src="/editor-preview.js"></script>
     <script src="/editor-layout.js"></script>
@@ -555,6 +634,8 @@
     <script src="/model-profiles.js"></script>
     <script src="/equation-editor.js"></script>
     <script src="/text-editor.js"></script>
+    <script src="/agent-inbox.js"></script>
+    <script src="/agent-activity.js"></script>
     <script src="/editor.js"></script>
   </body>
 </html>

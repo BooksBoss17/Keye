@@ -107,7 +107,9 @@ const StudioEquation = (() => {
     const accept=button(xml?"确定":"插入",submit,"primary");
     const cancel=button("取消",()=>dialog.close());
     footer.append(error,cancel,accept);
-    dialog.append(header,grid,preview,options,form,footer);
+    const content=nodes("div","","eq-content");
+    content.append(grid,preview,options,form);
+    dialog.append(header,content,footer);
     document.body.append(dialog);
     let kind=xml?"original":"linear", result=null, root=xml?new DOMParser().parseFromString(xml,"application/xml").documentElement:null;
     let linear=seed, timer, seq=0, working=false, index=0, matrixRows=2, matrixCols=2;

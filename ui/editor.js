@@ -149,6 +149,8 @@ function openDialog(title) {
   stopInlinePreview = null;
   $("dtitle").textContent = title;
   $("dialogbody").replaceChildren();
+  $("dialogbody").scrollTop = 0;
+  $("dialogActions").replaceChildren();
   if (!$("dialog").open) $("dialog").showModal();
   return $("dialogbody");
 }
@@ -194,7 +196,7 @@ async function refresh(force = false, opening = false) {
     if (JSON.stringify(before.steps) !== JSON.stringify(after.steps))
       after.steps.forEach((s) => ids.add(s.target));
     for (const id of ids)
-      $("canvas")
+      if (!cur.agentEdited) $("canvas")
         .querySelector('[data-object="' + id + '"]')
         ?.classList.add("remote-change");
   }
@@ -249,7 +251,7 @@ async function commandNow(key, op, opts, base) {
           );
         }
         const ver = S.revision;
-        body.append(
+        $("dialogActions").append(
           button(
             "使用我的修改",
             async () => {
@@ -260,7 +262,7 @@ async function commandNow(key, op, opts, base) {
           ),
         );
       }
-      body.append(button("保留当前内容", () => {
+      $("dialogActions").append(button("保留当前内容", () => {
         failedWrites.delete(key);
         $("saved").textContent = "● 已同步";
         $("dialog").close();
@@ -285,10 +287,12 @@ async function openDeck(id, leftCurrent=false) {
   if (areaMode) updateAreaTool(false);
   if (viewingBoards) switchRail(false);
   boardIndex=0;
+  AgentActivity.reset();
   docId = id;
   setAuthoringScope("auto");
   startHistory(state);
   S = state;
+  globalThis.KeyeDeckFonts?.activate(S.deck,source);
   if ($("editorSettings").open) $("editorSettings").close();
   $("settings").disabled = false;
   pageId = S.deck.order[0];
@@ -301,6 +305,7 @@ async function openDeck(id, leftCurrent=false) {
   render();
   await joining;
   if (ticket !== openingTicket) return;
+  AgentActivity.start(id);
   history.replaceState(null, "", workspaceURL(id));
   return true;
 }
@@ -323,10 +328,12 @@ async function library() {
           if(await openDeck(id,true))await creationMode(choice);
         } finally {create.disabled=false;}
       },"primary");
-      root.append(input,options,create);
+      root.append(input,options);
+      $("dialogActions").append(create);
       input.focus();
     }),
     button("导入 PPT / HTMLPPT / HTML", () => $("file").click()),
+    button("PPT 转 HTMLPPT", () => { $("dialog").close(); KeyeImports.show(); }),
     button("打开旧幻灯片目录", () => $("oldfolder").click()),
   );
   body.append(actions);
@@ -344,18 +351,17 @@ $("returnHome").onclick = $("library").onclick = (e) => {
 };
 $("docname").onclick = () => library().catch((e) => toast(e.message));
 $("file").onchange = async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
+  const files = Array.from(e.target.files);
+  e.target.value = "";
+  if (!files.length) return;
+  if ($("dialog").open) $("dialog").close();
+  if (files.length > 1 || !/\.html(ppt)?$/i.test(files[0].name))
+    return KeyeImports.add(files, "open", files.length === 1);
   try {
-    $("saved").textContent = "正在导入…";
-    const res = await openWorkspaceFile(file);
-    await openDeck(res.id);
-    toast("幻灯片已导入");
+    const res = await openHtmlFile(files[0]);
+    if (await openDeck(res.id)) toast("幻灯片已导入");
   } catch (err) {
     toast(err.message);
-  } finally {
-    e.target.value = "";
-    $("saved").textContent = "已保存";
   }
 };
 const b64 = (file) =>
@@ -417,7 +423,8 @@ document.addEventListener("keydown", (e) => {
     } else focusCanvas(false);
   }
 });
-function pickPage(id) {
+function pickPage(id, following = false) {
+  if (!following) AgentActivity.pause();
   if(viewingBoards)switchRail(false);
   pageId = id;
   selected = [];
@@ -478,6 +485,7 @@ function render(preserveFocus = false) {
   } else selectionPaint();
   if (!preserveFocus || !$("panelbody").contains(focused)) panel();
   renderDock(preserveFocus && $("notesPane").contains(focused));
+  AgentActivity.reposition();
 }
 const thumbObserver = new IntersectionObserver(
   (entries) => {
@@ -743,6 +751,7 @@ $("thumbs").addEventListener("keydown", (e) => {
 function resize() {
   if (!S) return;
   scale = EditorLayout.fit(S.deck);
+  AgentActivity.reposition();
   if (slide().webPage) $("dimensions").textContent = "网页 · "+$("holder").clientWidth+" × "+$("holder").clientHeight;
 }
 function selectionPaint() {
@@ -1515,7 +1524,7 @@ function panel() {
         o.type === "table"
           ? "表格（Tab 分列）"
           : o.type === "chart"
-            ? "数据（名称与数值用 Tab 分隔）"
+            ? o.pptChart ? "数据（每行一个类别，按系列用 Tab 分列）" : "数据（名称与数值用 Tab 分隔）"
             : o.type === "formula" ? "公式（如 a/b）" : "内容",
         o.text,
         (v, b) => props("text", v, b),
@@ -1640,6 +1649,7 @@ let currentDraft = "",
 function renderDock(keepNotes = false) {
   if ($("editorSettings").open) updateConnectionSettings();
   const chat = dockView === "chat";
+  if (!chat || !dockOpen) $("chatDelivery").hidden=true;
   $("dock").classList.toggle("collapsed", !dockOpen);
   $("conversation").hidden = !dockOpen || !chat;
   $("notesPane").hidden = !dockOpen || chat;
@@ -1679,7 +1689,9 @@ function renderDock(keepNotes = false) {
     $("message").disabled = false;
   }
   $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || (SessionDock.pending && !(workerModel && workerDeck===docId)) || !$("message").value.trim();
+  AgentInbox.paint();
   const activeModel=workerDeck===docId && workerModel;
+  SessionDock.paintStatus(!!activeModel);
   $("connectAgent").textContent=activeModel?"API · "+activeModel:"连接模型";
   $("connectAgent").title = activeModel?"API · "+activeModel:SessionDock.bound?SessionDock.describe():"连接模型";
   const layers = feedbackSelection().map(id => obj(id).name || id);
@@ -1706,27 +1718,24 @@ function renderDock(keepNotes = false) {
       const page = S.deck.order.indexOf(f.context.slide);
       const status = {
         pending: "待处理",
+        scheduled: "排队中",
         needs_input: "需要补充",
         resolved: "已处理",
+        cancelled: "已打断",
       }[f.state];
-      row.append(
-        nodes(
-          "small",
-          status +
-            " · " +
-            (page < 0 ? "原页已删除" : "第 " + (page + 1) + " 页"),
-        ),
-        nodes("p", f.message),
-      );
-      if (f.reply) row.append(nodes("small", f.reply));
+      const header=status+" · "+(page<0?"原页已删除":"第 "+(page+1)+" 页");
+      row.append(nodes("small",header));
+      ReplyReader.add(row,f,header);
       return row;
     });
   const linked = SessionDock.history.map(f => {
     const row=nodes("div","","feedback");
-    row.append(nodes("small",(f.label || f.host || "外部会话")+" · "+SessionDock.labels[f.state]+" · 第 "+f.context.pageNumber+" 页"),
-               nodes("p", f.message));
-    if(f.reply)row.append(nodes("small",f.reply));
-    if(f.state==="queued" && ["busy","sent","uncertain","unavailable","dispatching"].includes(f.wake)) {
+    const header=(f.host || f.label || "外部会话")+" · "+SessionDock.labels[f.state]+" · 第 "+f.context.pageNumber+" 页";
+    const meta=nodes("small",header);meta.title=f.label||header;row.append(meta);
+    ReplyReader.add(row,f,header);
+    if (f.state==="queued" && SessionDock.needsPrompt(f.link)) {
+      SessionDock.addReceiptAction(row);
+    } else if(f.state==="queued" && ["busy","sent","uncertain","unavailable","dispatching"].includes(f.wake)) {
       const unavailable = f.host==="WorkBuddy"
         ? "留言已保留。请打开已绑定的 WorkBuddy 聊天，向上滚动至配对消息或上次可页提醒，保持输入框空闲。也可在原聊天说「领取可页留言」。"
         : "目标会话当前不可达，留言已保留";
@@ -1773,8 +1782,9 @@ $("message").oninput = (e) => {
   clearPendingEnter();
   messageDraft.set(currentDraft, e.target.value);
   $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || (SessionDock.pending && !(workerModel && workerDeck===docId)) || !e.target.value.trim();
+  AgentInbox.paint();
 };
-async function sendFeedback() {
+async function sendFeedback(interrupt) {
   clearPendingEnter();
   const key = currentDraft,
     message = $("message").value;
@@ -1782,6 +1792,7 @@ async function sendFeedback() {
   if ($("toast").textContent === enterCancelled) $("toast").hidden = true;
   feedbackSending = true;
   $("sendFeedback").disabled = true;
+  AgentInbox.paint();
   try {
     const scope = authoringScope;
     if (areaMode && !region) return toast("请先在画布上划出区域");
@@ -1797,7 +1808,7 @@ async function sendFeedback() {
       if(images.length)context.imageAttachments=[...new Set(images)];
       outgoing=lines.map(line=>attached.has(line)?line.split(/[\\/]/).pop():line).join("\n");
     }
-    if (await SessionDock.send(context, outgoing, S.revision)) {
+    if (await SessionDock.send(context, outgoing, S.revision, interrupt)) {
       if (restoreDraft(key) === message) {
         messageDraft.set(key, "");
         draftImages(key).clear();
@@ -1812,7 +1823,12 @@ async function sendFeedback() {
     if (S) renderDock(true);
   }
 }
-$("sendFeedback").onclick = sendFeedback;
+$("sendFeedback").onclick = () => sendFeedback();
+$("interruptFeedback").onclick = e => {
+  const target = AgentInbox.interruptTarget(e.detail);
+  if (target) sendFeedback(target);
+  else toast("当前任务已变化，请重新确认");
+};
 $("message").onkeydown = (e) => {
   if (!e.repeat) clearPendingEnter();
   // Let the IME commit a candidate without also sending the message.
@@ -2635,7 +2651,7 @@ function editStep(i) {
     },
     { once: true },
   );
-  body.append(
+  $("dialogActions").append(
     button(
       "应用",
       async () => {
@@ -3018,6 +3034,7 @@ function updateSendOptions(options) {
 }
 const loadSelectionPreference = SettingsScreen.selectionPreference($("selectionPreference"), options => {
   updateSendOptions(options);
+  AgentActivity.preferences(options);
   if (S) renderDock(true);
 });
 
@@ -3174,11 +3191,28 @@ composer.addEventListener("drop", e => {
   if (items.some(item => item.webkitGetAsEntry?.()?.isDirectory)) return toast("请拖入文件");
   addFeedbackFiles(Array.from(e.dataTransfer.files));
 });
+// The feedback composer owns its drops. Elsewhere import documents without
+// interfering with step reordering, editing or an active presentation.
+function acceptsDocuments(e) {
+  return !e.defaultPrevented && e.dataTransfer?.types.includes("Files") &&
+    !document.querySelector("dialog[open], #presentation:not([hidden])");
+}
+document.addEventListener("dragover", e => {
+  if (!acceptsDocuments(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+});
+document.addEventListener("drop", e => {
+  if (!acceptsDocuments(e)) return;
+  e.preventDefault();
+  const files = KeyeImports.dropped(e.dataTransfer);
+  if (files?.length) KeyeImports.add(files, "open", files.length === 1);
+});
 if (desktop) {
   desktop.addEventListener("message", async ({ data }) => {
     if (data === "flush") {
       desktop.postMessage("exit-responding");
-      desktop.postMessage(await requestLeave() ? "saved" : "close-cancelled");
+      desktop.postMessage(await KeyeImports.canExit() && await requestLeave() ? "saved" : "close-cancelled");
     }
   });
 }
@@ -3284,6 +3318,7 @@ async function start() {
     body.append(nodes("p",error.message), button("返回主页", () => location.replace(workspaceURL()), "primary"));
     return;
   }
+  KeyeImports.start({open: id => openDeck(id), notice: toast});
   if(query.has("connect"))await creationMode({mode:query.get("connect"),profile:{id:query.get("profile"),revision:query.get("profileRev")}});
   let polling = false;
   setInterval(async () => {

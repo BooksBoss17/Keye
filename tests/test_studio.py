@@ -115,14 +115,12 @@ class StoreTests(unittest.TestCase):
 
     def test_batch_delete_checks_every_source_before_recycling(self):
         from unittest.mock import patch
-        from studio import import_path
+        from save_as import save_working_file
         from shutil import move
         entries, paths = [], []
         for name in ["a.htmlppt","b.htmlppt"]:
             path = Path(self.tmp.name) / name
-            path.write_text(offline(self.db,self.key), encoding="utf-8-sig")
-            key = import_path(self.db,path,reopen=True)
-            self.db.remember_source(key,path)
+            key = save_working_file(self.db,self.key,0,path)["id"]
             entries.append({"id":key,"base":0,"source_path":str(path)})
             paths.append(path)
         original = paths[1].read_bytes()
@@ -254,7 +252,8 @@ class StoreTests(unittest.TestCase):
     def test_workspace_options_are_shared_and_independent_of_deck_history(self):
         other = Store(self.db.path)
         defaults = {"grid": True, "compact": False, "liveComponents": True,
-                    "sendSelection": True, "holdEnterToCancel": True}
+                    "sendSelection": True, "holdEnterToCancel": True,
+                    "showAgentEdits": True, "allowAgentInterrupt": True, "followAgentEdits": False}
         self.assertEqual(other.workspace_options(), defaults)
         self.db.workspace_options({"compact": True})
         self.assertEqual(other.workspace_options({"grid": False}), dict(defaults, grid=False, compact=True))

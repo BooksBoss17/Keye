@@ -1,0 +1,131 @@
+/* Shared by the desktop workbench and editor. */
+#convertPpt { gap: 6px; }
+.import-badge {
+  padding: 1px 5px; border-radius: 5px; background: var(--keye-tint);
+  font-size: 11px; font-weight: 600; color: var(--keye-accent-ink); font-variant-numeric: tabular-nums;
+}
+#importStatus:not([hidden]) { color: var(--keye-accent-ink); background: var(--keye-tint); }
+#importStatus[hidden], #importMenu [hidden] { display: none !important; }
+#importMenu {
+  box-sizing: border-box; width: min(630px, calc(100vw - 32px)); max-width: none;
+  max-height: calc(100dvh - 32px); padding: 22px 24px 18px; overflow: auto;
+  border: 1px solid var(--keye-line); border-radius: 15px; box-shadow: 0 14px 54px #152e5033;
+  background: #fff; color: var(--keye-ink); font: 14px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif;
+}
+#importMenu[open] { display: flex; flex-direction: column; }
+#importMenu::backdrop { background: #152e504d; }
+#importMenu header, .import-drop, .import-choices, .import-summary, .import-foot, .ppt-actions {
+  display: flex; align-items: center; gap: 9px; flex: none;
+}
+#importMenu header { justify-content: space-between; margin: 0 0 16px; }
+#importMenu h2, #importMenu h3, #importMenu p { margin: 0; }
+#importMenu h2 { font-size: 19px; line-height: 1.35; }
+#importMenu h3 { font-size: 14px; flex: none; }
+#importMenu svg { fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: round; stroke-width: 1.8; }
+#importMenu button, #importMenu a, .ppt-progress button {
+  font: inherit; font-size: 13px; line-height: 1.5; display: inline-flex; justify-content: center; align-items: center;
+  min-height: 34px; white-space: nowrap; padding: 6px 14px; border-radius: 7px;
+  background: #fff; color: var(--keye-text); border: 1px solid var(--keye-field-line); cursor: pointer;
+}
+#importMenu button:hover:not(:disabled), #importMenu a:hover, .ppt-progress button:hover:not(:disabled) {
+  background: var(--keye-hover); color: var(--keye-accent-ink);
+}
+#importMenu button.import-primary, .ppt-progress button.import-primary {
+  color: white; background: var(--keye-accent); border-color: var(--keye-accent); font-weight: 600;
+}
+#importMenu button.import-primary:hover:not(:disabled), .ppt-progress button.import-primary:hover:not(:disabled) {
+  background: var(--keye-accent-hover); color: white;
+}
+#importMenu .import-close {
+  width: 32px; min-height: 32px; padding: 5px; background: transparent; border-color: transparent;
+}
+#importMenu .import-close svg { width: 20px; height: 20px; }
+.import-drop {
+  flex-wrap: wrap; gap: 14px 12px; border-radius: 10px; padding: 18px;
+  border: 1px dashed var(--keye-tint-line); background: var(--keye-mist);
+}
+#importMenu.dragging .import-drop { background: var(--keye-tint); border-color: var(--keye-accent); }
+.import-icon { width: 35px; height: 35px; color: var(--keye-accent); flex: none; }
+.import-intro { display: grid; gap: 3px; margin-right: auto; }
+.import-intro strong { font-size: 15px; }
+.import-intro span, #importMenu .import-help, #importCounts, .import-detail, .import-state {
+  color: var(--keye-muted); font-size: 12px; line-height: 1.6;
+}
+#importMenu .import-help { margin: 9px 0 20px; }
+#importSchedule {
+  margin: 7px 0 2px; color: var(--keye-accent-ink); font-size: 13px;
+  line-height: 1.5; overflow-wrap: anywhere; flex: none;
+}
+.import-queue { min-height: 110px; display: flex; flex-direction: column; }
+.import-summary { min-height: 32px; border-bottom: 1px solid var(--keye-line); padding-bottom: 6px; }
+#importMenu #clearImports, #importMenu #cancelImports, #importMenu .import-action :is(button,a) {
+  margin-left: auto; background: transparent; border-color: transparent;
+  padding: 5px 8px; min-height: 30px; color: var(--keye-accent-ink); text-decoration: none;
+}
+#importMenu #cancelImports { margin-left: 0; color: var(--keye-muted); }
+#importMenu #cancelImports:hover, #importMenu [data-state=running] button:hover,
+#importMenu [data-state=queued] button:hover { color: #a5362a; background: #fff1ed; }
+.import-empty { text-align: center; color: var(--keye-muted); padding: 26px 0; font-size: 13px; }
+#importList { margin: 0; padding: 0; list-style: none; max-height: min(380px,50dvh); overflow: auto; overscroll-behavior: contain; }
+#importList li {
+  display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto 50px;
+  gap: 4px 14px; padding: 12px 0;
+}
+#importList li + li { border-top: 1px solid var(--keye-line); }
+.import-name { font-weight: 600; font-size: 14px; line-height: 1.5; }
+.import-detail, .import-name { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.import-detail { margin-top: 3px; user-select: text; }
+.import-state { font-variant-numeric: tabular-nums; font-weight: 600; }
+#importList [data-state=running] .import-state { color: var(--keye-accent-ink); }
+#importList [data-state=done] .import-state { color: #197259; }
+#importList [data-state=failed] :is(.import-detail,.import-state), #importMenu .import-error {
+  color: #a5362a; white-space: normal; overflow-wrap: anywhere;
+}
+#importList progress {
+  width: 100%; height: 5px; display: block; appearance: none; border: 0; margin: 7px 0 5px;
+}
+#importList progress::-webkit-progress-bar { background: var(--keye-tint); border-radius: 4px; }
+#importList progress::-webkit-progress-value { background: var(--keye-accent); border-radius: 4px; }
+#importList details { grid-column: 1/-1; color: var(--keye-muted); font-size: 12px; overflow-wrap: anywhere; }
+#importList summary { cursor: pointer; width: fit-content; }
+#importMenu .import-error { font-size: 13px; padding: 6px 0; }
+.import-foot, .ppt-actions { justify-content: flex-end; }
+.import-foot { border-top: 1px solid var(--keye-line); padding-top: 14px; }
+#backgroundImports { margin-left: auto; min-width: 82px; }
+.ppt-actions { margin-top: 22px; flex-wrap: wrap; }
+.ppt-progress { max-height: calc(100dvh - 24px); overflow: auto; box-sizing: border-box; }
+.ppt-progress button { font-size: 14px; }
+@media (max-width: 570px) {
+  #importMenu { padding: 16px; width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  .import-drop { padding: 12px; }
+  .import-choices { width: 100%; flex-wrap: wrap; }
+  .import-choices button { flex: 1; }
+  #importList li { gap: 4px 7px; }
+  #importMenu .import-help { margin-bottom: 10px; }
+  #importMenu .import-summary { gap: 5px; }
+  #importMenu #clearImports { padding-inline: 4px; }
+}
+@media (max-height: 500px) {
+  #importMenu { padding-block: 10px; max-height: calc(100dvh - 12px); }
+  #importMenu header { margin-bottom: 6px; }
+  .import-drop { padding: 9px; gap: 6px; }
+  #importMenu .import-help { margin-block: 5px; }
+  .import-queue { min-height: 125px; }
+  .import-foot { padding-top: 6px; }
+  .ppt-progress { padding: 16px 20px; }
+  .ppt-actions { margin-top: 14px; }
+}
+@media (max-height: 410px) {
+  #importMenu { padding: 6px 12px; }
+  #importMenu header { margin: 0; }
+  #importMenu h2 { font-size: 16px; }
+  #importMenu .import-help, #importMenu .import-icon { display: none; }
+  .import-drop { padding: 4px 6px; }
+  .import-queue { min-height: 74px; }
+  .import-summary { min-height: 28px; padding: 0; }
+  .import-foot { padding-top: 4px; }
+  #importList li { padding-block: 7px; }
+}
+@media (max-height: 410px) and (max-width: 570px) {
+  .import-intro { display: none; }
+}

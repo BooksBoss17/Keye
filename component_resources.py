@@ -249,3 +249,4 @@ def instructions():
             "在组件上写顶层 dependencies，例如 [\"orbit-controls\"] 自动带入匹配的 three。"
             "按需声明，直接用全局对象，不写 CDN、路径、import 或库源码。SVG、Canvas 无需依赖。"
             "已有组件的依赖随对象保留，可用精确版本或短名。资源：" + brief)
+

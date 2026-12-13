@@ -99,7 +99,7 @@ def render_image(deck, assets, step, w, h, *, fixed_viewport=False):
             + player_script()
             + "</script><script>const [d,a,s]="
             + pack
-            + ";const p=d.slides[d.order[0]];Classpage.mount(c,d,p,k=>a[k],true);Classpage.fit(c,h,d);new ResizeObserver(()=>Classpage.fit(c,h,d)).observe(h);if(s!==null)Classpage.animate(c,p,s,true,true);</script>",
+            + ";globalThis.KeyeDeckFonts?.activate(d,k=>a[k]);const p=d.slides[d.order[0]];Classpage.mount(c,d,p,k=>a[k],true);Classpage.fit(c,h,d);new ResizeObserver(()=>Classpage.fit(c,h,d)).observe(h);if(s!==null)Classpage.animate(c,p,s,true,true);</script>",
             "utf8",
         )
         subprocess.run(

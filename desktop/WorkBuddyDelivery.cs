@@ -117,6 +117,50 @@ internal static class WorkBuddyDelivery
         }
         return false;
     }
+    static IUIAutomationElement StopButton(IUIAutomationElement root,string proof)
+    {
+        if(!HasProof(root,proof))return null;
+        var fields=Find(root,Edit).Where(x=>x.CurrentIsOffscreen==0 && x.CurrentIsPassword==0).ToArray();
+        if(fields.Length!=1)return null;
+        var field=fields[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
+        if(field==null || !Empty(field.CurrentValue))return null;
+        var visible=Find(root,Button).Where(x=>x.CurrentIsOffscreen==0).ToArray();
+        if(visible.Any(x=>x.CachedName=="发送" || x.CachedName=="Send"))return null;
+        var buttons=visible.Where(x=>IsStop(x.CachedName) && x.CurrentIsEnabled!=0).ToArray();
+        return buttons.Length==1 ? buttons[0] : null;
+    }
+    static bool IsStop(string name)
+    {
+        return name=="停止" || name=="停止生成" || name=="停止任务" || name=="Stop" || name=="Stop generating";
+    }
+    static string RequestStop(IUIAutomationElement root,string proof)
+    {
+        var button=StopButton(root,proof);
+        if(button==null || !Console.IsInputRedirected)return "mismatch";
+        var invoke=button.GetCurrentPattern(10000) as IUIAutomationInvokePattern;
+        if(invoke==null)return "unavailable";
+        // The owner verifies the same bound transcript and live lease again.
+        // Never switch chats, send escape, click coordinates or kill the app.
+        Console.WriteLine("confirm");
+        Console.Out.Flush();
+        if(Console.ReadLine()!="stop")return "mismatch";
+        var current=StopButton(root,proof);
+        if(current==null || Uia.CompareElements(button,current)==0)return "mismatch";
+        invoke.Invoke();
+        var timer=Stopwatch.StartNew();
+        while(timer.ElapsedMilliseconds<2200) {
+            Thread.Sleep(150);
+            try {
+                if(button.CurrentIsOffscreen==0 && IsStop(button.CurrentName))continue;
+            } catch(COMException) { /* Chromium replaced the button. */ }
+            break;
+        }
+        var buttons=Find(root,Button).Where(x=>x.CurrentIsOffscreen==0).ToArray();
+        if(!buttons.Any(x=>IsStop(x.CachedName)) &&
+           buttons.Count(x=>x.CachedName=="发送" || x.CachedName=="Send")==1 && HasProof(root,proof))
+            return "idle";
+        return "invoked";
+    }
     static string Deliver(string[] args)
     {
         if((args.Length!=3 && args.Length!=4) || !Regex.IsMatch(args[1],"^[0-9a-f]{64}(,[0-9a-f]{64}){0,4}$") ||
@@ -129,6 +173,7 @@ internal static class WorkBuddyDelivery
             if(!roots.Any(path=>bin.StartsWith(Path.Combine(path,"WorkBuddy")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)))continue;
             var root=Uia.ElementFromHandle(proc.MainWindowHandle);
             if(!HasProof(root,args[1]) && !(args[0]=="notify" && args.Length==4 && OpenNamedChat(root,args[3],args[1]))) continue;
+            if(args[0]=="stop" && args[1]==Hash(args[2]))return RequestStop(root,args[1]);
             if(args[0]=="verify")return "verified";
             if(args[0]!="notify")return "unavailable";
             var composers=Find(root,Edit).Where(x=>x.CurrentIsEnabled!=0 && x.CurrentIsOffscreen==0 && x.CurrentIsPassword==0).ToArray();
@@ -137,7 +182,7 @@ internal static class WorkBuddyDelivery
             var editor=composers[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
             var invoke=send[0].GetCurrentPattern(10000) as IUIAutomationInvokePattern;
             if(editor==null || invoke==null)return "unavailable";
-            string message="可页有新留言（"+args[2]+"）。请按本会话的绑定取件、确认并提交修改，完成后结束本轮。";
+            string message="可页有新留言（"+args[2]+"）。请用原凭据调用 studio_session_receive（timeout=0）领取，确认并处理。回写后在本聊天显示问题与完整答复，再结束本轮。若已打断，立即停止。";
             bool resume=Clean(editor.CurrentValue)==message;
             if(editor.CurrentIsReadOnly!=0 || (!resume && (!Empty(editor.CurrentValue) || send[0].CurrentIsEnabled!=0)))return "busy";
             var previous=GetForegroundWindow();

@@ -10,6 +10,7 @@ from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import portable
 from deck import blank, uid, Conflict
 from document_history import action
 from portable import import_ppt, PackageReader, source_fingerprint, _run_wps
@@ -40,9 +41,12 @@ class ConversionFolderTests(unittest.TestCase):
         self.doc["pptImportVersion"] = 2
         self.key = self.store.create(self.doc,self.fp)
 
+    def open_cached(self):
+        return import_path(self.store, self.source, reopen=True, save_converted=True)
+
     def open(self):
         with patch("portable._export_ppt", side_effect=AssertionError("should use cache")):
-            return import_path(self.store, self.source, reopen=True, save_converted=True)
+            return self.open_cached()
 
     def edit(self, key, rev, text):
         return self.store.transact(key,dict(op="edit", actor="test", base=rev, request=uid(),
@@ -109,8 +113,13 @@ class ConversionFolderTests(unittest.TestCase):
         configure_conversion_folder(self.store,self.custom)
         protected=self.custom/"季度汇报.htmlppt"
         protected.write_bytes(b"other")
-        with ThreadPoolExecutor(4) as executor:
-            self.assertEqual(list(executor.map(lambda _:self.open(), range(5))), [self.key]*5)
+        # The mock is module-wide. Restore it only once, after every worker has finished.
+        renderer = portable._export_ppt
+        with patch("portable._export_ppt", side_effect=AssertionError("should use cache")) as render:
+            with ThreadPoolExecutor(4) as executor:
+                self.assertEqual(list(executor.map(lambda _:self.open_cached(), range(5))), [self.key]*5)
+            render.assert_not_called()
+        self.assertIs(portable._export_ppt, renderer)
         target=self.custom/"季度汇报 (2).htmlppt"
         self.assertEqual(self.parse(target),self.doc)
         self.assertEqual(protected.read_bytes(),b"other")
@@ -202,7 +211,11 @@ class ConversionFolderTests(unittest.TestCase):
         self.assertFalse(self.default.exists())
         with self.assertRaises(ValueError):
             import_ppt(self.store,self.source,save_converted=True)
-        with patch("studio.import_ppt",side_effect=lambda store,source,progress:store.create(blank("命令行"))):
+        def native_import(store,source,progress,ppt_mode,ppt_engine,local_video):
+            self.assertFalse(local_video)
+            self.assertEqual((ppt_mode,ppt_engine),("serial","native"))
+            return store.create(blank("命令行"))
+        with patch("studio.import_ppt",side_effect=native_import):
             dest=self.root/"显式导出.htmlppt"
             convert_presentation(self.source,dest)
             self.assertTrue(dest.is_file())

@@ -7,6 +7,7 @@ import sys
 import threading
 
 import session_link
+import chat_delivery
 
 from authoring import ANIMATION_GUIDANCE
 from equations import OMML_RULE
@@ -53,7 +54,7 @@ TOOLS = {
     ),
     "create": ("用可页创建幻灯片。按返回的真实画布和创作指引设计，自动判断每个组件由谁控制，普通信息保持可编辑。Optional width and height are canvas units.", props({"title": STR, "width":{"type":"number","minimum":20,"maximum":10000}, "height":{"type":"number","minimum":20,"maximum":10000}}, ["title"])),
     "import": (
-        "Import a local PPT/PPTX (requires WPS), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
+        "Import a local PPT/PPTX (native conversion by default, optional WPS compatibility), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
         props({"path": STR}, ["path"]),
     ),
     "feedback": (
@@ -73,7 +74,7 @@ TOOLS = {
         props({"id": STR, "directory": STR}, ["id", "directory"]),
     ),
     "snapshot": (
-        "Render a page in editing view, at a playback step, or return its original WPS reference. Returns a PNG.",
+        "Render a page in editing view, at a playback step, or return its original reference when present. Returns a PNG.",
         props(
             {
                 "id": STR,
@@ -133,6 +134,8 @@ def _wire_arguments(name, args):
     if not isinstance(data,dict):
         return args
     data=data.copy()
+    if data.get("op") == "task" and "total" in data:
+        data["total"] = scalar(data["total"])
     if "base" in data:
         data["base"]=scalar(data["base"])
     if isinstance(data.get("edits"),list):
@@ -163,6 +166,17 @@ def invoke_tool(store, name, args, stop=None):
             value = agent_call(store, name, args)
         content = [{"type":"text", "text":json.dumps(value, ensure_ascii=False)}]
     return {"content":content}
+
+
+def transport_tools():
+    # Keep the standard 14-tool schema for all other servers and clients.
+    for name,(desc,schema) in TOOLS.items():
+        if name=="session_receive" and chat_delivery.MAX_WAIT>chat_delivery.STANDARD:
+            desc=desc.replace("最多 45 秒",f"本连接最多 {chat_delivery.MAX_WAIT} 秒")
+            props=dict(schema["properties"])
+            props["timeout"]=dict(props["timeout"],maximum=chat_delivery.MAX_WAIT)
+            schema=dict(schema,properties=props)
+        yield {"name":"studio_"+name,"description":desc,"inputSchema":schema}
 
 
 def serve(store):
@@ -206,15 +220,14 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.10.1",
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.17.0",
                                                 "description":"项目作者（GitHub 账号）：BooksBoss17",
                                                 "websiteUrl":"https://github.com/BooksBoss17/Keye"},
-                              "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide."}
+                              "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide. For live multi-step work use studio_edit(id,command) with op='task': action='begin' with unique request gives taskId (for paired work use the received feedbackId as taskId and include credential instead). Send action='progress' with taskId, slide and optional object/total, then action='step' with taskId, base, fresh request and edits per atomic step. Use returned revision as next base. Check action='status', stop on cancellation. End with action='finish' or 'fail' (paired work ends with studio_session_reply without repeating steps). For a paired request include the full user-facing reply in studio_session_reply and show that complete answer in this same chat, not just a receipt. Follow the returned next field; never show credentials."}
                 elif method == "ping":
                     result = {}
                 elif method == "tools/list":
-                    result = {"tools":[{"name":"studio_"+name,"description":desc,"inputSchema":schema}
-                                       for name,(desc,schema) in TOOLS.items()]}
+                    result = {"tools":list(transport_tools())}
                 elif method == "tools/call":
                     name = msg["params"]["name"].removeprefix("studio_")
                     args = msg["params"].get("arguments",{})

@@ -212,7 +212,7 @@
   },
   {
     "name": "studio_import",
-    "description": "Import a local PPT/PPTX (requires WPS), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
+    "description": "Import a local PPT/PPTX (native conversion by default, optional WPS compatibility), Keye HTMLPPT/HTML deck, or self-contained HTML webpage. A standalone webpage is retained as one responsive slide with a webPage asset, not split into objects. Import does not execute its scripts.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -311,7 +311,7 @@
   },
   {
     "name": "studio_snapshot",
-    "description": "Render a page in editing view, at a playback step, or return its original WPS reference. Returns a PNG.",
+    "description": "Render a page in editing view, at a playback step, or return its original reference when present. Returns a PNG.",
     "inputSchema": {
       "type": "object",
       "properties": {

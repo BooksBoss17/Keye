@@ -35,6 +35,59 @@ def _digest(path):
         return None
 
 
+class ConversionOutput:
+    """Scope a *new* converted file to the transaction that registers it.
+
+    The caller enters this before opening the database transaction. Rollback
+    must never remove a pre-existing file or someone else's later edits.
+    """
+    def __init__(self):
+        self.created = None
+
+    def __enter__(self):
+        return self
+
+    def publish(self, tmp, path, digest):
+        check(self.created is None, "同一次转换只能生成一个文件")
+        original = tmp.stat()
+        if os.name == "nt":
+            tmp.rename(path)  # Windows rejects a concurrent creation.
+        else:
+            os.link(tmp, path)
+        self.created = path, original, digest
+
+    def __exit__(self, error, exc, traceback):
+        if error is None or self.created is None:
+            return
+        path, original, digest = self.created
+
+        def unchanged():
+            current = path.lstat()
+            return (original.st_ino and os.path.samestat(current, original)
+                    and current.st_size == original.st_size and current.st_mtime_ns == original.st_mtime_ns)
+
+        try:
+            if unchanged() and _digest(path) == digest and unchanged():
+                path.unlink()
+            else:
+                raise ValueError("保存记录失败，已保留发生变化的文件：" + path.name) from exc
+        except FileNotFoundError:
+            pass
+        except OSError as err:
+            raise ValueError("保存记录失败，文件仍在转换文件夹中：" + path.name) from err
+
+
+def record_output(db, path, digest, previous=None):
+    # Saving edits to an imported original must not turn it into a disposable
+    # output. Only advance an existing record if its prior bytes also match.
+    if previous is None:
+        db.execute("INSERT OR REPLACE INTO generated_outputs(path,digest) VALUES (?,?)",
+                   (str(path), digest))
+    else:
+        db.execute("UPDATE generated_outputs SET digest=? WHERE path=? AND digest=?",
+                   (digest, str(path), previous))
+
+
 def bind_working_file(db, key, path, digest, revision, fingerprint):
     db.execute("""INSERT INTO working_files(deck,path,digest) VALUES (?,?,?)
                   ON CONFLICT(deck) DO UPDATE SET path=excluded.path,digest=excluded.digest""",
@@ -73,7 +126,8 @@ def legacy_source_for_path(db, path, fingerprint):
 def open_working_file(store, deck, path, digest, fingerprint):
     normalize(deck)
     with store.db() as db:
-        db.execute("BEGIN IMMEDIATE")
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
         if _digest(path) != digest:
             raise Conflict("文件在打开期间发生了变化，请重新打开")
         owner = db.execute("SELECT deck,digest FROM working_files WHERE path=? COLLATE NOCASE",
@@ -217,8 +271,11 @@ def configure_conversion_folder(store, path):
 
 def save_ppt_conversion(store, key, source_name, fingerprint, progress=None):
     """Attach the first converted file to the import itself, without making a second deck."""
+    if hasattr(store, "prepare_write"):
+        store.prepare_write()
     with store.db() as db:
-        db.execute("BEGIN IMMEDIATE")
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
         linked = db.execute("SELECT path FROM working_files WHERE deck=?", (key,)).fetchone()
         if linked:
             return linked[0]
@@ -234,7 +291,8 @@ def save_ppt_conversion(store, key, source_name, fingerprint, progress=None):
         if progress:
             progress(99, "正在保存 " + path.name)
         try:
-            _publish(store, db, key, deck, revision, path, None, "PPT 转换", converted=True)
+            _publish(store, db, key, deck, revision, path, None, "PPT 转换", converted=True,
+                     before_publish=getattr(progress, "seal", None), poll=getattr(progress,"check",None))
         except OSError as exc:
             raise ValueError("无法保存转换文件，请检查磁盘空间或在主页设置中更改文件夹。") from exc
         return str(path)
@@ -281,28 +339,33 @@ def save_working_file(store, key, revision, destination=None, *, connection=None
         return {"id":target,"file":str(path)}
 
 
-def _publish(store, db, target, deck, revision, path, expected, action, *, converted=False):
-    payload = offline_pack(store.pack_deck(db,deck),target).encode("utf8")
-    digest = hashlib.sha256(payload).hexdigest()
-    fingerprint = source_fingerprint(path.name,[digest])
-    bind_working_file(db,target,path,digest,revision,fingerprint)
-    store.log_change(db,target,action,str(path))
-    if converted:
-        document_history.baseline(db,target,revision)
-    else:
-        document_history.saved(db,target,revision)
+def _publish(store, db, target, deck, revision, path, expected, action, *, converted=False, before_publish=None, poll=None):
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".keye-",delete=False) as output:
             tmp = Path(output.name)
-            output.write(payload)
+            if converted and deck.get("pptEngine")=="native":
+                from ppt_native_stream import stream_offline
+                digest=stream_offline(output,db,deck,target,poll=poll)
+            else:
+                payload=offline_pack(store.pack_deck(db,deck),target).encode("utf8")
+                digest=hashlib.sha256(payload).hexdigest()
+                output.write(payload)
+        fingerprint = source_fingerprint(path.name,[digest])
+        bind_working_file(db,target,path,digest,revision,fingerprint)
+        record_output(db, path, digest, expected)
+        store.log_change(db,target,action,str(path))
+        if converted:
+            document_history.baseline(db,target,revision)
+        else:
+            document_history.saved(db,target,revision)
         if expected is None:
             if os.path.lexists(path):
                 raise Conflict("保存期间目标文件已变化，请重新选择")
-            if os.name == "nt":
-                tmp.rename(path)  # Windows rejects a concurrent creation.
-            else:
-                os.link(tmp,path)
+            if before_publish:
+                before_publish()
+            pending = getattr(store, "conversion_output", None) if converted else None
+            (pending or ConversionOutput()).publish(tmp, path, digest)
         else:
             _replace_unchanged(tmp, path, expected)
     finally:

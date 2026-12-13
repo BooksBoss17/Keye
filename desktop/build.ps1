@@ -50,7 +50,15 @@ Get-ChildItem -LiteralPath $src -File | Where-Object { $_.Extension -in '.py','.
 foreach ($name in 'ui','templates','resources','resource_manifest.json') {Copy-Item -LiteralPath (Join-Path $src $name) -Destination $app -Recurse}
 Copy-Item -LiteralPath (Join-Path $src 'codex_wake.cjs') -Destination $app
 Copy-Item -LiteralPath (Join-Path $src 'dsh_wake.cjs') -Destination $app
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $stage
+# The installed manuals are siblings. Keep the source tree's relative links
+# in development only and ship all of the referenced offline help files.
+$utf8 = [Text.UTF8Encoding]::new($false)
+$deskGuide = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'README.md'), $utf8)
+$userGuide = [IO.File]::ReadAllText((Join-Path $src 'README.md'), $utf8)
+$userGuide = [regex]::Replace($userGuide, '(?s)<!-- studio-dev:start -->.*?<!-- studio-dev:end -->', '')
+[IO.File]::WriteAllText((Join-Path $stage 'README.md'), $deskGuide.Replace('](../README.md)', '](GUIDE.md)'), $utf8)
+[IO.File]::WriteAllText((Join-Path $stage 'GUIDE.md'), $userGuide.Replace('](desktop/README.md)', '](README.md)').Replace('](templates/', '](app/templates/'), $utf8)
+Copy-Item -LiteralPath (Join-Path $src 'FORMAT.md') -Destination $stage
 foreach ($name in 'LICENSE','NOTICE','THIRD_PARTY_NOTICES.md') {
     $notice = Join-Path $src $name
     if (!(Test-Path -LiteralPath $notice -PathType Leaf)) { throw "Missing distribution notice: $name" }
@@ -58,6 +66,11 @@ foreach ($name in 'LICENSE','NOTICE','THIRD_PARTY_NOTICES.md') {
 }
 $refs = @('/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',
     ('/reference:' + (Join-Path $stage 'Microsoft.Web.WebView2.Core.dll')),('/reference:' + (Join-Path $stage 'Microsoft.Web.WebView2.WinForms.dll')))
+$mediaRefs = @('Windows.Foundation','Windows.Storage','Windows.Media') | ForEach-Object {
+    '/reference:' + (Join-Path $env:WINDIR "System32/WinMetadata/$_.winmd")
+}
+& $compiler /nologo /platform:x64 /target:exe /optimize+ /codepage:65001 ("/out:"+(Join-Path $app 'StudioVideo.exe')) '/reference:System.Runtime.dll' '/reference:System.Runtime.InteropServices.WindowsRuntime.dll' '/reference:System.Threading.Tasks.dll' '/reference:System.Runtime.InteropServices.dll' @mediaRefs (Join-Path $src 'StudioVideo.cs')
+if ($LASTEXITCODE) {throw 'Compilation failed: native video reader'}
 $deliverySource = Join-Path $PSScriptRoot 'WorkBuddyDelivery.cs'
 $interop = Join-Path $stage 'KeyeAutomation.dll'
 $importer = Join-Path $stage 'ImportUIAutomation.exe'

@@ -120,48 +120,6 @@ internal sealed class StudioWindow : Form
         MinimumSize = new Size(Math.Max(480, min.Width), Math.Max(320, min.Height));
     }
 
-    internal Action<int,string> PrepareConversion(string file)
-    {
-        if (file == null || !Regex.IsMatch(file, @"\.pptx?$", RegexOptions.IgnoreCase)) return null;
-        string name = Path.GetFileName(file);
-        Text = name + " · 正在转换格式 · 可页";
-        loading.Text = "";
-        loading.BringToFront();
-        var block = new Panel { BackColor = Color.White };
-        var heading = new Label { Text = "正在转换格式", Font = new Font(loading.Font, FontStyle.Bold) };
-        var filename = new Label { Text = name, AutoEllipsis = true, UseMnemonic = false };
-        var detail = new Label { Text = "正在读取原文件", ForeColor = Color.FromArgb(83,105,128) };
-        var number = new Label { TextAlign = ContentAlignment.TopRight, ForeColor = Color.FromArgb(25,76,156) };
-        var track = new Panel { BackColor = Color.FromArgb(226,237,255) };
-        var bar = new Panel { BackColor = Color.FromArgb(36,99,206), Dock = DockStyle.Left, Width = 0 };
-        track.Controls.Add(bar);
-        block.Font = new Font("Microsoft YaHei UI", 10);
-        block.Controls.AddRange(new Control[] {heading,filename,track,detail,number});
-        loading.Controls.Add(block);
-        int percent = 0;
-        Action layout = () => {
-            int line = block.Font.Height;
-            int width = Math.Max(1, Math.Min(24*line, loading.ClientSize.Width - 2*line));
-            block.SetBounds((loading.Width-width)/2, (loading.Height-7*line)/2, width, 7*line);
-            heading.SetBounds(0,0,width,2*line);
-            filename.SetBounds(0,2*line,width,2*line);
-            track.SetBounds(0,4*line,width,Math.Max(5,line/3));
-            detail.SetBounds(0,5*line,Math.Max(1,width-3*line),2*line);
-            number.SetBounds(width-3*line,5*line,3*line,2*line);
-            bar.Width = width*percent/100;
-        };
-        loading.Resize += delegate { layout(); };
-        layout();
-        return (value, stage) => {
-            if (IsDisposed || loading.IsDisposed) return;
-            percent = Math.Max(0, Math.Min(100,value));
-            number.Text = percent + "%";
-            detail.Text = stage;
-            bar.Width = track.Width*percent/100;
-            if (percent == 100) heading.Text = "正在打开幻灯片";
-        };
-    }
-
     private void EscapePlayer(object sender, KeyEventArgs e)
     {
         if (e.KeyCode != Keys.Escape || e.Modifiers != Keys.None || IsDisposed) return;
@@ -255,6 +213,8 @@ internal sealed class StudioWindow : Form
         address.Query = (player ? (editor == null ? "" : "editor&") : "desktop&") +
             (player ? "capture&" : "") +
             "deck=" + Uri.EscapeDataString(deck ?? "") + "&slide=" + Uri.EscapeDataString(slide ?? "");
+        if (!player && !String.IsNullOrEmpty(backend.PendingImport))
+            address.Query = address.Query.TrimStart('?') + "&import=" + Uri.EscapeDataString(backend.PendingImport);
         core.Navigate(address.Uri.AbsoluteUri);
     }
 
@@ -459,14 +419,18 @@ internal sealed class StudioWindow : Form
                 } catch (Exception) {
                     error = "无法读取本机文件路径";
                 }
-                string grant = null;
-                if (error == null && paths.Length == 1 && Regex.IsMatch(paths[0], @"\.html(ppt)?$", RegexOptions.IgnoreCase)) {
+                string[] grants = null;
+                if (error == null) {
                     var utf8 = System.Text.Encoding.UTF8;
-                    using (var hmac = new System.Security.Cryptography.HMACSHA256(utf8.GetBytes(backend.SaveSecret)))
-                        grant = BitConverter.ToString(hmac.ComputeHash(utf8.GetBytes("open-file\0" + paths[0]))).Replace("-", "").ToLowerInvariant();
+                    using (var hmac = new System.Security.Cryptography.HMACSHA256(utf8.GetBytes(backend.SaveSecret))) {
+                        grants = paths.Select(path => Regex.IsMatch(path, @"\.(html(ppt)?|pptx?)$", RegexOptions.IgnoreCase)
+                            ? BitConverter.ToString(hmac.ComputeHash(utf8.GetBytes("open-file\0" + path))).Replace("-", "").ToLowerInvariant()
+                            : null).ToArray();
+                    }
                 }
+                string grant = grants != null && grants.Length == 1 ? grants[0] : null;
                 web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {
-                    type="file-paths", id=pathsRequest.Groups[1].Value, paths, error, grant
+                    type="file-paths", id=pathsRequest.Groups[1].Value, paths, error, grant, grants
                 }));
                 return;
             }

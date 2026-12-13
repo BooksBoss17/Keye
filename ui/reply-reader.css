@@ -1,0 +1,113 @@
+/* Keep the delivery status separate from the editor's activity indicator. */
+#chatDelivery[hidden] { display:none; }
+#chatDelivery {
+  display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;
+  margin:0 8px 0 auto;max-width:46%;height:25px;padding:1px 9px;
+  background:#f2f6fc;color:#395674;border:1px solid #d9e3f0;border-radius:7px;
+  font-size:12px;line-height:1.4;
+}
+#chatDelivery span { white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0; }
+#chatDelivery::before { content:"";width:7px;height:7px;background:currentColor;border-radius:50%;flex:none; }
+#chatDelivery[data-tone=on] { color:#09694d;background:#e8f8f0;border-color:#c0e7d4; }
+#chatDelivery[data-tone=attention] { color:#925207;background:#fff6e3;border-color:#f1d7a1; }
+#chatDelivery:not([hidden]) + #queueButton { margin-left:0;flex:none; }
+#chatDelivery:hover,.history button:hover { background:#e5eeff;color:#174eac; }
+#sessionSheet .receipt-card {
+  padding:12px 14px;border:1px solid #cfdef8;border-radius:9px;width:100%;
+  background:#f4f8ff;overflow-wrap:anywhere;min-width:0;
+}
+#sessionSheet .receipt-card strong { font-size:14px;color:#184996; }
+#sessionSheet .receipt-card p { margin:5px 0 0;line-height:1.5; }
+#sessionSheet .receipt-card button {margin-top:10px;margin-right:6px;}
+.history .reader-prompt,.history .reader-preview {
+  overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  word-break:normal;overflow-wrap:anywhere;line-height:1.48;white-space:pre-line;
+}
+.history .reader-preview { color:#3d5674;font-size:13px;cursor:pointer; }
+.history .read-reply,.history .copy-claim {
+  font-size:12px;line-height:1.4;color:#1856b9;padding:3px 2px;
+  margin-top:3px;border-radius:4px;min-height:22px;white-space:normal;
+}
+.history .copy-claim { display:block;border:1px solid #c9dbf5;padding-inline:6px; }
+.history .needs-receiver { display:block;margin-top:3px;color:#925207; }
+#replyReader {
+  box-sizing:border-box; padding:0; width:min(860px,calc(100vw - 44px)); max-width:none;
+  height:min(880px,calc(100dvh - 80px)); max-height:none;
+  border:1px solid #d3e1f5;border-radius:17px;overflow:hidden;
+  color:#162c49;background:#fff;box-shadow:0 24px 90px #10284936;
+}
+#replyReader[open] {display:flex;flex-direction:column;}
+#replyReader::backdrop {background:#0c203f66;}
+#replyReader header,#replyReader footer {
+  display:flex;gap:12px;align-items:center;flex:none;min-width:0;
+  padding:16px 24px;border-bottom:1px solid #e1e9f4;
+}
+#replyReader header>div {flex:1;min-width:0;}
+#replyReader h2 {margin:0;font-size:19px;font-weight:700;}
+#readerMeta {margin-top:3px;font-size:13px;color:#4d6a90;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+#replyReader #readerClose {width:36px;height:36px;padding:0;flex:none;font-size:26px;border-radius:9px;color:#34577e;}
+#replyReader button:not(.primary):hover {background:#eaf1fd;}
+#readerBody {
+  flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;outline-offset:-2px;
+  font-size:var(--reader-font,18px);line-height:1.74;user-select:text;cursor:text;
+}
+.reader-page {max-width:42em;margin:auto;padding:clamp(18px,4vw,44px);overflow-wrap:anywhere;}
+#readerQuestion {
+  white-space:pre-wrap;font-size:.92em;padding:.75em 1em;
+  background:#f2f6fd;border-left:3px solid #477dda;border-radius:3px 9px 9px 3px;
+  margin:0 0 1.45em;color:#304f77;
+}
+#readerText {user-select:text;font-size:inherit;line-height:inherit;}
+#readerText :is(p,ul,ol,blockquote,pre,.reader-equation) {margin:0 0 .95em;line-height:inherit;}
+#readerText p,#readerText :is(ol,ul,li) {font-size:inherit;color:inherit;}
+#readerText :is(ol,ul) {padding-left:1.6em;}
+#readerText li+li {margin-top:.35em;}
+#readerText h3 {font-size:1.18em;line-height:1.45;margin:1.1em 0 .5em;}
+#readerText strong {font-weight:700;color:#123665;}
+#readerText blockquote {padding-left:1em;border-left:3px solid #c8d8ed;color:#385476;}
+#readerText>:first-child {margin-top:0;}
+#readerText code {font: .93em/1.55 Consolas,monospace;border-radius:4px;padding:2px 4px;background:#eef3fa;}
+#readerText pre:not(.reader-original) {padding:14px 18px;border-radius:10px;overflow:auto;background:#f2f6fb;}
+#readerText pre code {padding:0;background:none;}
+#readerText .reader-original {font:inherit;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;}
+#readerText .reader-equation {overflow:auto;padding:7px 0;text-align:center;}
+#readerText math {max-width:100%;font-size:1.12em;}
+#replyReader footer {padding-block:12px;border:0;border-top:1px solid #e1e9f4;gap:7px;}
+#replyReader footer button {font-size:14px;padding:7px 12px;min-height:32px;white-space:nowrap;}
+#readerNote {flex:1;color:#13674f;font-size:13px;text-align:right;min-width:0;}
+.reader-fonts {display:flex;align-items:center;border-radius:8px;border:1px solid #d4e0f2;overflow:hidden;}
+.reader-fonts output {font-size:14px;min-width:27px;text-align:center;font-variant-numeric:tabular-nums;}
+#replyReader button:focus-visible {outline:2px solid #2763ca;outline-offset:-2px;}
+@container desk (width < 565px) {
+  #chatDelivery {margin:0 3px 0 auto;padding:0 5px;gap:3px;font-size:11px;}
+  #chatDelivery::before {display:none;}
+  #chatDelivery span {display:none;}
+  #chatDelivery::after {content:attr(data-short);white-space:nowrap;}
+}
+@container desk (width < 370px) {
+  #chatDelivery {display:none;}
+  .composer-actions #connectAgent[data-delivery] {font-size:0;}
+  .composer-actions #connectAgent[data-delivery]::after {content:attr(data-delivery);font-size:11px;}
+  .history .reader-preview {font-size:12px;}
+  .history .read-reply,.history .copy-claim {padding-inline:0;font-size:11px;}
+}
+@media(max-width:600px),(max-height:450px) {
+  #replyReader {height:100dvh;width:100vw;border:0;border-radius:0;}
+  #replyReader header {padding:8px 14px;gap:6px;}
+  #replyReader footer {padding:8px 10px;gap:4px;}
+  #replyReader footer button {font-size:12px;padding:5px 7px;}
+  #readerNote {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;}
+  #replyReader h2 {font-size:16px;}
+  .reader-page {padding:15px;}
+}
+
+.reader-heading {display:flex;align-items:center;justify-content:space-between;gap:4px;}
+.reader-heading small {min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;}
+.history .reader-heading button {flex:none;margin:0;line-height:1.25;padding-block:1px;}
+.history .reader-preview:hover {color:var(--keye-accent-ink);}
+#sessionSheet > h3,#sessionSheet > p {margin:3px 0;}
+#sessionSheet .receipt-card .needs-receiver {display:none;}
+@container conversation (width < 430px) {
+  .reader-heading {flex-wrap:wrap;gap:1px;}
+  .reader-heading small {max-width:100%;}
+}

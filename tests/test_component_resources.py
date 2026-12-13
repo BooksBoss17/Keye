@@ -308,3 +308,4 @@ class OfflineResources(unittest.TestCase):
             process_one(self.store,self.key,pending,"http://localhost","fixture","")
         self.assertEqual(self.count(),1)
         self.assertIn(resources.FILES["echarts"]["asset"],self.store.portable(self.key)["assets"])
+

@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/player.css" />
     <link rel="stylesheet" href="/home.css" />
     <link rel="stylesheet" href="/file-changes.css" />
+    <link rel="stylesheet" href="/imports.css" />
     <link rel="stylesheet" href="/settings-screen.css" />
   </head>
   <body>
@@ -57,8 +58,9 @@
         <button id="openFile" title="打开文件（Ctrl+O），也可拖入主页。PPT、PPTX 会自动转换。">
           <svg aria-hidden="true"><use href="#folder" /></svg>打开文件
         </button>
-        <button id="convertPpt" title="仅转换文件，完成后留在主页">PPT 转 HTMLPPT</button>
-        <input id="convertInput" type="file" accept=".ppt,.pptx" hidden />
+        <button id="convertPpt" aria-haspopup="dialog" aria-controls="importMenu" title="批量导入和查看转换进度">
+          PPT 转 HTMLPPT<span class="import-badge" hidden></span>
+        </button>
       </div>
       <nav aria-label="幻灯片导航">
         <button id="recent" aria-current="page">
@@ -121,7 +123,7 @@
         <label><input type="checkbox" id="selectAll"> 全选当前列表</label>
         <span id="selectedCount" aria-live="polite"></span>
         <button id="batchHide">隐藏显示</button>
-        <button id="batchDelete" class="danger">删除文件</button>
+        <button id="batchDelete" class="danger">删除</button>
       </div>
       <div id="notice" role="status"></div>
       <div id="items"></div>
@@ -156,7 +158,7 @@
       <button role="menuitem" data-action="rename">重命名</button>
       <button role="menuitem" data-action="folder">打开文件目录位置</button>
       <button role="menuitem" data-action="visibility">隐藏显示</button>
-      <button role="menuitem" data-action="delete" class="danger">删除文件</button>
+      <button role="menuitem" data-action="delete" class="danger">从库中移除</button>
     </div>
     <dialog id="librarySettings" class="prefs">
       <section data-page="library" data-title="幻灯片库" data-scope="本机主页">
@@ -167,8 +169,45 @@
         </div>
         <p class="prefs-note">可在主页切换排序，下次打开会沿用上次的选择。</p>
         <p id="layoutStatus" role="status"></p>
+        <h3>PPT 转换</h3>
+        <div class="prefs-card">
+          <label class="prefs-row" for="pptEngine">转换引擎
+            <select id="pptEngine" aria-describedby="pptEngineNote" disabled>
+              <option value="native">可页原生（默认）</option>
+              <option value="wps">WPS 兼容</option>
+            </select>
+          </label>
+        </div>
+        <p class="prefs-note" id="pptEngineNote">直接读取 PPT 和 PPTX，无需安装办公软件。</p>
+        <div id="pptLocalVideoRow" hidden>
+          <div class="prefs-card">
+            <label class="prefs-row" for="pptLocalVideo">
+              <span>补入同目录视频</span>
+              <input type="checkbox" id="pptLocalVideo" aria-describedby="pptLocalVideoInfo" disabled />
+            </label>
+          </div>
+          <p id="pptLocalVideoInfo" class="prefs-note">原稿只链接了视频时，将原稿旁的同名视频嵌入幻灯片。仅对可信文件开启，请在分享前核对。</p>
+        </div>
+        <fieldset id="pptModes" aria-label="转换处理方式" aria-describedby="pptModeHelp" disabled>
+          <label class="ppt-auto">
+            <input type="radio" name="pptMode" value="auto" aria-labelledby="pptAutoLabel" aria-describedby="pptAutoNote" />
+            <span><strong id="pptAutoLabel">自动</strong><small>默认</small></span>
+            <span id="pptAutoNote">根据电脑负载调整同时转换的文件数。每份文稿逐页处理。</span>
+          </label>
+          <label>
+            <input type="radio" name="pptMode" value="serial" aria-labelledby="pptSerialLabel" aria-describedby="pptSerialNote" />
+            <span><strong id="pptSerialLabel">串行</strong></span>
+            <span id="pptSerialNote">一次一份，逐页转换，适合内存较小的电脑。</span>
+          </label>
+          <label>
+            <input type="radio" name="pptMode" value="parallel" aria-labelledby="pptParallelLabel" aria-describedby="pptParallelNote" />
+            <span><strong id="pptParallelLabel">并行</strong></span>
+            <span id="pptParallelNote">一次一份，同时转换相邻两页，需要更多内存。</span>
+          </label>
+        </fieldset>
+        <p id="pptModeHelp" class="prefs-note">切换后从下一份开始生效。已有工作稿会保留，重新转换可选「仅转换文件」。</p>
+        <p id="pptModeStatus" role="status"></p>
         <div id="conversionSettings" hidden>
-          <h3>PPT 转换</h3>
           <div class="prefs-card conversion-folder">
             <div class="prefs-row">
               <span>默认保存位置</span>
@@ -208,7 +247,7 @@
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.10.1">
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.17.0">
         <div class="product-intro">
           <img src="/studio-mark.png" width="66" height="66" alt="" />
           <div>
@@ -239,7 +278,7 @@
           </section>
           <section>
             <h3><span aria-hidden="true">↓</span>向下兼容 PPT</h3>
-            <p>可页调用本机 WPS 演示，将 PPT、PPTX 转为 HTMLPPT，尽量保留排版、动画和页面切换。部分特殊效果会用相近效果替代。</p>
+            <p>可页默认直接将 PPT、PPTX 转为 HTMLPPT，无需安装办公软件。特殊对象可能保留为预览，部分效果会用相近效果替代。已安装 WPS 演示时，也可在幻灯片库设置中选择兼容转换。</p>
           </section>
         </div>
         <h3>把 PPT 报表变成交互演示</h3>
@@ -261,7 +300,10 @@
       <form id="manageForm">
         <h2 id="manageTitle"></h2>
         <label id="renameField">幻灯片名称<input id="renameText" maxlength="160" autocomplete="off" /></label>
-        <p id="deleteInfo"></p>
+        <div id="deleteInfo" hidden>
+          <p id="deleteSummary"></p>
+          <ul id="deleteFiles" aria-label="文件处理明细"></ul>
+        </div>
         <div class="dialog-actions">
           <button type="button" id="cancelManage">取消</button>
           <button class="confirm" id="confirmManage" type="submit"></button>
@@ -281,27 +323,24 @@
     <dialog id="create">
       <form method="dialog" id="createForm">
         <h2>新建幻灯片</h2>
-        <label
-          >幻灯片名称<input
-            id="newName"
-            required
-            maxlength="160"
-            autocomplete="off"
-        /></label>
-        <div id="creationConnection"></div>
+        <div class="create-fields">
+          <label>幻灯片名称<input id="newName" required maxlength="160" autocomplete="off" /></label>
+          <div id="creationConnection"></div>
+        </div>
         <div class="dialog-actions">
           <button type="button" id="cancelNew">取消</button
           ><button class="confirm" type="submit">创建</button>
         </div>
       </form>
     </dialog>
-    <input id="file" type="file" accept=".ppt,.pptx,.htmlppt,.html" hidden />
+    <input id="file" type="file" accept=".ppt,.pptx,.htmlppt,.html" multiple hidden />
     <div id="dropHint" hidden>
-      <strong>松开即可打开</strong>
+      <strong>松开即可打开或批量导入</strong>
       <span>PPT、PPTX 将自动转换为 HTMLPPT</span>
       <span>HTML、HTMLPPT 可直接打开</span>
     </div>
     <script src="/workspace.js"></script>
+    <script src="/imports.js"></script>
     <script src="/resource-gallery.js"></script>
     <script src="/settings-screen.js"></script>
     <script src="/model-profiles.js"></script>

@@ -170,13 +170,9 @@ main {
 .statement { overflow-wrap: anywhere; }
 .statement .term { white-space: nowrap; }
 .statement h2 { text-wrap: balance; }
-.prefs-main:has(> .statement:not([hidden])) {
-  padding-block: 0 12px;
-  scroll-padding-top: 72px;
-}
+.prefs-main:has(> .statement:not([hidden])) { padding-bottom: 12px; }
 .prefs .statement .prefs-page-heading {
-  position: sticky; top: 0; z-index: 1; background: var(--keye-mist);
-  margin: 0; padding: 20px 20px 12px 0;
+  margin-bottom: 0; padding-block: 20px 12px;
 }
 .statement p { line-height: 1.6; font-size: 14px; margin: 4px 0; color: var(--keye-text); }
 .statement code { font: .95em Consolas,monospace; color: var(--keye-accent-ink); }
@@ -217,7 +213,7 @@ main {
   .source-address input { flex-basis: 100%; }
 }
 @media (max-width: 510px) {
-  .prefs .statement .prefs-page-heading { padding: 12px 25px 10px 0; gap: 5px; }
+  .prefs .statement .prefs-page-heading { padding-block: 12px 10px; gap: 5px; }
   .prefs .statement .prefs-page-heading h2 { font-size: 16px; }
   .product-intro { display: block; padding: 10px; }
   .product-intro img { width: 42px; height: 42px; float: left; margin: 0 8px 4px 0; }
@@ -338,7 +334,24 @@ h1 {
 .card[aria-checked="true"] .preview { outline: 2px solid var(--keye-accent); outline-offset: -2px; }
 .danger, #deckMenu button.danger, .dialog-actions button.danger { color: var(--keye-danger); }
 .dialog-actions button.danger { background: var(--keye-danger-bg); border-color: var(--keye-danger-line); }
-#deleteInfo { max-height: 40vh; overflow: auto; white-space: pre-line; }
+#manage:has(#deleteInfo:not([hidden])) { width:min(490px,92vw); max-height:calc(100dvh - 20px); overflow:auto; }
+#deleteInfo { overflow-wrap:anywhere; line-height:1.6; }
+#deleteSummary { margin:0 0 14px; color:var(--keye-text); }
+#deleteFiles { margin:0; padding:0; list-style:none; max-height:min(37dvh,310px); overflow:auto; }
+#deleteFiles li {
+  display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 10px; align-items:start;
+  padding:10px 4px 10px 0; border-top:1px solid var(--keye-line);
+}
+#deleteFiles span { padding:2px 7px; border-radius:5px; font-size:12px; font-weight:600; }
+#deleteFiles .keep { background:var(--keye-tint); color:var(--keye-accent-ink); }
+#deleteFiles .recycle { background:var(--keye-danger-bg); color:var(--keye-danger); }
+#deleteFiles small { grid-column:1/-1; color:var(--keye-muted); font-size:12px; user-select:text; }
+@media (max-height:420px) {
+  #manage:has(#deleteInfo:not([hidden])) { padding:12px 16px; }
+  #manage h2, #deleteSummary { margin:0 0 6px; }
+  #manage .dialog-actions { margin-top:8px; }
+  #deleteFiles { max-height:30dvh; }
+}
 @container library (width < 805px) {
   .toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:9px; padding-bottom:12px; }
   .toolbar .search { width:auto; min-width:0; max-width:none; }
@@ -512,7 +525,21 @@ dialog input {
   gap: 8px;
   margin-top: 20px;
 }
-#createForm > label { margin-bottom:14px; }
+#create[open] { display:flex; flex-direction:column; max-height:calc(100dvh - 20px); overflow:hidden; }
+#createForm { display:flex; flex-direction:column; min-height:0; }
+#createForm h2, #createForm .dialog-actions { flex:none; }
+#createForm h2 { margin-top:0; }
+.create-fields {
+  min-height:0; overflow:auto; overscroll-behavior:contain; padding:6px; margin:-6px;
+  scroll-padding-block:6px;
+}
+.create-fields > label { margin-bottom:14px; }
+@media (max-height:420px) {
+  #create { padding:12px 16px; }
+  #createForm h2 { font-size:18px; margin-bottom:10px; }
+  .create-fields > label { margin-bottom:8px; }
+  #createForm .dialog-actions { margin-top:10px; }
+}
 .dialog-actions .confirm {
   background: var(--keye-accent);
   border-color: var(--keye-accent);
@@ -547,7 +574,6 @@ dialog input {
 #deckMenu button:focus-visible, .segments button:focus-visible { outline:2px solid var(--keye-focus); outline-offset:-2px; }
 #deckMenu [data-action="delete"]:hover { background:var(--keye-danger-bg); }
 #deckMenu [data-action="delete"] { color: var(--keye-danger); border-top: 1px solid var(--keye-line); }
-#deleteInfo { max-width: 28em; overflow-wrap: anywhere; }
 @media (min-width: 1800px) {
   #items {
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -648,6 +674,39 @@ dialog input {
 }
 #dropHint strong { color:var(--keye-accent-ink); font-size:22px; margin-bottom:5px; }
 #dropHint[hidden] { display: none; }
+#pptEngine { max-width:100%; }
+#pptLocalVideo { width:17px; height:17px; flex:0 0 auto; accent-color:var(--keye-accent); cursor:pointer; }
+#pptModes {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(max(200px,42%),100%),1fr));
+  gap:10px;
+  min-width:0;
+  padding:0;
+  margin:0;
+  border:0;
+}
+#pptModes .ppt-auto { grid-column:1/-1; }
+#pptModes label {
+  display:grid;
+  grid-template-columns:16px minmax(0,1fr);
+  grid-template-rows:auto 1fr;
+  gap:4px 9px;
+  padding:11px 13px;
+  background:var(--keye-paper);
+  color:var(--keye-ink);
+  border:1px solid var(--keye-line);
+  border-radius:8px;
+  cursor:pointer;
+}
+#pptModes:not(:disabled) label:hover { border-color:var(--keye-field-line); background:var(--keye-hover); }
+#pptModes label:has(:checked) { border-color:var(--keye-accent); background:var(--keye-tint); }
+#pptModes label:has(:checked) strong { color:var(--keye-accent-ink); }
+#pptModes:disabled label { cursor:wait; }
+#pptModes input { width:16px; height:16px; margin:2px 0; padding:0; accent-color:var(--keye-accent); }
+#pptModes strong { font-size:14px; line-height:20px; font-weight:650; }
+#pptModes small { margin-left:8px; font-size:12px; color:var(--keye-muted); }
+#pptModes label > span:last-child { grid-column:2; color:var(--keye-muted); font-size:13px; line-height:1.5; }
+#pptModeStatus { color:var(--keye-danger); }
 #conversionPath { overflow-wrap:anywhere; user-select:text; color:var(--keye-muted); font-size:13px; line-height:1.6; }
 .conversion-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 0 14px; }
 #conversionStatus { margin:0; overflow-wrap:anywhere; }

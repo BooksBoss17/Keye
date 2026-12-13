@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("可页")]
 [assembly: System.Reflection.AssemblyProduct("可页")]
 [assembly: System.Reflection.AssemblyCompany("项目作者（GitHub 账号）：BooksBoss17")]
-[assembly: System.Reflection.AssemblyFileVersion("1.10.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.17.0.0")]
 
 internal static class Program
 {
@@ -49,16 +49,16 @@ internal static class Program
                 CoreWebView2Environment.GetAvailableBrowserVersionString(null);
                 try { RetryPendingAgentSetup(); }
                 catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
-                if (args.Length > 1) throw new ArgumentException("每次可打开一份幻灯片。");
-                string file = args.Length > 0 ? Path.GetFullPath(args[0]) : null;
-                if (file != null && !File.Exists(file)) throw new FileNotFoundException("找不到选定幻灯片。", file);
+                string[] files = Array.ConvertAll(args, Path.GetFullPath);
+                if (files.Length == 1 && !File.Exists(files[0]))
+                    throw new FileNotFoundException("找不到选定幻灯片。", files[0]);
                 Directory.CreateDirectory(scratch);
                 string home = Environment.GetEnvironmentVariable("CLASSPAGE_STUDIO_HOME");
                 if (String.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ClasspageStudio");
                 using (var window = new StudioWindow(backend, false, null)) {
                     window.Shown += async delegate {
                         try {
-                            await backend.Start(home, file, window.PrepareConversion(file));
+                            await backend.Start(home, files);
                             if (window.IsDisposed) return;
                             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(scratch,"webview"));
                             if (!window.IsDisposed) await window.LoadPage(env, backend.Deck, null);

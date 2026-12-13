@@ -222,6 +222,7 @@ function updateBatchBar() {
   get("selectAll").checked = visible.length > 0 && selected.size === visible.length;
   get("selectAll").indeterminate = selected.size > 0 && selected.size < visible.length;
   get("batchHide").disabled = get("batchDelete").disabled = !selected.size || busy;
+  get("batchDelete").textContent = selected.size ? deletionLabel(selection()) : "删除";
   get("batchHide").textContent = section === "concealed" ? "恢复显示" : "隐藏显示";
 }
 get("batch").onclick = () => { batch = !batch; selected.clear(); render(); };
@@ -264,6 +265,7 @@ function showMenu(item, anchor, x, y) {
   if (busy || batch) return;
   menu.querySelector('[data-action="pin"]').textContent = item.pin_order ? "取消置顶" : "置顶";
   menu.querySelector('[data-action="visibility"]').textContent = item.hidden ? "恢复显示" : "隐藏显示";
+  menu.querySelector('[data-action="delete"]').textContent = deletionLabel([item]);
   menuTarget = {item, anchor};
   menu.hidden = false;
   menu.style.left = Math.max(0, Math.min(x, innerWidth - menu.offsetWidth)) + "px";
@@ -357,33 +359,57 @@ get("saveForLocation").onclick = () => {
   a.click();
   if (!window.chrome?.webview) get("notice").textContent = "请从浏览器下载列表打开文件所在位置。";
 };
+function deletionLabel(entries) {
+  return entries.some(item => item.recycle_digest) ? "删除生成文件" : "从库中移除";
+}
+function describeDeletion(entries) {
+  const count = entries.filter(item => item.recycle_digest).length;
+  get("deleteSummary").textContent = "将从库中移除 " + entries.length + " 份幻灯片及其编辑记录。" +
+    (count ? "其中 " + count + " 份由可页生成的文件将移入系统回收站。PPT 和 PPTX 原件会保留。"
+           : "不会删除磁盘上的文件。");
+  // Put the files at risk above preserved originals, even in a short window.
+  const ordered = entries.slice().sort((a,b) => Number(!!b.recycle_digest) - Number(!!a.recycle_digest));
+  get("deleteFiles").replaceChildren(...ordered.map(item => {
+    const row = node("li");
+    const label = item.recycle_digest ? "移入回收站" : item.source_path ? "保留原文件" : "仅移除记录";
+    row.append(node("span", label, item.recycle_digest ? "recycle" : "keep"), node("strong", item.title));
+    if (item.source_path) row.append(node("small", item.source_path));
+    return row;
+  }));
+}
 function showManage(action, entries) {
   if (!entries.length) return;
   const item = entries[0];
   dialogTarget = {entries, action};
   const rename = action === "rename";
-  get("manageTitle").textContent = rename ? "重命名幻灯片" : "删除文件";
+  get("manageTitle").textContent = rename ? "重命名幻灯片" : deletionLabel(entries);
   get("renameField").hidden = !rename;
   get("renameText").value = item.title;
   get("deleteInfo").hidden = rename;
-  get("deleteInfo").textContent = "删除所选 " + entries.length + " 份幻灯片及其库内编辑记录？"
-    + (entries.some(i => i.source_path) ? "以下关联原文件将移入系统回收站。" : "")
-    + "\n" + entries.map(i => "「" + i.title + "」 " + (i.source_path || "仅库内副本")).join("\n");
-  get("confirmManage").textContent = rename ? "保存" : "删除文件";
+  if (!rename) describeDeletion(entries);
+  get("confirmManage").textContent = rename ? "保存" : deletionLabel(entries);
   get("confirmManage").classList.toggle("danger", !rename);
   manage.showModal();
   if (rename) { get("renameText").focus(); get("renameText").select(); }
-  else get("cancelManage").focus();
+  else {
+    get("deleteFiles").scrollTop = 0;
+    get("cancelManage").focus();
+  }
 }
 const selection = () => visible.filter(item => selected.has(item.id));
 get("batchDelete").onclick = () => showManage("delete", selection());
 get("batchHide").onclick = () => applySelection(section === "concealed" ? "show" : "hide", selection());
 function applySelection(action, entries) {
   return runHomeAction(async () => {
-    await api("/api/home/manage", {action, items:entries.map(item=>({id:item.id, base:item.revision, source_path:item.source_path}))});
+    const result = await api("/api/home/manage", {action, items:entries.map(item=>({
+      id:item.id, base:item.revision, source_path:item.source_path, recycle_digest:item.recycle_digest
+    }))});
     selected.clear();
     await loadHome();
-    get("notice").textContent = ({hide:"已隐藏",show:"已恢复显示",delete:"已删除"})[action] + " " + entries.length + " 份幻灯片";
+    get("notice").textContent = action === "delete"
+      ? "已从库中移除 " + result.removed + " 份幻灯片。" + (result.recycled
+        ? result.recycled + " 份生成文件已移入回收站。" : "未删除磁盘文件。")
+      : (action === "hide" ? "已隐藏" : "已恢复显示") + " " + entries.length + " 份幻灯片";
   });
 }
 get("cancelManage").onclick = () => manage.close();
@@ -478,49 +504,16 @@ get("createForm").onsubmit = (e) => {
 };
 get("openFile").onclick = () => get("file").click();
 const nativeConversion = !!window.chrome?.webview && new URLSearchParams(location.search).has("desktop");
-get("convertPpt").onclick = () => get("convertInput").click();
-get("convertInput").onchange = async e => {
-  const input=e.target, file=input.files[0];
-  input.value="";
-  if (!file || busy) return;
-  setBusy(true);
-  get("notice").textContent="正在转换 "+file.name+"…";
-  try {
-    const result=await convertWithProgress("/api/convert-ppt",file,
-      nativeConversion ? {"X-Keye-Conversion-File":"1"} : {});
-    const notice=get("notice");
-    if (result.file) {
-      notice.textContent="已转换并保存到 "+result.file;
-    } else {
-      const link=document.createElement("a");
-      link.href="/api/export/"+result.id+"?converted=1&title="+encodeURIComponent(file.name.replace(/\.pptx?$/i,""));
-      link.download=file.name.replace(/\.pptx?$/i,".htmlppt");
-      link.click();
-      notice.textContent="已转换，可保存 HTMLPPT。";
-    }
-    if(result.report?.length){
-      const details=document.createElement("details"),summary=document.createElement("summary");
-      summary.textContent="转换说明（"+result.report.length+"）";details.append(summary);
-      for(const note of result.report){const line=document.createElement("p");line.textContent=note;details.append(line);}
-      notice.append(details);
-    }
-  } catch(error){report(error);}
-  finally {setBusy(false);}
-};
-// Both the picker and a drop use the same accepted extensions, progress and working copy.
-const homeFile = get("file");
-const homeFormats = homeFile.accept.split(",").map(ext => ext.trim().toLowerCase()).filter(Boolean);
-function openHomeFile(file) {
-  if (!file || busy) return;
-  const lowerName = file.name.toLowerCase();
-  if (!homeFormats.some(ext => lowerName.endsWith(ext)))
-    return report(Error("支持打开 PPT、PPTX、HTMLPPT 和 HTML 文件。"));
-  openDocument(() => openWorkspaceFile(file));
+function openHomeFiles(files) {
+  if (!files.length || busy) return;
+  if (files.length === 1 && /\.html(ppt)?$/i.test(files[0].name))
+    return openDocument(() => openHtmlFile(files[0]));
+  KeyeImports.add(files, "open", files.length === 1);
 }
-homeFile.onchange = () => {
-  const file = homeFile.files[0];
-  homeFile.value = "";
-  openHomeFile(file);
+get("file").onchange = e => {
+  const files = Array.from(e.target.files);
+  e.target.value = "";
+  openHomeFiles(files);
 };
 const isFileDrag = event => event.dataTransfer?.types.includes("Files");
 const dropAvailable = () => !busy && !document.querySelector("dialog[open]");
@@ -557,10 +550,8 @@ document.addEventListener("drop", event => {
   if (!isFileDrag(event)) return;
   event.preventDefault();
   if (!dropAvailable()) return;
-  const {files, items} = event.dataTransfer;
-  if (files.length !== 1 || Array.from(items || []).some(item => item.webkitGetAsEntry?.()?.isDirectory))
-    return report(Error("请一次拖入一份文件，不支持文件夹。"));
-  openHomeFile(files[0]);
+  const files = KeyeImports.dropped(event.dataTransfer);
+  if (files) openHomeFiles(files);
 });
 window.addEventListener("dragend", clearDropHint);
 window.addEventListener("blur", clearDropHint);
@@ -585,10 +576,13 @@ if (
   new URLSearchParams(location.search).has("desktop") &&
   window.chrome?.webview
 ) {
-  window.chrome.webview.addEventListener("message", ({ data }) => {
+  window.chrome.webview.addEventListener("message", async ({ data }) => {
     if (data?.type === "file-located") get("notice").textContent = data.error || "已定位导出文件：" + data.path;
-    if (data === "flush")
-      window.chrome.webview.postMessage(busy ? "save-failed" : "saved");
+    if (data === "flush") {
+      window.chrome.webview.postMessage("exit-responding");
+      const mayClose = !busy && await KeyeImports.canExit();
+      window.chrome.webview.postMessage(mayClose ? "saved" : "close-cancelled");
+    }
   });
 }
 addEventListener("pageshow", (e) => {
@@ -755,6 +749,74 @@ if (nativeConversion) {
   get("openConversionFolder").onclick = () => updateFolder("show");
   get("resetConversionFolder").onclick = () => updateFolder("reset", "已恢复默认保存位置");
 }
+const pptModes = get("pptModes");
+const pptEngine = get("pptEngine");
+let engineWrite = null, savedEngine = "native", savedLocalVideo=false;
+const pptLocalVideo=get("pptLocalVideo");
+function showPptEngine(value) {
+  const wps=value === "wps";
+  savedEngine=pptEngine.value=wps?"wps":"native";
+  get("pptLocalVideoRow").hidden=wps || !nativeConversion;
+  get("pptEngineNote").textContent=wps
+    ?"使用本机 WPS 演示还原外观，需要安装并启用演示组件。"
+    :"直接读取 PPT 和 PPTX，无需安装办公软件。";
+  get("pptAutoNote").textContent=wps
+    ?"使用 WPS 时按串行处理，每次只转换一份文稿。"
+    :"根据电脑负载调整同时转换的文件数。每份文稿逐页处理。";
+  get("pptSerialNote").textContent=wps?"逐层处理，更省内存。":"一次一份，逐页转换，适合内存较小的电脑。";
+  get("pptParallelNote").textContent=wps?"导出下一层时处理上一层，需要更多内存。":"一次一份，同时转换相邻两页，需要更多内存。";
+}
+pptLocalVideo.onchange=pptEngine.onchange=async event=>{
+  if(engineWrite)return;
+  const ticket=settingsRead;
+  get("pptModeStatus").textContent="";
+  pptLocalVideo.disabled=pptEngine.disabled=true;
+  try{
+    const changes=event.target===pptEngine?{pptEngine:pptEngine.value}:{pptLocalVideo:pptLocalVideo.checked};
+    engineWrite=api("/api/home/preferences",changes);
+    const prefs=await engineWrite;
+    if(ticket===settingsRead){
+      savedLocalVideo=pptLocalVideo.checked=prefs.pptLocalVideo===true;
+      showPptEngine(prefs.pptEngine);
+    }
+  }catch(error){
+    if(ticket===settingsRead){
+      showPptEngine(savedEngine);
+      pptLocalVideo.checked=savedLocalVideo;
+      get("pptModeStatus").textContent="未能保存转换设置。"+error.message;
+    }
+  }finally{
+    engineWrite=null;
+    if(ticket===settingsRead)pptLocalVideo.disabled=pptEngine.disabled=false;
+  }
+};
+let pptModeWrite = null, savedPptMode = "auto";
+function showPptMode(value) {
+  savedPptMode = ["auto", "serial", "parallel"].includes(value) ? value : "serial";
+  for (const input of pptModes.elements) input.checked = input.value === savedPptMode;
+}
+pptModes.onchange = async event => {
+  const input = event.target;
+  if (!input.checked || pptModeWrite) return;
+  const hadFocus = document.activeElement === input;
+  const ticket = settingsRead;
+  get("pptModeStatus").textContent = "";
+  pptModes.disabled = true;
+  try {
+    pptModeWrite = api("/api/home/preferences", {pptMode:input.value});
+    showPptMode((await pptModeWrite).pptMode);
+  } catch (error) {
+    showPptMode(savedPptMode);
+    get("pptModeStatus").textContent = "未能保存转换方式。" + error.message;
+  } finally {
+    pptModeWrite = null;
+    if (ticket === settingsRead) {
+      pptModes.disabled = false;
+      if (hadFocus && get("librarySettings").open && document.activeElement === document.body)
+        pptModes.querySelector(":checked").focus({preventScroll:true});
+    }
+  }
+};
 const homePreferences=SettingsScreen.create(get("librarySettings"),"主页设置",async key=>{
   const ticket=++settingsRead;
   stopConnectionRefresh();
@@ -768,10 +830,20 @@ const homePreferences=SettingsScreen.create(get("librarySettings"),"主页设置
     if (nativeConversion) updateFolder();
     get("sortSummary").textContent=get("sort").querySelector("[aria-pressed=true]")?.textContent || "";
     get("layoutStatus").textContent="";get("homeLayout").disabled=true;
+    get("pptModeStatus").textContent = "";
+    pptModes.disabled = true;
+    pptLocalVideo.disabled = pptEngine.disabled = true;
     try{
+      if (engineWrite) await engineWrite.catch(() => {});
+      if (pptModeWrite) await pptModeWrite.catch(() => {});
       const prefs=await api("/api/home/preferences",{});
       if(ticket!==settingsRead)return;
       get("homeLayout").value=prefs.list?"list":"grid";get("homeLayout").disabled=false;
+      savedLocalVideo=pptLocalVideo.checked=prefs.pptLocalVideo===true;
+      showPptEngine(prefs.pptEngine);
+      pptLocalVideo.disabled=pptEngine.disabled=false;
+      showPptMode(prefs.pptMode);
+      pptModes.disabled = false;
     }catch(e){if(ticket===settingsRead)get("layoutStatus").textContent=e.message;}
   }else if(key==="cache"){
     get("cacheStatus").textContent="正在读取…";get("cacheFiles").replaceChildren();get("cacheTotal").textContent="—";
@@ -795,4 +867,9 @@ workspaceLogin().then(async () => {
   changeView(layout.list);
   items = home;
   changeSort(sortChosen ? sort : preference.sort);
+  KeyeImports.start({
+    open: id => openDocument(() => ({id})),
+    refresh: loadHome,
+    notice: message => { get("notice").textContent = message; },
+  });
 }).catch(report);

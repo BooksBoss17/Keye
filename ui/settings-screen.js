@@ -32,9 +32,9 @@ const SettingsScreen = (() => {
       tab.append(svg,document.createTextNode(pane.dataset.navLabel || label));nav.append(tab);
       const head=el("div","prefs-page-heading");head.append(el("h2","",label));
       if(pane.dataset.scope)head.append(el("span","prefs-scope",pane.dataset.scope));
-      pane.prepend(head);main.append(pane);return {key,tab,pane};
+      pane.prepend(head);main.append(pane);return {key,tab,pane,head};
     });
-    dialog.replaceChildren(sidebar,main,close);dialog.setAttribute("aria-label",title);
+    dialog.replaceChildren(sidebar,main);dialog.setAttribute("aria-label",title);
     const library = dialog.querySelector(".resource-browser");
     const gallery = library && KeyeResourceGallery.create(library);
     if (gallery) dialog.addEventListener("close", gallery.stop);
@@ -42,6 +42,8 @@ const SettingsScreen = (() => {
       for(const entry of entries){
         const active=entry.key===key;
         entry.tab.tabIndex=active?0:-1;entry.tab.setAttribute("aria-selected",String(active));entry.pane.hidden=!active;
+        // Keep the single close button inside the scrollport, out of the scrollbar gutter.
+        if (active) entry.head.append(close);
       }
       if (key==="resources") gallery?.browse();
       else gallery?.stop();
@@ -114,6 +116,20 @@ const SettingsScreen = (() => {
       </div>
       <p class="prefs-note" id="holdEnterHint">开启后，短按回车松开即发送，按住满 0.7 秒取消发送并保留草稿。Ctrl+Enter 换行。</p>
       <p class="prefs-note" id="selectionHint">附带图层可帮助 Agent 或模型定位修改对象。以上设置适用于本机所有幻灯片。</p>
+      <h3>Agent 编辑</h3>
+      <div class="prefs-card">
+        <label class="prefs-row">显示 Agent 编辑过程
+          <input id="prefShowAgentEdits" name="showAgentEdits" type="checkbox" checked disabled aria-describedby="agentVisualHint" />
+        </label>
+        <label class="prefs-row">允许打断 Agent 编辑
+          <input id="prefAllowAgentInterrupt" name="allowAgentInterrupt" type="checkbox" checked disabled aria-describedby="agentCancelHint" />
+        </label>
+        <label class="prefs-row">自动跟随 Agent 切页
+          <input id="prefFollowAgentEdits" name="followAgentEdits" type="checkbox" disabled aria-describedby="agentVisualHint" />
+        </label>
+      </div>
+      <p class="prefs-note" id="agentVisualHint">显示编辑目标与蓝色呼吸光。开启跟随后会切到正在编辑的页面，手动切页或编辑时暂停跟随。</p>
+      <p class="prefs-note" id="agentCancelHint">打断会保留已写入的修改。可页先拦截旧任务的写入，再请求客户端停止对应回合。如果无法核实，请在客户端停止后回到可页确认。关闭过程显示后仍可打断。</p>
       <p role="status"></p>`;
     const inputs = [...root.querySelectorAll("input")];
     const status = root.querySelector('[role="status"]');

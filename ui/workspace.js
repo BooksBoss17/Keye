@@ -120,59 +120,8 @@ function originalFilePaths(files, withGrant = false) {
   });
 }
 
-async function convertWithProgress(url, file, headers = {}) {
-  const dialog = document.createElement("dialog");
-  dialog.className = "ppt-progress";
-  dialog.setAttribute("aria-label", "正在转换格式");
-  dialog.innerHTML = '<h2>正在转换格式</h2><div class="ppt-filename"></div>' +
-    '<progress aria-label="转换进度" max="100"></progress>' +
-    '<div class="ppt-status"><span role="status">正在读取原文件</span><strong></strong></div>';
-  dialog.querySelector(".ppt-filename").textContent = file.name;
-  dialog.oncancel = e => e.preventDefault();
-  document.body.append(dialog);
-  dialog.showModal();
-  const meter = dialog.querySelector("progress");
-  const status = dialog.querySelector("[role=status]");
-  const percent = dialog.querySelector("strong");
-  try {
-    const response = await fetch(url, {
-      method: "POST", body: file,
-      headers: { ...headers, "X-Filename": encodeURIComponent(file.name), "X-Keye-Progress": "1" },
-    });
-    if (!response.headers.get("Content-Type")?.includes("application/x-ndjson")) {
-      const result = await response.json();
-      if (!response.ok) throw Error(result.error || response.statusText);
-      return result;
-    }
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let pending = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) throw Error("转换连接中断，请重新打开文件");
-      const records = (pending + value).split("\n");
-      pending = records.pop();
-      for (const line of records) {
-        const row = JSON.parse(line);
-        if (row.error) throw Error(row.error);
-        if (row.id) {
-          meter.value = 100;
-          percent.textContent = "100%";
-          status.textContent = url === "/api/convert-ppt" ? (row.file ? "已保存文件" : "准备保存文件") : "正在打开编辑器";
-          return row;
-        }
-        meter.value = row.progress;
-        percent.textContent = row.progress + "%";
-        status.textContent = row.detail;
-      }
-    }
-  } finally {
-    dialog.close();
-    dialog.remove();
-  }
-}
-
 // UI open reuses a working copy. Explicit programmatic imports can still create a new deck.
-async function openWorkspaceFile(file) {
+async function openHtmlFile(file) {
   const headers = { "X-Studio-Open": "1" };
   if (window.chrome?.webview?.postMessageWithAdditionalObjects && new URLSearchParams(location.search).has("desktop")) {
     // Older desktop hosts can still import when the path bridge is unavailable.
@@ -186,7 +135,7 @@ async function openWorkspaceFile(file) {
       { name: file.name, html: await file.text() },
       { headers },
     );
-  return convertWithProgress("/api/import-ppt", file, headers);
+  throw Error("请选择 HTML 或 HTMLPPT 文件。");
 }
 
 // Only the trusted desktop bridge may update a local Agent profile.

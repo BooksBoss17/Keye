@@ -107,12 +107,14 @@ def ordered(container, field):
 
 def asset_ids(deck):
     ids = set(libraries.references(deck))
+    for face in deck.get("pptFonts",[]):
+        ids.add(face["asset"])
     for slide in deck["slides"].values():
         ids.update(slide[k] for k in ("reference", "backdrop", "webPage") if slide.get(k))
         ids.update(
             obj[k]
             for obj in slide["elements"].values()
-            for k in ("asset", "poster")
+            for k in ("asset", "poster", "pptOriginalMedia")
             if obj.get(k)
         )
     return ids
@@ -129,6 +131,12 @@ def validate(deck):
     check(
         color(deck["theme"]["accent"]) and color(deck["theme"]["paper"]), "主题颜色无效"
     )
+    fonts=deck.get("pptFonts",[])
+    check(isinstance(fonts,list) and len(fonts)<=24 and all(
+        isinstance(f,dict) and string(f.get("family"),128) and f["family"].strip()
+        and type(f.get("bold")) is bool and type(f.get("italic")) is bool
+        and isinstance(f.get("asset"),str) and ASSET.fullmatch(f["asset"]) for f in fonts),
+        "内嵌字体记录无效")
     slides = ordered(deck, "slides")
     check(0 < len(slides) <= 2000, "幻灯片需要 1–2000 页")
     boards = deck.get("boards", [])
@@ -141,7 +149,7 @@ def validate(deck):
             check(all(number(board[k],1,100000) for k in ("width","height")), "黑板尺寸无效")
         strokes = ordered(board, "elements")
         check(all(isinstance(o, dict) and o.get("type") == "ink" and
-                  not any(k in o for k in ("asset", "html", "pptText", "original", "poster"))
+                  not any(k in o for k in ("asset", "html", "pptText", "original", "poster", "pptOriginalMedia"))
                   for o in strokes.values()), "黑板只能包含笔迹")
         # Reuse the slide ink checks, without putting boards into the presentation order.
         board_pages.append(dict(board, title="", notes="", background="#ffffff", transition="none", steps=[]))

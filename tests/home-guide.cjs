@@ -133,7 +133,7 @@ async function again(){
   await action(guide,'copy','复制副本');
   assert.equal(await p.locator('.pinned-mark').count(),1);
   assert((await titles()).includes(guide+' - 副本'));
-  await action(guide,'delete','删除文件');
+  await action(guide,'delete','从库中移除');
   await p.click("#confirmManage");
   await p.waitForFunction(()=>!document.querySelector('#newDeck').disabled);
   assert(!(await titles()).includes(guide));

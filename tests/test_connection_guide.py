@@ -113,10 +113,10 @@ class ManagedRegistrationTests(unittest.TestCase):
         home=patch.object(Path,"home",return_value=self.home)
         home.start();self.addCleanup(home.stop)
 
-    def registration(self,root,host,remove=False,upgrade=False,track=True):
+    def registration(self,root,host,remove=False,upgrade=False,track=True,extended=False):
         spec=setup.launch_spec(host,str(root/"runtime/python.exe"))
         with patch.object(setup,"APP",root),patch.object(setup,"SPEC",spec):
-            setup.configure(host,remove,upgrade=upgrade,track=track,delivery=not upgrade)
+            setup.configure(host,remove,upgrade=upgrade,track=track,delivery=not upgrade,extended=extended)
             return setup.inspect_host(host)
 
     def test_managed_move_and_disconnect(self):
@@ -184,6 +184,28 @@ class ManagedRegistrationTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(),original)
         self.assertFalse(receipt.exists())
 
+    def test_codex_timeout_only_on_explicit_connect_and_reversible(self):
+        path,_,receipt=setup.profile("codex")
+        original=b'\xef\xbb\xbfmodel = "local"\r\n[mcp_servers.lab]\r\ncommand="other"\r\n'
+        path.write_bytes(original)
+        self.registration(self.new,"codex")
+        previous=path.read_bytes(),receipt.read_bytes()
+        self.registration(self.new,"codex",upgrade=True)
+        self.assertEqual(previous,(path.read_bytes(),receipt.read_bytes()))
+        self.assertNotIn(b"tool_timeout_sec",path.read_bytes())
+        self.assertEqual(self.registration(self.new,"codex",extended=True)["state"],"managed")
+        changed=path.read_bytes(),receipt.read_bytes()
+        servers=setup.tomllib.loads(path.read_text("utf-8-sig"))["mcp_servers"]
+        self.assertEqual(servers["lab"],{"command":"other"})
+        self.assertEqual(servers["classpage"]["tool_timeout_sec"],660)
+        self.assertEqual(json.loads(receipt.read_bytes())["key"],json.loads(previous[1])["key"])
+        for operation in ({"upgrade":True},{"extended":True}):
+            self.registration(self.new,"codex",**operation)
+            self.assertEqual(changed,(path.read_bytes(),receipt.read_bytes()))
+        self.registration(self.new,"codex",True)
+        self.assertEqual(path.read_bytes(),original)
+        self.assertFalse(receipt.exists())
+
     def test_codex_format_variations_preserve_neighbors(self):
         before='[features]\nplugins = false\n'
         after='# keep the following table\n[projects."a.b"]\ntrust_level="trusted"\n'
@@ -209,6 +231,8 @@ class ManagedRegistrationTests(unittest.TestCase):
         original=setup.codex("",False,setup.launch_spec("codex",str(self.new/"runtime/python.exe")))
         path.write_text(original,"utf8")
         self.assertEqual(self.registration(self.new,"codex")["state"],"external")
+        self.assertEqual(self.registration(self.new,"codex",extended=True)["state"],"external")
+        self.assertEqual(path.read_text("utf8"),original)
         self.registration(self.new,"codex",True)
         self.assertFalse(receipt.exists())
         self.assertEqual(path.read_text("utf8"),original)
