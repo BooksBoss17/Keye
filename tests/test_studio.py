@@ -121,12 +121,18 @@ class StoreTests(unittest.TestCase):
         for name in ["a.htmlppt","b.htmlppt"]:
             path = Path(self.tmp.name) / name
             key = save_working_file(self.db,self.key,0,path)["id"]
-            entries.append({"id":key,"base":0,"source_path":str(path)})
-            paths.append(path)
+            # Submit the same confirmed fields as the home page. TEMP can be
+            # an 8.3 alias even when the saved file has a long canonical path.
+            row = next(item for item in self.db.home_items() if item["id"] == key)
+            self.assertEqual(Path(row["source_path"]), path.resolve(strict=True))
+            self.assertTrue(row["recycle_digest"])
+            entries.append({"id":key, "base":row["revision"], "source_path":row["source_path"],
+                            "recycle_digest":row["recycle_digest"]})
+            paths.append(Path(row["source_path"]))
         original = paths[1].read_bytes()
         paths[1].write_text("changed",encoding="utf8")
         with patch("recycle.recycle_file") as recycle:
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "生成文件已变化"):
                 self.db.manage_items("delete",entries)
             recycle.assert_not_called()
         paths[1].write_bytes(original)
