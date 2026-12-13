@@ -184,7 +184,11 @@ internal sealed class StudioWindow : Form
             if (!player && Allowed(core.Source,false))
                 core.PostWebMessageAsString("open-file-changes");
         };
+#if KEYE_PREVIEW
+        core.DocumentTitleChanged += (s,e) => { if (core.DocumentTitle.Length > 0) Text = "【思考强度测试版】" + core.DocumentTitle; };
+#else
         core.DocumentTitleChanged += (s,e) => { if (core.DocumentTitle.Length > 0) Text = core.DocumentTitle; };
+#endif
         core.NavigationCompleted += (s,e) => {
             if (!e.IsSuccess) {
                 if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) {

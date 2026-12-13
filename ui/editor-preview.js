@@ -164,6 +164,34 @@ const EditorPreview = (() => {
     }
     return false;
   }
+  function updateBox(op,x,y){
+    const start=boxDrag;
+    const clamp=(v,max)=>Math.min(max,Math.max(0,v));
+    const [x1,x2]=[start.x,x].map(v=>clamp(v,S.deck.width));
+    const [y1,y2]=[start.y,y].map(v=>clamp(v,S.deck.height));
+    const bounds=[Math.min(x1,x2),Math.min(y1,y2),Math.abs(x2-x1),Math.abs(y2-y1)];
+    const moved=Math.max(bounds[2],bounds[3])*scale>=4;
+    start.mark?.remove();
+    if(op==="move"){
+      if(moved && !start.mark && start.area)choose([]);
+      start.mark=moved ? marquee(bounds) : null;
+    }else{
+      boxDrag=null;
+      if(op==="end" && moved){suppressContext();finishBoxSelection(bounds,start.area);}
+    }
+  }
+  // When a drag crosses the sandbox boundary Chromium can retarget the
+  // remaining events to the outer document, even with capture in the frame.
+  function outside(e){
+    if(!boxDrag?.area || e.pointerId!==boxDrag.pointer)return;
+    const [x,y]=coord(e);
+    if(e.type==="pointermove" && (e.buttons & boxDrag.buttons)){
+      if(!$("canvas").hasPointerCapture(e.pointerId))$("canvas").setPointerCapture(e.pointerId);
+      updateBox("move",x,y);
+    }else updateBox(e.type==="pointerup"?"end":"cancel",x,y);
+  }
+  for(const type of ["pointermove","pointerup","pointercancel"])window.addEventListener(type,outside,true);
+  window.addEventListener("blur",()=>{if(boxDrag?.area){boxDrag.mark?.remove();boxDrag=null;}});
   // Sandboxed frames cannot bubble pointer events into the editor. Accept only a frame
   // currently mounted on this canvas, and derive its object ID here in the parent.
   window.addEventListener("message",event=>{
@@ -201,25 +229,25 @@ const EditorPreview = (() => {
     const x=o.x+o.w/2+dx*Math.cos(rad)-dy*Math.sin(rad);
     const y=o.y+o.h/2+dx*Math.sin(rad)+dy*Math.cos(rad);
     if(m.op==="select"){menu.hidePopover();if(!selected.includes(id))choose([id]);}
-    if(m.op==="start" && selectionButton==="right"){boxDrag={frame,x,y};}
+    if(m.op==="area-left" || m.op==="area-right"){
+      if(m.op!=="area-"+selectionButton || drag || document.querySelector("dialog[open]"))return;
+      menu.hidePopover();
+      boxDrag?.mark?.remove();
+      boxDrag={frame,x,y,area:true,pointer:m.pointer,buttons:selectionButton==="right"?2:1};
+    }else if(m.op==="start" && selectionButton==="right"){boxDrag={frame,x,y};}
     if(boxDrag?.frame===frame && ["move","end","cancel"].includes(m.op)){
-      const start=boxDrag,bounds=[Math.min(x,start.x),Math.min(y,start.y),Math.abs(x-start.x),Math.abs(y-start.y)];
-      if(m.op!=="cancel" && Math.max(bounds[2],bounds[3])*scale>=4){
-        start.mark?.remove();start.mark=marquee(bounds);
-      }
-      if(m.op!=="move"){
-        boxDrag=null;start.mark?.remove();
-        if(m.op==="end" && start.mark){suppressContext();finishBoxSelection(bounds);}
-      }
+      updateBox(m.op,x,y);
     }
     if(m.op==="menu" && performance.now()>=ignoreUntil){
       const r=canvas.getBoundingClientRect();present(id,r.left+x*scale,r.top+y*scale,m.hasControls===true);
     }
   });
   document.addEventListener("pointerdown",e=>{
+    if(boxDrag?.area){boxDrag.mark?.remove();boxDrag=null;}
     if(playing && !menu.contains(e.target))stop();
   },true);
   document.addEventListener("keydown",e=>{
+    if(e.key==="Escape" && boxDrag){boxDrag.mark?.remove();boxDrag=null;}
     if(e.key==="Escape" && playing){menu.hidePopover();stop();e.preventDefault();}
   });
   return {mount,reset,setLive,context,suppressContext,positionGrips};

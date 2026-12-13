@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "runtime": "@deepseek-ai/dsh@0.3.0-rc.1",
+  "node": "24.22.3",
+  "binaries": [
+    {
+      "file": "node-v24.22.3-win-x64.exe",
+      "url": "https://nodejs.org/dist/v24.22.3/win-x64/node.exe",
+      "archive_sha256": "86fc4785327db5f5c7558dc6156c543b433c313e813a222e088086222ab4afa6",
+      "member": "",
+      "path": "node.exe",
+      "sha256": "86fc4785327db5f5c7558dc6156c543b433c313e813a222e088086222ab4afa6"
+    },
+    {
+      "file": "koffi-win32-x64-3.1.1.tgz",
+      "url": "https://registry.npmjs.org/@koromix/koffi-win32-x64/-/koffi-win32-x64-3.1.1.tgz",
+      "archive_sha256": "b0be9b6a916b9f5de5b97fb5de844efe1121f7ed44cafb481a1479c7c90aec9b",
+      "member": "package/win32_x64/koffi.node",
+      "path": "node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node",
+      "sha256": "eb0587c804bb76262968bf83028528da4dc2d4322f558845cce205c709e2ba20"
+    },
+    {
+      "file": "node-addon-require-builtin-win32-x64-msvc-0.1.10.tgz",
+      "url": "https://registry.npmjs.org/node-addon-require-builtin-win32-x64-msvc/-/node-addon-require-builtin-win32-x64-msvc-0.1.10.tgz",
+      "archive_sha256": "8e57cd25749f2eef14e2226c4bb8d3b7fc3979c0808e205fe15744366e61b308",
+      "member": "package/prebuilt/win32-x64-msvc-napi-v9.node",
+      "path": "node_modules/node-addon-require-builtin-win32-x64-msvc/prebuilt/win32-x64-msvc-napi-v9.node",
+      "sha256": "35e49e14dfa91c8df20ec67b3547998d449060d0807fa300971fbf3565d75e96"
+    }
+  ],
+  "files": 1722,
+  "resources": "dsh-acp-runtime.zip",
+  "resources_sha256": "13ee14c0f2691f5495f0da7a0103ecf52e054fb165d127543d6c715744086d5c"
+}

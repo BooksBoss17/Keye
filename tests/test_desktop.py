@@ -9,6 +9,16 @@ from urllib.parse import urlsplit
 
 
 class DesktopLifetime(unittest.TestCase):
+    def test_about_uses_the_installer_version(self):
+        import re
+        source = Path(__file__).resolve().parents[1]
+        setup = (source / "desktop/setup/studio.iss").read_text("utf-8-sig")
+        version = re.search(r"^AppVersion=([0-9.]+)$", setup, re.M).group(1)
+        about = (source / "ui/home.html").read_text("utf-8-sig")
+        self.assertIn(f'data-scope="版本 {version}"', about)
+        self.assertIn(f'AssemblyFileVersion("{version}.0")',
+                      (source / "desktop/Program.cs").read_text("utf-8-sig"))
+
     def test_desktop_pipe_owns_service_and_preserves_existing_session(self):
         studio = (Path(__file__).resolve().parents[1]) / "studio.py"
         with tempfile.TemporaryDirectory() as temp:

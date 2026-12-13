@@ -204,7 +204,8 @@ def submit(store, data, profile=""):
                 base = revision
             text = data["message"]
             ctx = data["context"]
-            check(isinstance(ctx, dict) and "apiProfile" not in ctx, "无效的发送上下文")
+            check(isinstance(ctx, dict) and "apiProfile" not in ctx and "profileRevision" not in ctx and "nativeResult" not in ctx, "无效的发送上下文")
+            check(profile or "apiEffort" not in ctx, "请先连接 API 模型")
             if channel.startswith("session:"):
                 result = session_link.send_locked(db, store, deck, room, channel[8:], uid(), text, base, ctx,
                                                   deferred=deferred)
@@ -214,6 +215,14 @@ def submit(store, data, profile=""):
                                message=text, base=base, context=dict(ctx))
                 if profile:
                     command["context"]["apiProfile"] = profile
+                    model=db.execute("SELECT revision,model,endpoint,options FROM model_profiles WHERE id=?",(profile,)).fetchone()
+                    if model:
+                        import reasoning
+                        config=reasoning.normalize(dict(endpoint=model["endpoint"],model=model["model"],**json.loads(model["options"])))
+                        command["context"]["profileRevision"]=model["revision"]
+                        command["context"]["apiEffort"]=reasoning.validate(config,ctx.get("apiEffort",config["effort"]))
+                    else:
+                        check("apiEffort" not in ctx,"API 配置已删除")
                 else:
                     command["dockRoom"] = room
                 result = store.transact(deck, command, connection=db, deferred=deferred)

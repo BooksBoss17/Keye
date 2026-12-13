@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("可页")]
 [assembly: System.Reflection.AssemblyProduct("可页")]
 [assembly: System.Reflection.AssemblyCompany("项目作者（GitHub 账号）：BooksBoss17")]
-[assembly: System.Reflection.AssemblyFileVersion("1.17.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.18.3.0")]
 
 internal static class Program
 {
@@ -29,13 +29,21 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+#if KEYE_PREVIEW
+        string baseFolder=Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        Environment.SetEnvironmentVariable("CLASSPAGE_STUDIO_HOME",Path.Combine(baseFolder,"KeyeEffortPreview"));
+#endif
         if(args.Length==2 && args[0]=="--guide"){
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             try{ConnectionGuide.ShowFor(args[1]);}catch(Exception ex){Alert(ex.Message);}
             return;
         }
+#if KEYE_PREVIEW
+        using (var running = new System.Threading.Mutex(false, "Keye.EffortPreview.Editor"))
+#else
         using (var running = new System.Threading.Mutex(false, "Keye.Desktop.Editor"))
+#endif
             Run(args);
     }
 
@@ -47,8 +55,10 @@ internal static class Program
         using (var backend = new Backend()) {
             try {
                 CoreWebView2Environment.GetAvailableBrowserVersionString(null);
+#if !KEYE_PREVIEW
                 try { RetryPendingAgentSetup(); }
                 catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
+#endif
                 string[] files = Array.ConvertAll(args, Path.GetFullPath);
                 if (files.Length == 1 && !File.Exists(files[0]))
                     throw new FileNotFoundException("找不到选定幻灯片。", files[0]);

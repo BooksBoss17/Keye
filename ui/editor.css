@@ -838,6 +838,23 @@ button:focus-visible {
 #conversation[hidden], #notesPane[hidden] { display: none; }
 .composer { display: grid; grid-template-columns:minmax(0,1fr); grid-template-rows: auto minmax(27px,1fr) auto; gap: 5px; padding: 7px 14px; min-height: 0; min-width: 0; }
 #feedbackContext { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; line-height: 1.25; }
+#effortPicker[hidden] {display:none;}
+#effortPicker {display:flex;align-items:center;gap:5px;margin-left:auto;min-width:0;flex:none;color:var(--keye-muted);font-size:12px;white-space:nowrap;}
+#messageEffort {background:white;color:var(--keye-accent-ink);font-size:12px;height:25px;border:1px solid var(--keye-field-line);
+  border-radius:6px;max-width:132px;min-width:68px;padding:0 5px;text-overflow:ellipsis;}
+@container conversation (width < 640px) {
+  #effortPicker span {display:none;}
+  #messageEffort {max-width:105px;padding-inline:2px;}
+}
+@container conversation (width < 460px) {
+  .feedback-scope:has(#effortPicker:not([hidden])) #feedbackContext {display:none;}
+  #messageEffort {max-width:78px;font-size:11px;}
+}
+@container conversation (width < 330px) {
+  #messageEffort {max-width:65px;min-width:45px;}
+  .feedback-scope:has(#effortPicker:not([hidden])) #authoringScope {--active:55px;--slot:23px}
+}
+@container conversation (height < 108px) {#messageEffort {height:21px;}}
 .feedback-scope { display: flex; align-items: center; gap: 8px; min-width: 0; }
 #authoringScope {
   --slot: 26px;

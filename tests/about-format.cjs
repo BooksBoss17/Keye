@@ -15,6 +15,7 @@ async function check(p) {
   p.setDefaultTimeout(6500);
   p.on("pageerror", e => report.errors.push(e.message));
   await p.waitForSelector("#openStatement");
+  assert.equal(await p.locator("#openStatement").innerText(), "关于可页");
   const dialog = p.locator("#librarySettings");
   const main = dialog.locator(".prefs-main");
   const kb = p.keyboard;
@@ -47,7 +48,18 @@ async function check(p) {
     await p.click("#openStatement"); await selected("about");
     if(pic) await snap("about-"+width);
     await measure("about");
-    const about=await p.locator('[data-page=about]').innerText();
+    const pane=dialog.locator('[data-page=about]');
+    assert.deepEqual(await pane.locator("h3").allTextContents(), [
+      "使用内置 Agent 或连接外部客户端","与 Agent 协同创作","把静态内容变成可交互的演示"
+    ]);
+    const about=await pane.innerText();
+    assert(about.includes("可页内置 Agent 以 DeepSeek Harness 核心及其部分插件为原型。"));
+    assert(!/原生\s*Agent/i.test(about));
+    for (const phrase of ["内置 Agent 的幻灯片创作与演示软件","生成整份幻灯片","同时编辑","当前页",
+        "点选元素","框出区域","画笔","黑板","GitHub 账号"]) assert(about.includes(phrase), phrase);
+    assert(!about.includes("只修改这一处"));
+    const license=pane.locator(".about-license");
+    assert.equal(await license.evaluate(n=>n.open),false);
     for(const keyword of [version,"Agent","HTMLPPT","Claude Code","Codex","DeepSeek Harness","WorkBuddy",
       "三维模型","图表","信任","AGPL-3.0-only","BooksBoss17"]) assert(about.includes(keyword),keyword);
     assert.equal(await p.locator("#sourceAddress").inputValue(),await p.locator("#githubProject").getAttribute("href"));
@@ -55,6 +67,27 @@ async function check(p) {
       const buttons = await p.locator("#copySource").boundingBox(), box = await main.boundingBox();
       assert(buttons.y + buttons.height <= box.y + box.height);
     }
+    await license.locator("summary").click();
+    await license.locator("p").first().waitFor({state:"visible"});
+    assert.match(await license.innerText(),/第三方组件和素材沿用各自的许可/);
+    if (full) await snap("license-"+width);
+    await license.locator("summary").click();
+    await p.click("#trySales");
+    await selected("format");
+    assert.equal(await active(),"exampleUnits");
+    const sample=dialog.locator("#exampleUnits");
+    await sample.evaluate(n=>n.value=120);
+    await kb.press("ArrowRight");
+    assert.equal(await p.locator("#exampleSales").innerText(),"130 件 · 6,500 元");
+    const visible=await sample.evaluate(n=>{
+      const rect=n.getBoundingClientRect(), main=n.closest(".prefs-main").getBoundingClientRect();
+      return rect.top>=main.top && rect.bottom<=main.bottom;
+    });
+    assert(visible,"sales slider in view");
+    if(full) await snap("sales-"+width);
+    await p.click("#librarySettings-tab-about");
+    await selected("about");
+    if (full) assert.equal(await main.evaluate(n=>n.scrollTop),0);
     await p.click("#copySource");
     assert.equal(await p.evaluate(()=>window.copied),"https://github.com/BooksBoss17/Keye");
     await p.evaluate(()=>window.rejectCopy=true);await p.click("#copySource");
@@ -124,5 +157,3 @@ async function check(p) {
     console.log(JSON.stringify(report));
   }
 })().catch(e => { console.error(e); process.exitCode=1; });
-
-

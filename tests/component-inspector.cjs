@@ -6,7 +6,7 @@ async function req(route,body){const r=await fetch(url.origin+route,{headers,met
 (async()=>{
  const {id}=await req('/api/create',{title:'模式选择验证'});
  const state=async()=>(await req('/api/state/'+id)).deck.slides.p1;
- const demo={type:'component',name:'场景',text:'',x:130,y:120,w:410,h:272,rotation:0,size:24,color:'#224466',fill:'transparent',align:'left',bold:false,font:'system-ui',actions:['go'],html:'<button>Try</button>'};
+ const demo={type:'component',name:'场景',text:'',x:130,y:120,w:410,h:272,rotation:0,size:24,color:'#224466',fill:'transparent',align:'left',bold:false,font:'system-ui',actions:['go'],html:'<button>Try</button><input type=checkbox aria-label=Switch>'};
  await req('/api/edit/'+id,{op:'edit',base:0,request:crypto.randomUUID(),edits:[
   {path:['slides','p1','elements','demo'],value:demo},{path:['slides','p1','order'],value:['demo']},
   {path:['slides','p1','steps'],value:[{target:'demo',effect:'component',action:'go',delay:0,duration:0,trigger:'click'}]}
@@ -41,6 +41,28 @@ async function req(route,body){const r=await fetch(url.origin+route,{headers,met
     assert.equal(await p.getByLabel("局部播放",{exact:true}).inputValue(),'full');
     await change('局部播放','','localPlayback',undefined);
    }
+   // A passive frame cannot post a selection. Hit the canvas with actual
+   // pointer input, and verify that active controls still get their clicks.
+   const layer=p.locator('#canvas .layer[data-object=demo]');
+   const live=layer.locator('iframe.component-frame');
+   await live.waitFor();
+   const rev=await p.evaluate(()=>S.revision);
+   await p.locator('#canvas').click({position:{x:15,y:15}});
+   await p.waitForFunction(()=>selected.length===0);
+   const passive=value==='step'||value==='auto';
+   assert.equal(await live.evaluate(el=>el.inert),passive);
+   if(passive){
+    const r=await live.boundingBox();
+    await p.mouse.click(r.x+r.width/2,r.y+r.height/2);
+   }else{
+    const control=p.frameLocator('#canvas .layer[data-object=demo] iframe.component-frame').getByRole('checkbox',{name:'Switch'});
+    await control.click();
+    assert(await control.isChecked());
+   }
+   await p.waitForFunction(()=>selected.length===1 && selected[0]==='demo' &&
+     document.querySelector('#canvas .layer[data-object=demo].selected'));
+   assert.equal(await p.evaluate(()=>S.revision),rev);
+   assert.equal(await mode.inputValue(),value);
    await p.locator('[data-inspector=time]').click();
    const number=await p.locator('.step-number').first().textContent();
    assert.equal(number,['auto','interactive'].includes(value)?'跳过':'1');

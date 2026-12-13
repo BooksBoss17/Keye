@@ -97,7 +97,7 @@ async function call(route, body) {
     assert.equal(await p.locator(".panel").isVisible(), false);
     await p.keyboard.press("Escape");
     assert.equal(await p.locator(".rail").isVisible(), true);
-    async function move(dest, alt) {
+    async function move(dest, snapping, lateAlt = false) {
       await p.waitForFunction(() => {
         const canvas = document.querySelector("#canvas");
         const holder = document.querySelector("#holder");
@@ -113,23 +113,29 @@ async function call(route, body) {
       const tx = c.x + (dest + 40) * sx;
       await p.mouse.move(cx, cy);
       await p.mouse.down();
-      if (alt) await p.keyboard.down("Alt");
+      if (lateAlt) await p.keyboard.down("Alt");
       await p.mouse.move(tx, cy, { steps: 8 });
-      if (!alt) await p.locator(".guide-x").waitFor();
+      if (snapping) await p.locator(".guide-x").waitFor();
       else await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const shown = await p.locator(".guide-x").isVisible();
       await p.mouse.up();
-      if (alt) await p.keyboard.up("Alt");
+      if (lateAlt) await p.keyboard.up("Alt");
       return shown;
     }
-    assert.equal(await move(402, false), true);
+    assert.equal(await move(402, true, true), true);
     await p.waitForFunction(
       () =>
         parseFloat(
           document.querySelector('#canvas [data-object="a"]').style.left,
         ) === 400,
     );
-    assert.equal(await move(402, true), false);
+    await p.locator("#settings").click();
+    const snap = p.locator("#prefAutoSnap");
+    assert(await snap.isChecked());
+    await snap.uncheck();
+    await p.waitForFunction(()=>workspaceOptions.autoSnap === false && !document.getElementById("prefAutoSnap").disabled);
+    await p.keyboard.press("Escape");
+    assert.equal(await move(402, false), false);
     await p.waitForFunction(
       () =>
         parseFloat(
@@ -176,7 +182,7 @@ async function call(route, body) {
     );
     assert.deepEqual(errors, []);
     console.log(
-      "PASS keyboard rail, focus/Escape, edge snapping, Alt bypass, committed drop, reduced motion, mobile width",
+      "PASS keyboard rail, focus/Escape, edge snapping, snap preference, committed drop, reduced motion, mobile width",
     );
   } finally {
     await b.close();

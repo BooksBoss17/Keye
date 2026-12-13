@@ -150,9 +150,9 @@ const StudioComponent = (() => {
     return frame;
   }
   function editorFrameEvents() {
-    let pointer=null;
+    let pointer=null, area=false;
     function tell(op,e) {
-      parent.postMessage({type:"keye-editor-component",op,x:e.clientX/innerWidth,y:e.clientY/innerHeight,
+      parent.postMessage({type:"keye-editor-component",op,pointer:e.pointerId,x:e.clientX/innerWidth,y:e.clientY/innerHeight,
         hasControls:op==="menu" && !!document.querySelector('button,input,select,textarea,[role="button"],[role="slider"]')}, "*");
     }
     // A pointer can enter a sandboxed frame without entering its parent layer.
@@ -167,16 +167,40 @@ const StudioComponent = (() => {
       if(!e.relatedTarget){lastEnter=-Infinity;tell("leave",e);}
     },true);
     addEventListener("pointerdown",e=>{
-      if(e.button===0)tell("select",e);
-      if(e.button===2){pointer=e.pointerId;document.documentElement.setPointerCapture(pointer);tell("start",e);}
+      area=e.altKey && !e.ctrlKey && !e.metaKey && (e.button===0 || e.button===2);
+      if(area){
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }else if(e.button===0)tell("select",e);
+      if(area || e.button===2){
+        pointer=e.pointerId;
+        document.documentElement.setPointerCapture(pointer);
+        tell(area ? (e.button===2 ? "area-right" : "area-left") : "start",e);
+      }
     },true);
     addEventListener("pointermove",e=>{
-      if(e.pointerId===pointer)tell("move",e);
-      else signalHover(e);
+      if(e.pointerId===pointer){
+        if(area)e.stopImmediatePropagation();
+        tell("move",e);
+      }else signalHover(e);
     },true);
-    addEventListener("pointerup",e=>{if(e.pointerId===pointer){pointer=null;tell("end",e);}},true);
-    addEventListener("pointercancel",e=>{if(e.pointerId===pointer){pointer=null;tell("cancel",e);}},true);
-    addEventListener("contextmenu",e=>{e.preventDefault();tell("menu",e);},true);
+    function finish(e){
+      if(e.pointerId!==pointer)return;
+      pointer=null;
+      if(area)e.stopImmediatePropagation();
+      tell(e.type==="pointerup"?"end":"cancel",e);
+    }
+    for(const type of ["pointerup","pointercancel","lostpointercapture"])addEventListener(type,finish,true);
+    addEventListener("keydown",e=>{
+      if(area && pointer!==null && e.key==="Escape"){
+        tell("cancel",{clientX:0,clientY:0});
+        pointer=null;
+      }
+    },true);
+    addEventListener("click",e=>{
+      if(area && e.detail){e.preventDefault();e.stopImmediatePropagation();}
+    },true);
+    addEventListener("contextmenu",e=>{e.preventDefault();if(!area || !e.button)tell("menu",e);},true);
   }
   // This function is serialised into the sandbox. Explicit state only: never
   // scrape inputs, HTML or the storage of a live page.

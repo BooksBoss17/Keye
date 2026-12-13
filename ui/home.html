@@ -147,7 +147,7 @@
         <button id="browseAll">浏览全部幻灯片</button>
       </div>
       <footer class="home-footer">
-        <button type="button" id="openStatement" aria-haspopup="dialog" aria-controls="librarySettings">软件声明</button>
+        <button type="button" id="openStatement" aria-haspopup="dialog" aria-controls="librarySettings">关于可页</button>
         <button type="button" id="openFormat" aria-haspopup="dialog" aria-controls="librarySettings">HTMLPPT 格式声明</button>
       </footer>
     </main>
@@ -247,21 +247,25 @@
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.17.0">
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.18.3">
         <div class="product-intro">
           <img src="/studio-mark.png" width="66" height="66" alt="" />
           <div>
-            <strong>通用型 Agent 幻灯片编辑软件</strong>
-            <p>可页内置 HTMLPPT 播放器。你可以自己编辑，也可以选中图层或框出区域，让 Agent 只修改这一处。</p>
+            <strong>内置 Agent 的幻灯片创作与演示软件</strong>
+            <p>用一句话描述需求，让 Agent 生成整份幻灯片，做好排版和动画。<span class="term">也可以</span>导入已有的 PPT 或 PPTX，和 Agent 一起修改。</p>
           </div>
         </div>
-        <h3>与 Agent 一起创作</h3>
-        <p>让 Agent 分析销售数据，用交互图表呈现趋势。介绍产品时，可以请它构建三维模型，放映时再亲手旋转模型、拆解部件。</p>
-        <h3>用一句提示词发起连接</h3>
-        <p>点「连接模型」，将提示词发给 Codex、Claude Code、WorkBuddy 或 <span class="term">DeepSeek Harness</span>。首次连接可能需要确认信任。也可在「协作与模型」中配置 API。</p>
-        <h3>可页的开源立场</h3>
-        <p>可页公开源码和格式规范。你可以在本地保存、修改和分享自己的幻灯片。</p>
-        <p>可页由 BooksBoss17 开发，自有源码采用 GNU Affero 通用公共许可证第 3 版<span class="term">（AGPL-3.0-only）</span>。你可以依照该许可使用、研究、修改和再分发源码。第三方组件和素材沿用各自的许可。</p>
+        <h3>使用内置 Agent 或连接外部客户端</h3>
+        <p>可页内置 Agent 以 DeepSeek Harness 核心及其部分插件为原型。在「协作与模型」中配置 API 即可使用。也可复制配对提示词，连接 Codex、Claude Code、WorkBuddy 或 DeepSeek Harness。首次连接可能需要确认信任。</p>
+        <h3>与 Agent 协同创作</h3>
+        <p>你和 Agent 可以同时编辑同一份幻灯片。让它统一整份文稿的风格，或只重排当前页。想改某一处，点选元素或框出区域，告诉它怎么改。</p>
+        <h3>把静态内容变成可交互的演示</h3>
+        <p>HTMLPPT 能直接运行 Agent 写的交互程序。放映时，拖动图表上的滑杆<button id="trySales" class="intro-example" type="button" aria-controls="exampleUnits">试算销售额</button>，<span class="term">旋转三维模型</span>查看产品结构。还可以用画笔圈出重点，或打开黑板讲解。</p>
+        <details class="about-license">
+          <summary>开源与许可　·　BooksBoss17（GitHub 账号）　·　AGPL-3.0-only</summary>
+          <p>可页公开源码和格式规范。你可以在本地保存、修改和分享自己的幻灯片。</p>
+          <p>可页由 BooksBoss17（GitHub 账号）开发，自有源码采用 GNU Affero 通用公共许可证第 3 版<span class="term">（AGPL-3.0-only）</span>。你可以依照该许可使用、研究、修改和再分发源码。第三方组件和素材沿用各自的许可。</p>
+        </details>
         <div class="source-address">
           <input id="sourceAddress" readonly aria-label="源码仓库地址" value="https://github.com/BooksBoss17/Keye" spellcheck="false" dir="ltr" />
           <button id="copySource" type="button" class="prefs-action">复制地址</button>

@@ -94,7 +94,20 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
 .model-manager label,.create-api label,#creationConnection label,.create-connect label {display:grid;gap:5px;font-size:13px;margin:8px 0;}
 .model-manager input:not([type=checkbox]),.model-manager select,.create-api select,#creationConnection select,.create-connect select {box-sizing:border-box;width:100%;min-width:0;border:1px solid var(--keye-field-line);background:white;color:inherit;padding:7px 9px;border-radius:6px;font:inherit;}
 .model-manager label.model-clear {display:flex;align-items:center;gap:6px;}
+.model-manager .native-options {padding:6px 12px;border:1px solid #cfdef6;background:#f4f8ff;border-radius:9px;margin:8px 0 12px;}
+.model-manager .native-options .model-note {margin:7px 0;}
 .model-manager .model-clear input {width:15px;height:15px;flex:none;margin:0;padding:0;accent-color:var(--keye-accent);}
+.model-manager .effort-box {margin:10px 0 12px;}
+.model-manager .effort-box .model-heading {min-height:26px;margin-bottom:4px;}
+.model-manager .effort-box .model-heading label {margin:0;}
+.model-manager .effort-box [data-op=levels] {color:var(--keye-accent);border:0;padding:3px 0;}
+.model-manager #effortInfo {margin:5px 0 0;font-size:12px;}
+.model-manager #editLevels {padding:10px;margin-top:7px;border:1px solid var(--keye-field-line);border-radius:9px;background:var(--keye-tint);}
+.model-manager .effort-tags,.model-manager .effort-add {display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
+.model-manager .effort-tags {margin-bottom:9px;}
+.model-manager .effort-tags button {max-width:100%;overflow-wrap:anywhere;color:var(--keye-accent-ink);font-size:13px;}
+.model-manager .effort-add input {flex:1 1 105px;}
+.model-manager .effort-alert:not(:empty) {font-size:12px;color:#9b3821;margin-top:5px;}
 .model-manager button,.create-api button {cursor:pointer;border:1px solid var(--keye-field-line);border-radius:6px;background:white;color:inherit;padding:5px 9px;}
 .model-manager header button {border:0;font-size:20px;}
 .model-manager button:disabled {opacity:.45;cursor:default;}

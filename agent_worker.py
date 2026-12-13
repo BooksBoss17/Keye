@@ -172,7 +172,7 @@ def edit_context(deck, ctx, message):
     page = deck["slides"].get(ctx["slide"])
     check(page is not None, "反馈页面已删除")
     scope = scope_of(ctx)
-    public_context = {k:v for k,v in ctx.items() if k not in {"imageAttachments","apiProfile"}}
+    public_context = {k:v for k,v in ctx.items() if k not in {"imageAttachments","apiProfile","profileRevision","apiEffort"}}
     content = {"context": public_context, "canvas": canvas(deck), "instruction": message}
     adaptive = ctx.get("adaptive", False)
     system = SYSTEM + "\n" + instructions(scope, adaptive=adaptive)
@@ -345,6 +345,9 @@ def watch(store, config=None, stop=None, deck_id=None, identity=None):
             state = store.state(deck["id"])
             for f in state["feedback"]:
                 receiver=f["context"].get("apiProfile")
+                native=config.get("engine")=="native"
+                if native and not receiver:
+                    continue
                 if receiver and (not identity or identity["id"]!=receiver):
                     continue
                 if (
@@ -355,13 +358,31 @@ def watch(store, config=None, stop=None, deck_id=None, identity=None):
                 try:
                     if not _take_pending(store, deck["id"], f["id"]):
                         continue
-                    process_one(store, deck["id"], f, config["endpoint"],config["model"],config["key"],config=config,identity=identity,stop=stop)
+                    frozen=f["context"].get("profileRevision")
+                    if frozen and (not identity or identity["revision"]!=frozen):
+                        raise Conflict("API 配置已变化，请重新发送")
+                    # The value frozen at enqueue belongs to this message, not to the worker.
+                    job_config=dict(config)
+                    if receiver and "apiEffort" in f["context"]:
+                        job_config["effort"]=model_profiles.reasoning.validate(config,f["context"]["apiEffort"])
+                    if native:
+                        from native_agent import process
+                        process(store,deck["id"],f,job_config,identity,stop)
+                    else:
+                        process_one(store, deck["id"], f, config["endpoint"],config["model"],config["key"],config=job_config,identity=identity,stop=stop)
                     failures.pop(f["id"], None)
                 except WorkerStopped:
-                    _release_pending(store, deck["id"], f["id"])
+                    if native:
+                        try:
+                            store.transact(deck["id"],dict(op="clarify",base=state["revision"],actor="agent",request=uid(),
+                                feedbackId=f["id"],reply="已断开内置 Agent，草稿未提交。需要时请重新发送。"))
+                        except Conflict:
+                            pass
+                    else:
+                        _release_pending(store, deck["id"], f["id"])
                     return
                 except (ScopeError, Conflict) as error:
-                    note = ("模型尝试修改当前页以外的内容。若需要跨页，请选择「全部幻灯片」后重新发送。"
+                    note = ("API 配置已变更，原消息未转发，请核对后重新发送。" if "配置" in str(error) else "模型尝试修改当前页以外的内容。若需要跨页，请选择「全部幻灯片」后重新发送。"
                             if isinstance(error, ScopeError) else "内容在模型处理期间已变更，请核对当前内容后重新发送。")
                     try:
                         store.transact(deck["id"], dict(op="clarify", base=state["revision"], request=uid(),
@@ -369,6 +390,16 @@ def watch(store, config=None, stop=None, deck_id=None, identity=None):
                     except Conflict:
                         pass  # Another worker has already resolved this item.
                 except Exception as exc:
+                    if native:
+                        # Never automatically replay a failed or partially completed agent run.
+                        from native_gateway import NativeError
+                        note=str(exc) if isinstance(exc,NativeError) else "内置 Agent 未能完成任务，请检查模型设置。"
+                        try:
+                            store.transact(deck["id"],dict(op="clarify",base=state["revision"],actor="agent",
+                                feedbackId=f["id"],request=uid(),reply=note+" 本次未提交文稿修改。"))
+                        except Conflict:
+                            pass
+                        continue
                     failures[f["id"]] = time.monotonic() + 60
                     note = f"模型处理失败（{type(exc).__name__}），保留待办，稍后重试。"
                     if f["reply"] != note:

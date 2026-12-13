@@ -50,6 +50,8 @@ Get-ChildItem -LiteralPath $src -File | Where-Object { $_.Extension -in '.py','.
 foreach ($name in 'ui','templates','resources','resource_manifest.json') {Copy-Item -LiteralPath (Join-Path $src $name) -Destination $app -Recurse}
 Copy-Item -LiteralPath (Join-Path $src 'codex_wake.cjs') -Destination $app
 Copy-Item -LiteralPath (Join-Path $src 'dsh_wake.cjs') -Destination $app
+& python -B -X utf8 (Join-Path $PSScriptRoot 'setup/native_runtime.py') $stage $cache
+if ($LASTEXITCODE) {throw 'Native agent dependency verification failed'}
 # The installed manuals are siblings. Keep the source tree's relative links
 # in development only and ship all of the referenced offline help files.
 $utf8 = [Text.UTF8Encoding]::new($false)

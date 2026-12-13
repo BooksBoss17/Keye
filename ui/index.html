@@ -273,7 +273,7 @@
               <span>右键<span>框选</span></span>
             </button>
           </div>
-          <button id="areaTool" type="button" aria-pressed="false" aria-label="划区识别" title="按住左键划出区域，供 Agent 定位修改">
+          <button id="areaTool" type="button" aria-pressed="false" aria-label="划区识别" title="点击切换划区识别，或按住 Alt + 鼠标左键拖动，临时划区">
             <span>划区<span>识别</span></span>
           </button>
           <i></i>
@@ -437,6 +437,9 @@
                   </label>
                 </div>
                 <span id="feedbackContext" class="minor"></span>
+                <label id="effortPicker" hidden>
+                  <span>思考强度</span><select id="messageEffort" aria-label="思考强度"></select>
+                </label>
               </div>
               <textarea
                 id="message"
@@ -520,7 +523,11 @@
     <dialog id="editorSettings" class="prefs">
       <section data-page="canvas" data-title="画布与布局" data-scope="所有幻灯片文件">
         <h3>画布显示</h3>
-        <div class="prefs-card"><label class="prefs-row">显示画布网格<input id="prefGrid" type="checkbox" /></label></div>
+        <div class="prefs-card">
+          <label class="prefs-row">显示画布网格<input id="prefGrid" type="checkbox" /></label>
+          <label class="prefs-row">自动吸附<input id="prefAutoSnap" type="checkbox" checked aria-describedby="snapHint" /></label>
+        </div>
+        <p class="prefs-note" id="snapHint">拖动对象靠近页面或其他对象的边缘、中心时，显示参考线并自动对齐。关闭后可自由移动。</p>
         <h3>面板布局</h3>
         <div class="prefs-card"><div class="prefs-row"><span>左右侧栏及底栏</span><button class="prefs-action" id="resetEditorLayout">恢复默认布局</button></div></div>
         <p class="prefs-note">默认布局会恢复两侧宽度和底栏高度，并展开底栏。</p>

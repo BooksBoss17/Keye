@@ -28,6 +28,12 @@ for name in ("GUIDE.md", "README.md", "THIRD_PARTY_NOTICES.md", "FORMAT.md"):
         target = (root / link.split("#")[0]).resolve()
         assert target.is_relative_to(root) and target.exists(), (name, link)
 assert (root/"app/ui/vendor/mtx-decompressor/LICENSE").is_file()
+for name in ("native/node.exe", "native/THIRD_PARTY.txt", "native/NODE-LICENSE",
+             "native/node_modules/@deepseek-ai/dsh/lib/bin.js","app/native_agent.py","app/reasoning.py"):
+    assert (root/name).is_file(), name
+assert len(json.loads((root/"native/PACKAGES.json").read_bytes())) == 230
+assert subprocess.check_output([root/"native/node.exe", "--version"], text=True).strip()=="v24.22.3"
+assert 'id="prefAutoSnap"' in (root/"app/ui/index.html").read_text("utf-8-sig")
 import winreg
 with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, ".htmlppt") as key:
     assert winreg.QueryValueEx(key, "")[0] == "ClasspageStudio.Slide"
@@ -55,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
                      "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
         assert (root/relative).is_file(),relative
-    assert replies[1]["serverInfo"]["version"]=="1.17.0"
+    assert replies[1]["serverInfo"]["version"]=="1.18.3"
     assert not replies[4].get("isError")
     catalog=json.loads(replies[4]["content"][0]["text"])
     assert {r["id"].split("@")[0] for r in catalog}=={"three","orbit-controls","gltf-loader","echarts","matter-js","d3"}

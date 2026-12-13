@@ -202,9 +202,18 @@ main {
   accent-color: var(--keye-accent);
 }
 .format-example output { min-width: 9em; font-variant-numeric: tabular-nums; text-align: right; font-weight: 650; }
+.prefs .intro-example {
+  display: inline; margin: 0; padding: 0; border: 0; background: transparent;
+  font: inherit; color: var(--keye-accent-ink); font-weight: 600; cursor: pointer;
+  text-decoration: underline dotted; text-underline-offset: 3px;
+}
+.prefs .intro-example:hover { text-decoration-style: solid; }
+.about-license { border-top: 1px solid var(--keye-line); padding-top: 8px; margin-top: 13px; }
 .format-details { margin-top: 8px; }
-.format-details summary { width: fit-content; padding: 4px 0; color: var(--keye-accent-ink); cursor: pointer; font-size: 13px; }
-.format-details summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+:is(.format-details, .about-license) summary {
+  width: fit-content; padding: 4px 0; color: var(--keye-accent-ink); cursor: pointer; font-size: 13px;
+}
+:is(.format-details, .about-license) summary:hover { text-decoration: underline; text-underline-offset: 3px; }
 .source-address { display: flex; align-items: stretch; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .source-address input { flex: 1 0 260px; max-width: 100%; min-width: 0; color: var(--keye-ink); font-size: 13px; }
 @media (max-width: 705px) {

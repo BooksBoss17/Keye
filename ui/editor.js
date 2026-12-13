@@ -46,6 +46,34 @@ addEventListener("pagehide", () => {
     }
   } catch { /* In-memory drafts remain available if the browser declines storage. */ }
 });
+let activeEffort=null;
+function showEffort(model,definition){
+  const picker=$("effortPicker"),menu=$("messageEffort");
+  const visible=!!model && !!definition?.levels?.length;
+  picker.hidden=!visible;
+  if(!visible){activeEffort=null;return;}
+  const key="keye.effort/"+docId+"/"+definition.revision;
+  if(activeEffort===key)return;
+  activeEffort=key;
+  const label=v=>v?(definition.labels[v]||v):"模型默认";
+  menu.replaceChildren(new Option(label(""),""));
+  for(const v of definition.levels)menu.append(new Option(label(v),v));
+  let value=definition.value;
+  try{
+    const previous=sessionStorage.getItem(key);
+    if(previous===""||definition.levels.includes(previous))value=previous;
+  }catch{}
+  menu.value=value;
+  function describe(){
+    picker.title="思考强度 · "+label(menu.value)+"。更改只影响后续消息，已排队的消息保持原档位。";
+  }
+  describe();
+  menu.onchange=()=>{
+    try{sessionStorage.setItem(key,menu.value)}catch{}
+    describe();
+  };
+}
+let workerEffort=null;
 let workerModel = "",
   workerDeck = "";
 let scale = 1,
@@ -856,7 +884,8 @@ function setSelectionButton(button) {
   $("regionTool").setAttribute("aria-pressed", String(!left));
   $("selectTool").classList.toggle("chosen", left);
   $("regionTool").classList.toggle("chosen", !left);
-  $("areaTool").title = "按住" + (left ? "左键" : "右键") + "划出区域，供 Agent 定位修改";
+  const key = left ? "左键" : "右键";
+  $("areaTool").title = "点击切换划区识别，或按住 Alt + 鼠标" + key + "拖动，临时划区";
 }
 function updateAreaTool(on) {
   areaMode = on;
@@ -894,11 +923,15 @@ $("holder").onpointerdown = (e) => {
   const right = selectionButton === "right" && e.button === 2;
   const left = e.button === 0 && (selectionButton === "left" || e.pointerType === "touch");
   if (!S || (!right && e.button !== 0) || drag || e.target.closest("input,textarea,.rt-editing")) return;
-  if (areaMode && !left && !right) return;
+  // Decide at pointer-down. Releasing Alt before the mouse must not change the gesture.
+  const area = areaMode || (e.altKey && !e.ctrlKey && !e.metaKey);
+  if (area && !left && !right) return;
   const at = coord(e);
   let box = e.target.closest("[data-object]");
-  if (!areaMode && e.button===0 && box?.classList.contains("editor-component") &&
-      workspaceOptions.liveComponents && e.target.closest(".visual")) return;
+  // Live controls report selection from inside their iframe. An inert preview
+  // (auto or step) cannot send that message, so let the layer handle the click.
+  if (!area && e.button === 0 && box?.classList.contains("editor-component") &&
+      e.target.closest(".visual")?.querySelector("iframe.component-frame:not([inert])")) return;
   if (box?.classList.contains("ink-object")) {
     // Transparent parts of a stroke's rectangular bounds do not hide other objects.
     const candidates = document.elementsFromPoint(e.clientX,e.clientY)
@@ -914,10 +947,10 @@ $("holder").onpointerdown = (e) => {
     });
   }
   const id = box?.dataset.object;
-  if (areaMode || right || (left && (!id || reference))) {
+  if (area || right || (left && (!id || reference))) {
     region = null;
-    if (areaMode) selected = [];
-    drag = { kind: "region", at, bounds: [at[0], at[1], 0, 0], base: S.revision };
+    if (area) selected = [];
+    drag = { kind: "region", area, at, bounds: [at[0], at[1], 0, 0], base: S.revision };
     paint();
   } else if (reference) return;
   else if (id) {
@@ -958,7 +991,7 @@ $("holder").onpointerdown = (e) => {
       $("canvas").querySelectorAll(".layer.selected"),
       (n) => [n.dataset.object, n],
     );
-    if (drag.kind === "move") {
+    if (drag.kind === "move" && workspaceOptions.autoSnap !== false) {
       drag.guides = guideGeometry(drag.ids);
       drag.lines = {};
       for (const axis of ["x", "y"]) {
@@ -1002,10 +1035,10 @@ function guideGeometry(ids) {
   }
   return { fixed, moving };
 }
-function snapDelta(d, axis, delta, bypass) {
+function snapDelta(d, axis, delta) {
   const line = d.lines[axis];
   line.hidden = true;
-  if (bypass || Math.abs(delta) < 1) return delta;
+  if (Math.abs(delta) < 1) return delta;
   let best = 4 / d.scale,
     offset = 0,
     aligned = null;
@@ -1030,7 +1063,7 @@ function flushPointer() {
   frame = 0;
   if (!drag || !latestPoint) return;
   const d = drag,
-    { clientX, clientY, altKey } = latestPoint;
+    { clientX, clientY } = latestPoint;
   latestPoint = null;
   const x = (clientX - d.rect.left) / d.scale,
     y = (clientY - d.rect.top) / d.scale;
@@ -1050,9 +1083,9 @@ function flushPointer() {
   }
   let dx = Math.round(x - a),
     dy = Math.round(y - b);
-  if (d.kind === "move") {
-    dx = snapDelta(d, "x", dx, altKey);
-    dy = snapDelta(d, "y", dy, altKey);
+  if (d.guides) {
+    dx = snapDelta(d, "x", dx);
+    dy = snapDelta(d, "y", dy);
   }
   d.delta = [dx, dy];
   for (const [id, node] of d.nodes) {
@@ -1089,7 +1122,7 @@ $("canvas").onpointerup = (e) => {
     const [, , width, height] = d.bounds;
     if (Math.max(width, height) * d.scale < 4) { choose([]); return; }
     EditorPreview.suppressContext();
-    finishBoxSelection(d.bounds);
+    finishBoxSelection(d.bounds, d.area);
     return;
   }
   if (d.delta.every((v) => !v)) return;
@@ -1138,7 +1171,7 @@ function editTextBox(id,event) {
   canvasText();
 }
 $("canvas").ondblclick = event => {
-  if (areaMode || reference || StudioTextEditor.active || event.target.closest("input,textarea")) return;
+  if (areaMode || event.altKey || reference || StudioTextEditor.active || event.target.closest("input,textarea")) return;
   const id=document.elementFromPoint(event.clientX,event.clientY)?.closest("#canvas [data-object]")?.dataset.object;
   if(id&&obj(id))editTextBox(id,event);
 };
@@ -1692,6 +1725,7 @@ function renderDock(keepNotes = false) {
   AgentInbox.paint();
   const activeModel=workerDeck===docId && workerModel;
   SessionDock.paintStatus(!!activeModel);
+  showEffort(activeModel,workerEffort);
   $("connectAgent").textContent=activeModel?"API · "+activeModel:"连接模型";
   $("connectAgent").title = activeModel?"API · "+activeModel:SessionDock.bound?SessionDock.describe():"连接模型";
   const layers = feedbackSelection().map(id => obj(id).name || id);
@@ -1723,9 +1757,16 @@ function renderDock(keepNotes = false) {
         resolved: "已处理",
         cancelled: "已打断",
       }[f.state];
-      const header=status+" · "+(page<0?"原页已删除":"第 "+(page+1)+" 页");
+      const stats=f.context.nativeResult;
+      const receipt=stats?(stats.edits?"已写入 "+stats.edits+" 项修改":"未改稿"):"";
+      const level=f.context.apiEffort;
+      const effort=level===undefined?"":" · "+(level==="none"||level==="off"?"Off":level||"模型默认");
+      const header=(receipt||status)+" · "+(page<0?"原页已删除":"第 "+(page+1)+" 页")+effort;
+      if(stats)row.title="内置 Agent · "+stats.rounds+" 轮 · "+stats.previews+" 次预览";
       row.append(nodes("small",header));
       ReplyReader.add(row,f,header);
+      if(stats)row.append(nodes("small",stats.rounds+" 轮调用"+(stats.previews?" · "+stats.previews+" 次预览":"")+
+        (stats.tokens?" · "+stats.tokens+" tokens":""),"native-receipt"));
       return row;
     });
   const linked = SessionDock.history.map(f => {
@@ -1757,7 +1798,7 @@ function showDock(view, focus = false) {
 }
 for (const radio of $("authoringScope").querySelectorAll("input")) {
   radio.onclick = () => {
-    if (areaMode && radio.value !== "page") setAreaMode(false);
+    if ((areaMode || region) && radio.value !== "page") setAreaMode(false);
     setAuthoringScope(radio.value);
     renderDock(true);
   };
@@ -1803,6 +1844,7 @@ async function sendFeedback(interrupt) {
     } else if (scope !== "page") context.scope = scope;
     let outgoing=message.trim();
     if(workerModel && workerDeck===docId){
+      if(activeEffort)context.apiEffort=$("messageEffort").value;
       const lines=outgoing.split(/\r?\n/), attached=draftImages(key);
       const images=lines.filter(line=>attached.has(line)).map(line=>attached.get(line));
       if(images.length)context.imageAttachments=[...new Set(images)];
@@ -1960,7 +2002,7 @@ function findText() {
 $("search").onclick = findText;
 async function enableProfile(key, profile) {
   const r=await api("/api/agent",{enabled:true,id:key,profile});
-  workerModel=r.model;workerDeck=r.deck;
+  workerModel=r.model;workerDeck=r.deck;workerEffort=r.effort;
   if(docId===key)renderDock(true);
 }
 async function creationMode(choice) {
@@ -1975,11 +2017,19 @@ async function configureAgent(body) {
   const [info,rows]=await Promise.all([api("/api/agent"),ModelProfiles.list()]);
   if(key!==docId || !body.isConnected || !body.parentElement.querySelector('[data-tab="api"][aria-pressed="true"]'))return;
   body.replaceChildren();
-  workerModel=info.model;workerDeck=info.deck;
+  workerModel=info.model;workerDeck=info.deck;workerEffort=info.effort;
   if(info.model)body.append(nodes("p",(info.deck===key?"当前模型":"本窗口其他文稿的模型")+" · "+info.model));
-  const label=nodes("label","已通过识图测试的模型"),select=nodes("select");
+  const label=nodes("label","已验证的 API 配置"),select=nodes("select");
   const selected=ModelProfiles.readyPicker(select,rows,info.profileId);
   label.append(select);body.append(label);
+  const capability=nodes("p","","minor");
+  const explain=()=>{
+    const r=selected();
+    capability.textContent=!r?"打开「配置 API」选择处理方式，保存后测试连接。":
+      r.engine==="native"?("可页内置 Agent · "+(r.readOnly?"只读问答":"草稿编辑")+" · "+(r.vision?"支持图片":"仅文本")+"。按需调用工具，可能产生多次 API 费用。"):
+      "直接编辑 · 支持图片。可在「配置 API」切换为内置 Agent。";
+  };
+  select.addEventListener("change",explain);explain();body.append(capability);
   const start=button("连接所选模型",async()=>{
     const r=selected();if(!r||key!==docId)return;
     start.disabled=true;
@@ -3011,10 +3061,12 @@ function applyWorkspaceOptions(options) {
   EditorLayout.restoreWidths(options);
   if (changed && S) { recentPages.clear(); paint(); }
 }
-function finishBoxSelection(bounds) {
-  const [x,y,w,h]=bounds;
-  if (areaMode) {
+function finishBoxSelection(bounds, area = areaMode) {
+  const [x,y,w,h] = bounds;
+  if (area) {
     if (!w || !h) {choose([]);return;}
+    selected = [];
+    setAuthoringScope("page");
     region=bounds;render();return;
   }
   choose(slide().order.filter(id=>{
@@ -3049,14 +3101,17 @@ function updateConnectionSettings() {
 }
 async function showEditorCategory(key) {
   const opening = prefsOpening;
-  if (key === "canvas") $("prefGrid").checked = !!workspaceOptions.grid;
+  if (key === "canvas") {
+    $("prefGrid").checked = !!workspaceOptions.grid;
+    $("prefAutoSnap").checked = workspaceOptions.autoSnap !== false;
+  }
   if (key === "animation") $("prefLive").value = workspaceOptions.liveComponents ? "live" : "poster";
   if (key === "agent") {
     updateConnectionSettings();
     try {
       const [status] = await Promise.all([api("/api/agent"), SessionDock.refresh(), loadSelectionPreference()]);
       if (!prefsCurrent(opening)) return;
-      workerDeck = status.deck; workerModel = status.model;
+      workerDeck = status.deck; workerModel = status.model;workerEffort=status.effort;
       updateConnectionSettings();
     } catch (error) { if (prefsCurrent(opening)) $("agentPrefStatus").textContent = error.message; }
   }
@@ -3069,12 +3124,21 @@ $("settings").onclick = () => {
   prefsDialog.querySelectorAll('[role="status"]').forEach(n => n.textContent = "");
   editorPreferences.open("canvas");
 };
-$("prefGrid").onchange = async e => {
-  const input=e.target; input.disabled=true;
-  try { applyWorkspaceOptions(await api("/api/workspace-options",{grid:input.checked})); }
-  catch(error){input.checked=!!workspaceOptions.grid;$("canvasPrefStatus").textContent=error.message;}
-  finally{input.disabled=false;}
-};
+for (const [id, name] of [["prefGrid","grid"],["prefAutoSnap","autoSnap"]]) {
+  const input = $(id);
+  input.onchange = async () => {
+    input.disabled = true;
+    $("canvasPrefStatus").textContent = "";
+    try {
+      const saved = await api("/api/workspace-options",{[name]:input.checked});
+      workspaceOptions[name] = saved[name];
+      if (name === "grid") $("workspace").classList.toggle("plain-board", !saved.grid);
+    } catch (error) {
+      input.checked = workspaceOptions[name] !== false;
+      $("canvasPrefStatus").textContent = error.message;
+    } finally { input.disabled = false; }
+  };
+}
 $("prefLive").onchange = async e => {
   const input=e.target; input.disabled=true;
   try { await EditorPreview.setLive(input.value==="live"); }
@@ -3096,7 +3160,7 @@ $("prefConnection").onclick=()=>{
 };
 for(const [title,items] of [
   ["编辑",[["打开","Ctrl + O"],["保存","Ctrl + S"],["另存为","Ctrl + Shift + S"],["撤销","Ctrl + Z"],["重做","Ctrl + Y"],["查找幻灯片","Ctrl + F"],["发送协作留言","Enter"],["协作对话换行","Ctrl + Enter"]]],
-  ["画布",[["缩放画布","Ctrl + 滚轮"],["微移选中对象","方向键"],["大步移动选中对象","Shift + 方向键"]]],
+  ["画布",[["临时划区识别（跟随框选键）","Alt + 拖动"],["缩放画布","Ctrl + 滚轮"],["微移选中对象","方向键"],["大步移动选中对象","Shift + 方向键"]]],
   ["放映",[["从头放映","F5"],["从当前页放映","Shift + F5"],["上一步 / 下一步","←","→"],["上一页 / 下一页","↑","↓"],["退出放映","Esc"]]],
 ]){
   const card=nodes("div","","prefs-card");
@@ -3309,6 +3373,7 @@ async function start() {
   applyWorkspaceOptions(options);
   workerModel = agentStatus.model;
   workerDeck = agentStatus.deck;
+  workerEffort=agentStatus.effort;
   const query = new URLSearchParams(location.search);
   const requested = query.get("deck");
   try {
@@ -3329,13 +3394,17 @@ async function start() {
       const id=docId, marker=SessionDock.marker;
       const r = await api("/api/revision/" + id + SessionDock.pollQuery());
       if(id!==docId)return;
+      if (!prefsDialog.open && !$("prefAutoSnap").disabled && typeof r.autoSnap === "boolean")
+        workspaceOptions.autoSnap = r.autoSnap;
       if (!prefsDialog.open && typeof r.sendSelection === "boolean" &&
           (workspaceOptions.sendSelection !== r.sendSelection ||
            workspaceOptions.holdEnterToCancel !== r.holdEnterToCancel)) {
         updateSendOptions(r);
         renderDock(true);
       }
-      if((workerDeck===id?workerModel:"")!==r.apiModel && r.apiModel!==undefined){
+      if(r.apiModel!==undefined && ((workerDeck===id?workerModel:"")!==r.apiModel ||
+          (r.apiModel && r.effort?.revision!==workerEffort?.revision))){
+        workerEffort=r.effort;
         workerModel=r.apiModel;workerDeck=r.apiModel?id:"";renderDock(true);
       }
       if(r.session && marker===SessionDock.marker)SessionDock.update(r.session,id);

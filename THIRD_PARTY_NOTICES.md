@@ -1,5 +1,9 @@
 # 第三方组件与素材
 
+可页内置 Agent 以 DeepSeek Harness 核心及其部分插件为原型。桌面构建包含 Node.js 24.22.3、DeepSeek Harness 0.3.0-rc.1 的 ACP 组件和运行依赖。可查阅 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 和 [Node.js](https://nodejs.org/)。
+
+源码树中的 `desktop/setup/dsh-acp-runtime.zip` 收录运行所需的文本文件。包内 `PACKAGES.json`、`THIRD_PARTY.txt` 和 `NODE-LICENSE` 分别保存包版本、上游声明和 Node.js 许可。安装后可在 `native` 目录查阅。Windows 可执行文件及两个原生扩展由构建器按 `native_packages.json` 中的来源和 SHA-256 获取并验证。
+
 可页组件资源使用 Three.js 0.160.0（含 OrbitControls 和 GLTFLoader）、Apache ECharts 6.0.0、D3.js 7.9.0、Matter.js 0.20.0。资源解压使用 fflate 0.8.2。参见资源目录内的 `THIRD_PARTY_NOTICES.txt`。脚本按离线单文件要求打包、压缩、适配全局对象或提取所需解压函数，相应许可文本随各自的脚本保留。原始来源、版本与完整性信息见构建目录内的锁文件。
 
 可页 项目自有代码使用 [GNU Affero General Public License v3.0 only](LICENSE)。以下组件和数据各自适用上游条款。

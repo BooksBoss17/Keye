@@ -843,8 +843,9 @@ class HTTP(BaseHTTPRequestHandler):
                             check(not self.server.worker.is_alive(),"当前反馈仍在处理中，请等待完成后再连接")
                         self.server.worker_deck = args["id"]
                         self.server.worker_profile = identity
+                        self.server.worker_effort = dict(model_profiles.reasoning.picker(config),revision=identity["revision"])
                         self.server.worker_stop = threading.Event()
-                        self.server.worker_model = config["model"]
+                        self.server.worker_model = (("内置 Agent · 只读 · " if config.get("readOnly") else "内置 Agent · ") if config.get("engine")=="native" else "")+config["model"]
                         self.server.worker = threading.Thread(
                             target=watch,
                             args=(
@@ -869,6 +870,7 @@ class HTTP(BaseHTTPRequestHandler):
                     {
                         "model": self.server.worker_model,
                         "deck": self.server.worker_deck,
+                        "effort": getattr(self.server,"worker_effort",None) if self.server.worker_model else None,
                     },
                 )
                 return
@@ -945,7 +947,8 @@ class HTTP(BaseHTTPRequestHandler):
             self.send(
                 200,
                 {"model": self.server.worker_model, "deck": self.server.worker_deck,
-                 "profileId":self.server.worker_profile["id"] if self.server.worker_model else None},
+                 "profileId":self.server.worker_profile["id"] if self.server.worker_model else None,
+                 "effort":getattr(self.server,"worker_effort",None) if self.server.worker_model else None},
             )
             return
         elif path == "/api/home/conversion-folder":
@@ -1016,9 +1019,11 @@ class HTTP(BaseHTTPRequestHandler):
                 check(row, "幻灯片不存在")
                 options = store.workspace_options(connection=db)
             result = {"revision": row[0], "sendSelection": options["sendSelection"],
-                      "holdEnterToCancel": options["holdEnterToCancel"],
+                      "holdEnterToCancel": options["holdEnterToCancel"], "autoSnap": options["autoSnap"],
                       "apiModel":self.server.worker_model if self.server.worker_deck==key
                       and self.server.worker and self.server.worker.is_alive() else ""}
+            if result["apiModel"]:
+                result["effort"]=getattr(self.server,"worker_effort",None)
             query = parse_qs(urlsplit(self.path).query)
             if "room" in query:
                 result["session"] = session_link.status(store, key, query["room"][0], query.get("since", [None])[0])
@@ -1286,6 +1291,8 @@ def main():
         server.incoming_feedback.set()
         server.stop_requested.set()
         server.private_chats.close()
+        if server.worker and server.worker.is_alive():
+            server.worker.join(timeout=4)
         stop_worker.join(timeout=12)
         wake_worker.join(timeout=10)
         session_link.release_editor_rooms(store)

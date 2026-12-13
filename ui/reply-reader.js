@@ -139,6 +139,7 @@ const ReplyReader = (() => {
   function open(item,from){
     ++ticket;origin=from;raw=false;current=item;
     byId("readerMeta").textContent=item.header;
+    byId("readerMeta").title=item.header;
     byId("readerTitle").textContent=item.reply?"答复全文":"留言全文";
     byId("readerQuestion").hidden=!item.reply;
     byId("readerQuestion").textContent=item.reply?item.question:"";
@@ -149,7 +150,9 @@ const ReplyReader = (() => {
   }
   function add(row,item,header){
     const question=String(item.message||""),reply=String(item.reply||"");
-    const entry={question,reply,answer:reply||question,header};
+    const stats=item.context?.nativeResult;
+    const details=stats?" · "+stats.rounds+" 轮调用 · "+stats.previews+" 次预览"+(stats.tokens?" · "+stats.tokens+" tokens":""):"";
+    const entry={question,reply,answer:reply||question,header:header+details};
     const head=el("div",null,"reader-heading");
     const meta=row.firstElementChild;
     const button=el("button",reply?"展开全文":"查看留言","read-reply");

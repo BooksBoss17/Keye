@@ -212,7 +212,7 @@ class Store:
                            "parallel" if rows["ppt_parallel"] == 1 else "serial"}
 
     def workspace_options(self, changes=None, *, connection=None):
-        options = {"grid": True, "compact": False, "liveComponents": True,
+        options = {"grid": True, "autoSnap": True, "compact": False, "liveComponents": True,
                    "sendSelection": True, "holdEnterToCancel": True, **agent_activity.PREFERENCES}
         widths = {"railWidth", "panelWidth"}
         with (self.db() if connection is None else nullcontext(connection)) as db:

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from deck import Conflict, check, uid
+import reasoning
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS model_profiles(
@@ -81,10 +82,9 @@ def request(config, route, payload=None, timeout=90):
 
 def chat(config, messages, timeout):
     payload = {"model":config["model"], "messages":messages}
-    if config.get("effort"):
-        payload["reasoning_effort"] = config["effort"]
     if config.get("output"):
         payload["max_tokens"] = config["output"]
+    reasoning.apply(payload,config)
     response = request(config, "/chat/completions", payload, timeout)
     try:
         answer = response["choices"][0]["message"]["content"]
@@ -115,8 +115,8 @@ def vision_test(config):
 def listing(store):
     with store.db() as db:
         rows=db.execute("SELECT id,revision,name,endpoint,model,options,length(secret)>0 AS hasKey,verified FROM model_profiles ORDER BY name COLLATE NOCASE,model,id")
-        return [dict(id=r["id"], revision=r["revision"], name=r["name"], endpoint=r["endpoint"], model=r["model"],
-                     hasKey=bool(r["hasKey"]), verified=bool(r["verified"]), **json.loads(r["options"])) for r in rows]
+        return [reasoning.normalize(dict(id=r["id"], revision=r["revision"], name=r["name"], endpoint=r["endpoint"], model=r["model"],
+                     hasKey=bool(r["hasKey"]), verified=bool(r["verified"]), **json.loads(r["options"]))) for r in rows]
 
 def row_for(db, data):
     row=db.execute("SELECT * FROM model_profiles WHERE id=?", (data.get("id"),)).fetchone()
@@ -133,13 +133,13 @@ def secret_for(row, endpoint, key):
     return protect(key.strip().encode())
 
 def config_for(row):
-    return dict(endpoint=row["endpoint"],model=row["model"],key=protect(row["secret"],decode=True).decode(),
-                **json.loads(row["options"]))
+    return reasoning.normalize(dict(endpoint=row["endpoint"],model=row["model"],key=protect(row["secret"],decode=True).decode(),
+                **json.loads(row["options"])))
 
 def verified_config(store, identity):
     with store.db() as db:
         row=row_for(db,identity)
-        check(row["verified"], "请先在主页设置中通过该模型的识图测试")
+        check(row["verified"], "请先在主页设置中通过该模型的连接测试")
         return config_for(row)
 
 def is_verified(store, identity):
@@ -149,6 +149,8 @@ def is_verified(store, identity):
 
 def change(store, data):
     op=data.get("action")
+    if op=="efforts":
+        return reasoning.options(data.get("endpoint",""),data.get("model",""),data.get("engine","direct"))
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         row=row_for(db,data) if data.get("id") else None
@@ -159,10 +161,23 @@ def change(store, data):
                 name, model = data.get("name"), data.get("model")
                 check(all(isinstance(v,str) and 0<len(v.strip())<=256 for v in (name,model)), "请填写显示名称和模型 ID")
                 effort=data.get("effort",""); output=data.get("output"); retry=data.get("retry",True)
-                check(effort in ("","none","minimal","low","medium","high","xhigh","max") and type(retry) is bool
+                check(type(retry) is bool
                       and (output is None or type(output) is int and 1<=output<=2000000), "模型调用参数无效")
                 profile=row["id"] if row else uid()
-                options=json.dumps(dict(effort=effort,output=output,retry=retry))
+                engine=data.get("engine","direct")
+                vision=data.get("vision",True)
+                readonly=data.get("readOnly",False)
+                check(engine in ("native","direct") and type(vision) is bool and type(readonly) is bool,"无效的 Agent 模式")
+                settings=dict(effort=effort,output=output,retry=retry,effortSchema=1)
+                if reasoning.vendor(endpoint)=="custom":
+                    old=json.loads(row["options"]) if row and row["endpoint"]==endpoint else {}
+                    fallback=old.get("effortLevels",list(reasoning.PRESETS))
+                    if "effortLevels" not in data and effort=="none" and effort not in fallback:
+                        fallback=[*fallback,"none"]
+                    settings["effortLevels"]=reasoning.custom_levels(data.get("effortLevels",fallback))
+                reasoning.validate(dict(settings,endpoint=endpoint,model=model.strip(),engine=engine),effort)
+                if engine=="native":settings.update(engine="native",vision=vision,readOnly=readonly)
+                options=json.dumps(settings)
                 db.execute("INSERT OR REPLACE INTO model_profiles VALUES(?,?,?,?,?,?,?,0)",
                            (profile,uid(),name.strip(),endpoint,model.strip(),secret,options))
                 return {"id":profile}
@@ -180,7 +195,16 @@ def change(store, data):
         response=request(dict(endpoint=endpoint,key=protect(secret,decode=True).decode()),"/models",timeout=20)
         check(isinstance(response,dict) and isinstance(response.get("data"),list), "接口不支持模型目录，请直接填写模型 ID")
         return {"models":sorted({r["id"] for r in response["data"] if isinstance(r,dict) and isinstance(r.get("id"),str)})}
-    vision_test(config)
+    if config.get("engine")=="native":
+        from native_gateway import verify_model,NativeError
+        import native_agent
+        try:
+            native_agent.runtime()
+            verify_model(config)
+        except NativeError as error:
+            raise ValueError(str(error)) from None
+    if config.get("vision",True):
+        vision_test(config)
     with store.db() as db:
         if not db.execute("UPDATE model_profiles SET verified=1 WHERE id=? AND revision=?", (row["id"],revision)).rowcount:
             raise Conflict("测试期间配置已变更，请重新测试")

@@ -466,9 +466,17 @@ get("newDeck").onclick = () => {
 get("cancelNew").onclick = () => get("create").close();
 get("openStatement").onclick = () => homePreferences.open("about");
 get("openFormat").onclick = () => homePreferences.open("format");
-document.querySelector(".format-details").ontoggle = event => {
-  if (event.target.open) event.target.scrollIntoView({block:"nearest"});
+get("trySales").onclick = () => {
+  homePreferences.open("format");
+  const slider = get("exampleUnits");
+  slider.focus({preventScroll:true});
+  slider.closest(".format-example").scrollIntoView({block:"center"});
 };
+for (const details of document.querySelectorAll(".format-details, .about-license")) {
+  details.ontoggle = () => {
+    if (details.open) details.scrollIntoView({block:"nearest"});
+  };
+}
 get("exampleUnits").oninput = event => {
   const units = event.target.valueAsNumber;
   event.target.setAttribute("aria-valuetext", units + " 件");
