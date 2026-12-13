@@ -93,9 +93,10 @@ async function call(route, body) {
         (n) => n === document.querySelector("#thumbs button"),
       ),
     );
-    await p.locator("#focusCanvas").click();
-    assert.equal(await p.locator(".panel").isVisible(), false);
+    assert.equal(await p.locator("#compare, #focusCanvas").count(), 0);
+    assert.equal(await p.locator(".panel").isVisible(), true);
     await p.keyboard.press("Escape");
+    assert.equal(await p.locator(".panel").isVisible(), true);
     assert.equal(await p.locator(".rail").isVisible(), true);
     async function move(dest, snapping, lateAlt = false) {
       await p.waitForFunction(() => {
@@ -156,7 +157,9 @@ async function call(route, body) {
     assert.equal(await message.inputValue(), "");
     await first.click();
     assert.equal(await message.inputValue(), "保留本页草稿");
-    await p.locator("#propertiesTab").click();
+    assert(await p.locator("#designBody input[aria-label=页标题]").isVisible());
+    assert(await p.locator("[data-inspector=time].on").isVisible());
+    await p.locator("#chatTab").click();
     await p.getByLabel("页标题", { exact: true }).fill("课件库保存测试");
     await p.keyboard.press("Control+s");
     await p.getByText("已保存到幻灯片库", { exact: true }).waitFor();
@@ -172,8 +175,8 @@ async function call(route, body) {
     assert.ok(await p.locator("#panelbody [data-object-id=a]").isVisible());
     await p.keyboard.press("Escape");
     assert.equal(await p.locator("#inspector").isVisible(), false);
-    await p.locator("#focusCanvas").click();
-    await p.screenshot({ path: path.join(out, "focus-mobile.png") });
+    assert.equal(await p.locator("#compare, #focusCanvas").count(), 0);
+    await p.screenshot({ path: path.join(out, "tools-mobile.png") });
     assert.equal(
       await p.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -182,7 +185,7 @@ async function call(route, body) {
     );
     assert.deepEqual(errors, []);
     console.log(
-      "PASS keyboard rail, focus/Escape, edge snapping, snap preference, committed drop, reduced motion, mobile width",
+      "PASS keyboard rail, toolbar/Escape, edge snapping, snap preference, committed drop, reduced motion, mobile width",
     );
   } finally {
     await b.close();

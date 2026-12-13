@@ -15,9 +15,15 @@ async function req(route,body){const r=await fetch(url.origin+route,{headers,met
  const p=await b.newPage({viewport:{width:1440,height:920}});p.setDefaultTimeout(5200);const errors=[];p.on('pageerror',e=>errors.push(e.message));
  try{
   url.searchParams.set('deck',id);await p.goto(url.href);
-  const choose=async()=>{await p.locator('[data-inspector=layers]').click();await p.locator('[data-object-id=demo]').click();await p.locator('[data-inspector=design]').click()};
+  const choose=async()=>{await p.locator('[data-inspector=layers]').click();await p.locator('[data-object-id=demo]').click();await p.locator("#chatTab").click()};
   const mode=p.getByLabel("播放方式",{exact:true});
-  await choose();assert.equal(await mode.inputValue(),'');
+  await choose();
+  assert(await p.locator("#designRibbon select[aria-label=播放方式]").isVisible());
+  await p.click("#componentOptions");
+  await p.locator(".details-sheet summary").click();
+  assert(await p.getByLabel("HTML",{exact:true}).isVisible());
+  await p.keyboard.press("Escape");
+  assert.equal(await mode.inputValue(),'');
   async function change(label,value,field,expected){
     await p.getByLabel(label,{exact:true}).selectOption(value);
     for(let i=0;i<40;i++){
@@ -66,7 +72,7 @@ async function req(route,body){const r=await fetch(url.origin+route,{headers,met
    await p.locator('[data-inspector=time]').click();
    const number=await p.locator('.step-number').first().textContent();
    assert.equal(number,['auto','interactive'].includes(value)?'跳过':'1');
-   await p.locator('[data-inspector=design]').click()
+   await p.locator("#chatTab").click()
   }
   const pg=await state();assert.equal(pg.steps.length,1);assert.equal(pg.elements.demo.playbackMode,undefined);
   assert.deepEqual(errors,[]);console.log('Inspector modes, timeline, persistence and original data passed')

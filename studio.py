@@ -472,6 +472,7 @@ class HTTP(BaseHTTPRequestHandler):
             "/effect-icons.js",
             "/effect-gallery.js",
             "/editor.css",
+            "/ribbon.css",
             "/home.js",
             "/home.css",
             "/workspace.js",

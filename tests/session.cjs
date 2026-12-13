@@ -95,7 +95,7 @@ function transport(){
   await toggleLayers(true);
   await ui.locator("#thumbs .thumb").nth(1).click();
   await ui.locator("#thumbs .thumb").first().click();
-  await ui.locator("#propertiesTab").click();
+  await ui.locator("#designBody input[aria-label=主题色]").waitFor();
   await ui.getByLabel("主题色",{exact:true}).fill("#8844cc");
   for (const [label,scope] of [["统一本页主题色","page"],["统一所有幻灯片主题色","deck"]]) {
     await ui.getByRole("button",{name:label,exact:true}).click();
@@ -130,7 +130,16 @@ function transport(){
   assert.deepEqual(await a.tool("session_reply",args),receipt);
   await ui.getByText(args.reply,{exact:true}).waitFor();
   await ui.waitForFunction(()=>slide().elements.arrow.text==="指向中心");
+  const writes=ui.locator("#chatPane .chat-writes details").last();
+  await writes.waitFor();
+  assert.match(await writes.innerText(),/已写入 1 步/);
+  assert.match(await writes.innerText(),/第 1 页/);
   await ui.screenshot({path:path.join(outDir,"paired-editor.png")});
+  const turn=ui.locator("#chatPane .feedback").filter({hasText:args.reply});
+  assert.equal(await turn.locator(".reader-prompt").innerText(),received.message);
+  await turn.locator(".read-reply").click();
+  assert.equal(await ui.locator("#readerText").innerText(),args.reply);
+  await ui.keyboard.press("Escape");
   assert.equal(await other.getByText(received.message,{exact:true}).count(),0);
   const box=await ui.locator("#canvas").boundingBox();
   const px=box.width/960,py=box.height/540;

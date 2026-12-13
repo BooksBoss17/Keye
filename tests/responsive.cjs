@@ -22,7 +22,7 @@ function measure(selector) {
     if (e.matches("button") && e.scrollWidth > e.clientWidth + 2 && getComputedStyle(e).textOverflow !== "ellipsis")
       failures.push([name,"clipped"]);
   }
-  for (const key of [".tools", ".appbar", ".desk", ".composer", ".history", ".rail-head", ".toolbar", "#conversation"]) {
+  for (const key of ["#designRibbon", ".ribbon-strip", "#designBody", ".tools", ".appbar", ".desk", ".composer", ".history", ".rail-head", ".toolbar", "#conversation"]) {
     const e = document.querySelector(key);
     if (e && e.scrollWidth > e.clientWidth + 1) failures.push([key, "overflow",e.scrollWidth-e.clientWidth]);
   }
@@ -54,7 +54,7 @@ function measure(selector) {
         }
         await resize(1280,740);
       };
-      const editor = ".appbar button,.tools button,.rail-head button,.rail footer button,.dock-head button,.composer-actions button,#message,.canvas-zoom button,#zoom,.panel-tabs button";
+      const editor = ".appbar button,.tools button,#designBody button,#designBody input,.rail-head button,.rail footer button,.dock-head button,.composer-actions button,#message,.canvas-zoom button,#zoom,.panel-tabs button";
       await p.goto(url.href);
       await p.click("#all");
       await p.click("#batch");
@@ -82,8 +82,10 @@ function measure(selector) {
       await p.click('[data-inspector="layers"]');
       await p.click('[data-inspector="time"]');
       await p.click("#inspectorClose");
-      await p.click("#focusCanvas");
+      assert.equal(await p.locator("#compare, #focusCanvas").count(), 0);
+      await p.click("#inspectorToggle");
       await p.keyboard.press("Escape");
+      assert.equal(await p.locator("#inspector").isVisible(), false);
       await resize(1280,740);
       for (const grip of ["railGrip","panelGrip","dockGrip"]) await p.locator("#"+grip).press("Home");
       assert.equal(await p.inputValue("#message"),"保留这段草稿");

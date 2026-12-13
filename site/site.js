@@ -28,5 +28,7 @@ if (release) {
   const date = document.querySelector("#published");
   date.dateTime = release.date;
   date.textContent = release.date.replaceAll("-", ".");
-  document.querySelector("#release-notes").textContent = release.notes;
+  const summary = release.notes.split(/\r?\n/).map(line => line.trim())
+    .find(line => line && !line.startsWith("#"));
+  document.querySelector("#release-notes").textContent = summary || release.tag;
 }

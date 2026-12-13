@@ -49,7 +49,9 @@ const AgentActivity = (() => {
 
   function preferences(value) {
     if (value.followAgentEdits !== options.followAgentEdits) paused.clear();
+    const visibilityChanged = value.showAgentEdits !== options.showAgentEdits;
     options = value;
+    if (visibilityChanged && key) updateTranscript();
     AgentInbox.setAllowed(value.allowAgentInterrupt);
     if (key) show();
   }
@@ -65,7 +67,7 @@ const AgentActivity = (() => {
   }
 
   const userEditing = () => drag || sending || StudioTextEditor.active || stopPlay || viewingBoards ||
-    reference || areaMode || document.querySelector("dialog[open], [popover]:popover-open") ||
+    areaMode || document.querySelector("dialog[open], [popover]:popover-open") ||
     document.activeElement?.matches("input, textarea, [contenteditable=true], select:not(#agentJobs)");
 
   function navigate() {
@@ -84,7 +86,7 @@ const AgentActivity = (() => {
 
   function mark() {
     if (!current || key !== docId || bar.hidden || disconnected || current.stale ||
-        !options.showAgentEdits || stopPlay || viewingBoards || reference ||
+        !options.showAgentEdits || stopPlay || viewingBoards ||
         !(current.phase === "editing" || (current.phase === "done" && current.steps && current.age < 2))) {
       clearMarkers();
       return;
@@ -133,6 +135,44 @@ const AgentActivity = (() => {
     const page = index >= 0 ? "第 "+(index + 1)+" 页" : "";
     return [page, target.pageCount > 1 ? "涉及 "+target.pageCount+" 页" : "",
             target.objectCount > 1 ? target.objectCount+" 个对象" : name, target.label].filter(Boolean).join(" · ");
+  }
+
+  // Show only confirmed writes from this room, never inferred tool calls.
+  function updateTranscript() {
+    const steps = new Map();
+    if (options.showAgentEdits !== false) {
+      for (const e of changes.values()) {
+        if (!steps.has(e.id)) steps.set(e.id, []);
+        steps.get(e.id).push(e);
+      }
+    }
+    let changed = false;
+    for (const box of el("feedbackLog").querySelectorAll(".chat-writes")) {
+      const events = steps.get(box.parentElement.dataset.message) || [];
+      const count = options.showAgentEdits === false ? 0 :
+        Math.max(Number(box.dataset.count), events.at(-1)?.steps || 0);
+      const key = count + "/" + (events.at(-1)?.revision ?? "");
+      if (box.dataset.stamp === key) continue;
+      box.dataset.stamp = key;
+      box.hidden = !count;
+      changed = true;
+      if (!count) continue;
+      const heading = nodes("summary", "已写入 " + count + " 步");
+      if (!events.length) {
+        box.replaceChildren(nodes("small", heading.textContent));
+        continue;
+      }
+      const details = nodes("details");
+      details.open = box.firstChild?.open ?? (count <= 3);
+      details.append(heading);
+      for (const ev of events.slice(-12)) {
+        const item = nodes("div");
+        item.append(nodes("span", "第 " + ev.steps + " 步"), nodes("span", describe(ev) || "调整文稿"));
+        details.append(item);
+      }
+      box.replaceChildren(details);
+    }
+    if (changed && followChat) latestMessage();
   }
 
   function closeHistory() {
@@ -297,6 +337,7 @@ const AgentActivity = (() => {
       for (const id of map.keys()) if (!pool.some(j => j.id === id)) map.delete(id);
     }
     preferences(data.options);
+    if (data.events.some(e => e.revision != null)) updateTranscript();
   }
 
   async function poll(epoch) {
@@ -393,7 +434,7 @@ const AgentActivity = (() => {
   undo.onclick = () => act("undo");
   dismiss.onclick = () => { if (current) hidden.add(current.id); chosen = ""; show(); };
   document.addEventListener("pointerdown", e => {
-    if (!current || !e.target.closest?.("#holder,#thumbs,#panelbody,#notesPane")) return;
+    if (!current || !e.target.closest?.("#holder,#thumbs,#designRibbon,#panelbody,#notesPane")) return;
     pause();
     focus.hidden = true;
   }, true);
@@ -406,5 +447,5 @@ const AgentActivity = (() => {
     clearTimeout(timer);
     await poll(++generation);
   }
-  return {reset, start, pause, preferences, reposition, sync, deliveryChanged:()=>{if(current?.phase==="queued")show();}};
+  return {reset, start, pause, preferences, reposition, sync, updateTranscript, deliveryChanged:()=>{if(current?.phase==="queued")show();}};
 })();

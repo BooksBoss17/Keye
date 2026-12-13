@@ -230,8 +230,10 @@ def status(store, deck, room, since=None, include_recoverable=False):
             result["link"]["wakeEnabled"] = bool(live["wake_endpoint"]) and (live["wake_endpoint"]!="workbuddy:window" or live["host"]=="WorkBuddy")
         if marker != since:
             messages = db.execute("""
-                SELECT m.id,m.link,m.state,m.message,m.reply,m.context,m.base,m.wake,l.host,l.label FROM session_messages m
-                JOIN session_links l ON m.link=l.id WHERE l.deck=? AND l.room=? ORDER BY m.rowid DESC LIMIT 100
+                SELECT m.id,m.link,m.state,m.message,m.reply,m.context,m.base,m.wake,l.host,l.label,
+                       r.rowid AS chatOrder,r.updated AS chatUpdated,r.steps AS chatSteps
+                FROM session_messages m JOIN session_links l ON m.link=l.id
+                LEFT JOIN agent_runs r ON r.deck=l.deck AND r.id=m.id WHERE l.deck=? AND l.room=? ORDER BY m.rowid DESC LIMIT 100
             """, (deck,room))
             result["messages"] = [{**dict(m), "context": json.loads(m["context"])} for m in messages]
         if include_recoverable:

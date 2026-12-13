@@ -110,7 +110,7 @@ const EditorPreview = (() => {
   }
   function present(id,x,y,keepInteraction=false) {
     const o=obj(id);
-    if(!o || reference)return false;
+    if(!o)return false;
     const steps=slide().steps.filter(s=>s.target===id);
     if(!steps.length && !["component","video","image"].includes(o.type))return false;
     const layer=[...$("canvas").children].find(n=>n.dataset.object===id);
@@ -141,7 +141,7 @@ const EditorPreview = (() => {
     if(performance.now()<ignoreUntil){e.preventDefault();return true;}
     let layer=e.target.closest(".layer[data-object]");
     if(!layer && e.target===$("canvas"))layer=document.elementFromPoint(e.clientX,e.clientY)?.closest(".layer[data-object]");
-    if(layer && !reference){
+    if(layer){
       const id=layer.dataset.object, o=obj(id);
       if(o?.type==="image" && o.asset && !slide().steps.some(s=>s.target===id)){
         const {clientX,clientY}=e;
@@ -196,7 +196,7 @@ const EditorPreview = (() => {
   // currently mounted on this canvas, and derive its object ID here in the parent.
   window.addEventListener("message",event=>{
     const m=event.data;
-    if(m?.type!=="keye-editor-component" || !S || stopPlay || reference ||
+    if(m?.type!=="keye-editor-component" || !S || stopPlay ||
        !Number.isFinite(m.x)||!Number.isFinite(m.y))return;
     const canvas=$("canvas");
     if (m.op === "zoom") {

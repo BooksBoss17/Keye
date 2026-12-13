@@ -77,7 +77,7 @@ const SessionDock = (() => {
     const duration=seconds>=60 ? Math.floor(seconds/60)+" 分钟" : seconds+" 秒";
     const make=(short,tone,detail,label=short)=>({short,tone,detail,title:host+" · "+label});
     if(link.private)return link.online ?
-      make("专用","on","独立会话，答复可在处理记录展开，不会出现在原桌面聊天。","专用会话") :
+      make("专用","on","独立会话，答复可在右侧「对话」展开，不会出现在原桌面聊天。","专用会话") :
       make("离线","attention","重新连接后再发送。");
     if(status.mode==="notify"){
       const problem=history.find(x=>x.link===link.id && x.state==="queued" && ["unavailable","uncertain"].includes(x.wake));
@@ -164,7 +164,7 @@ const SessionDock = (() => {
     const sent=await AgentInbox.send(context, message, base, interrupt, useApi ? "api" : link ? "session:"+link.id : "feedback");
     if(sent && !useApi && needsPrompt(target) && !interrupt){
       if(copy)await copyReceipt(target,false);
-      else toast("已保存，原聊天需手动领取。请查看处理记录");
+      else toast("已保存，原聊天需手动领取。请查看右侧「对话」");
     }
     return sent;
   }

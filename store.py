@@ -615,7 +615,9 @@ class Store:
                 "feedback": [
                     {**dict(r), "context": json.loads(r["context"])}
                     for r in db.execute(
-                        "SELECT id,context,message,state,reply FROM feedback WHERE deck=? ORDER BY rowid",
+                        """SELECT f.id,f.context,f.message,f.state,f.reply,r.rowid AS chatOrder,r.updated AS chatUpdated,r.steps AS chatSteps
+                           FROM feedback f LEFT JOIN agent_runs r ON r.deck=f.deck AND r.id=f.id
+                           WHERE f.deck=? ORDER BY f.rowid""",
                         (key,),
                     )
                 ],

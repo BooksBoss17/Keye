@@ -107,9 +107,9 @@ internal sealed class StudioWindow : Form
 
     private static Rectangle InitialWindowBounds(Rectangle area, float dpi)
     {
-        // Normal outer bounds include the resize borders around the visible 1075 x 765 window.
-        int width = Math.Min(area.Width * 92 / 100, (int)Math.Round(1087 * dpi / 96));
-        int height = Math.Min(area.Height * 92 / 100, (int)Math.Round(771 * dpi / 96));
+        // Allow for the design ribbon and a readable conversation alongside the canvas.
+        int width = Math.Min(area.Width * 92 / 100, (int)Math.Round(1252 * dpi / 96));
+        int height = Math.Min(area.Height * 92 / 100, (int)Math.Round(866 * dpi / 96));
         return new Rectangle(area.Left + (area.Width - width) / 2,
                              area.Top + (area.Height - height) / 2, width, height);
     }

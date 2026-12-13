@@ -163,9 +163,9 @@ async function gallery(home=false){
      assert.equal(await p.evaluate(()=>typeof window.THREE),'undefined');
      ok("gallery leaves the file, revision, save status and host window unchanged");
      await p.click("button[data-inspector=layers]");await p.click("#panelbody [data-object-id=scene]");
-     await p.click("#propertiesTab");
+     await p.locator("#designBody #componentOptions").waitFor();
      assert.equal(await p.locator(".library-choose").count(),0);
-     assert(!/选用资源|资源库|Three\.js|OrbitControls/i.test(await p.locator("#panelbody").innerText()));
+     assert(!/选用资源|资源库|Three\.js|OrbitControls/i.test(await p.locator("#designBody").innerText()));
      await p.click('#notesTab');
      const notes=p.locator('#notesPane textarea');
      const text=await notes.inputValue()+"\n资源预览保存验收";

@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/file-changes.css" />
     <link rel="stylesheet" href="/imports.css" />
     <link rel="stylesheet" href="/settings-screen.css" />
+    <link rel="stylesheet" href="/ribbon.css" />
   </head>
   <body>
     <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -177,6 +178,88 @@
         </button>
       </div>
     </header>
+    <section id="designRibbon" aria-label="设计与编辑">
+      <div class="ribbon-strip">
+        <div role="group" class="tools" aria-label="画布工具">
+          <div class="select-group">
+          <div class="selection-switch" role="group" aria-label="框选方式">
+            <svg aria-hidden="true"><use href="#i-box-select"/></svg>
+            <button id="selectTool" aria-pressed="true" aria-label="左键框选" title="在空白处按住左键拖动框选；拖动对象可移动它">
+              <span>左键<span>框选</span></span>
+            </button>
+            <button id="regionTool" aria-pressed="false" aria-label="右键框选" title="从画布任意位置按住右键拖动框选">
+              <span>右键<span>框选</span></span>
+            </button>
+          </div>
+          <button id="areaTool" type="button" aria-pressed="false" aria-label="划区识别" title="点击切换划区识别，或按住 Alt + 鼠标左键拖动，临时划区">
+            <span>划区<span>识别</span></span><kbd aria-hidden="true">Alt + 拖动</kbd>
+          </button>
+          </div>
+          <div class="insert-group">
+          <button id="textTool" aria-label="文本框" title="插入文本框">
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M3 5V3h14v2M10 3v14m-3 0h6" /></svg
+            ><span>文本框</span></button
+          ><button
+            id="shapeTool"
+            aria-label="插入"
+            title="插入常用形状、表格或公式"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="m10 2 8 8-8 8-8-8z" /></svg
+            ><span>插入</span></button
+          ><button
+            id="mediaTool"
+            aria-label="素材"
+            title="插入图片、音频或视频"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M2 4h16v12H2z M3 14l5-5 3 3 2-2 4 4" /></svg
+            ><span>素材</span>
+          </button>
+          </div>
+          <button id="designToggle" type="button" popovertarget="designBody" aria-label="设计" title="设计">
+            <svg class="ui-icon" aria-hidden="true"><use href="#i-design"/></svg><span>设计</span>
+          </button>
+          <button
+            id="inspectorToggle"
+            aria-label="编辑工具"
+            aria-expanded="false"
+            aria-controls="inspector"
+            title="编辑工具"
+          >
+            <svg class="ui-icon" aria-hidden="true">
+              <use href="#i-panel"></use></svg
+            ><span>编辑工具</span>
+          </button>
+        </div>
+        <div id="designBody" role="group" aria-label="设计"></div>
+      </div>
+    </section>
     <section id="agentBar" aria-label="Agent 编辑任务" hidden>
       <svg class="agent-spark" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M10 3C11 10 12 11 19 12C12 13 11 14 10 21C9 14 8 13 1 12C8 11 9 10 10 3Z"/>
@@ -263,108 +346,6 @@
         </div>
       </section>
       <section class="desk">
-        <div class="tools" aria-label="画布工具">
-          <div class="selection-switch" role="group" aria-label="框选方式">
-            <svg aria-hidden="true"><use href="#i-box-select"/></svg>
-            <button id="selectTool" aria-pressed="true" aria-label="左键框选" title="在空白处按住左键拖动框选；拖动对象可移动它">
-              <span>左键<span>框选</span></span>
-            </button>
-            <button id="regionTool" aria-pressed="false" aria-label="右键框选" title="从画布任意位置按住右键拖动框选">
-              <span>右键<span>框选</span></span>
-            </button>
-          </div>
-          <button id="areaTool" type="button" aria-pressed="false" aria-label="划区识别" title="点击切换划区识别，或按住 Alt + 鼠标左键拖动，临时划区">
-            <span>划区<span>识别</span></span>
-          </button>
-          <i></i>
-          <button id="textTool" aria-label="文本" title="插入文本框">
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="M3 5V3h14v2M10 3v14m-3 0h6" /></svg
-            ><span>文本</span></button
-          ><button
-            id="shapeTool"
-            aria-label="插入"
-            title="插入常用形状、表格或公式"
-          >
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="m10 2 8 8-8 8-8-8z" /></svg
-            ><span>插入</span></button
-          ><button
-            id="mediaTool"
-            aria-label="素材"
-            title="插入图片、音频或视频"
-          >
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="M2 4h16v12H2z M3 14l5-5 3 3 2-2 4 4" /></svg
-            ><span>素材</span>
-          </button>
-          <div class="grow"></div>
-          <button
-            id="inspectorToggle"
-            aria-label="编辑工具"
-            aria-expanded="false"
-            aria-controls="inspector"
-            title="编辑工具"
-          >
-            <svg class="ui-icon" aria-hidden="true">
-              <use href="#i-panel"></use></svg
-            ><span>编辑工具</span>
-          </button>
-          <button id="compare" title="对照原图" aria-label="原图">
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="M2 4h16v12H2z M10 4v12 M4 13l3-3 2 2" /></svg
-            ><span>原图</span></button
-          ><button
-            id="focusCanvas"
-            aria-label="专注画布"
-            title="专注画布"
-            aria-pressed="false"
-          >
-            <svg
-              viewBox="0 0 20 20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5" />
-            </svg>
-          </button>
-        </div>
         <div class="board">
           <div class="canvas-label">
             <span id="pagepos"></span><span id="pagelabel"></span>
@@ -472,10 +453,6 @@
                 </button>
               </div>
             </div>
-            <div class="history">
-              <h3>处理记录</h3>
-              <div id="feedbackLog" role="log" aria-live="polite"></div>
-            </div>
           </div>
           <div id="notesPane" hidden></div>
         </section>
@@ -498,11 +475,11 @@
       <aside id="inspector" class="panel" aria-label="编辑工具">
         <div id="panelGrip" class="side-grip" role="separator" tabindex="0" aria-orientation="vertical"
              aria-controls="inspector" aria-label="调整右侧工具栏宽度" title="拖动调整工具栏宽度，双击恢复默认"></div>
-        <div class="panel-tabs" aria-label="对象与页面工具">
-          <button data-inspector="design" id="propertiesTab">
+        <div class="panel-tabs" aria-label="右侧工具栏">
+          <button data-inspector="chat" id="chatTab" aria-controls="chatPane">
             <svg class="ui-icon" aria-hidden="true">
-              <use href="#i-design"></use></svg
-            >设计
+              <use href="#i-chat"></use></svg
+            >对话
           </button>
           <button data-inspector="layers">
             <svg class="ui-icon" aria-hidden="true">
@@ -516,7 +493,13 @@
           </button>
           <button id="inspectorClose" aria-label="关闭编辑工具">×</button>
         </div>
-        <div id="panelbody"></div>
+        <section class="history" id="chatPane" aria-labelledby="chatTab">
+          <div id="feedbackLog" role="log" aria-label="对话" aria-live="polite" tabindex="0"></div>
+          <button id="latestReply" hidden aria-label="跳到最新消息" title="跳到最新消息">
+            <svg class="ui-icon" aria-hidden="true"><use href="#i-down"/></svg>
+          </button>
+        </section>
+        <div id="panelbody" hidden></div>
       </aside>
     </div>
     <div id="toast" role="status" hidden></div>

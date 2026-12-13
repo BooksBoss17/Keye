@@ -331,7 +331,7 @@ const StudioTextEditor = (() => {
       if(action())e.preventDefault();
     },options);
     document.addEventListener("pointerdown",e=>{
-      if(c.modal||body.contains(e.target)||c.tools?.contains(e.target)||e.target.closest("#shapeTool"))return;
+      if(c.modal||body.contains(e.target)||c.tools?.contains(e.target)||e.target.closest("#shapeTool,#designToggle"))return;
       // Interrupting the remote task must not commit or blur a local text draft.
       if(e.target.closest("#agentStop")){e.preventDefault();return;}
       if(e.target.closest("#dialog") && $("dialogbody").querySelector(".insert-grid"))return;
@@ -417,7 +417,6 @@ const StudioTextEditor = (() => {
     const box=$("canvas").querySelector('[data-object="'+oid+'"]'),object=obj(oid);
     if(!box || !object || !["text","formula"].includes(object.type))return;
     if(drag)stopPointer();
-    focusCanvas(false);
     if(!selected.includes(oid))choose([oid]);
     const doc=create(object),face=box.querySelector(":scope > .visual");
     if(!face)return;
@@ -430,7 +429,7 @@ const StudioTextEditor = (() => {
     const c=current={doc,initial:JSON.stringify(doc),box,body,oldFace,object,oid,
       path:ep(oid,"richText"),base:S.revision,saved:$("saved").textContent,
       range:caret(0),pending:{},undo:[],redo:[],events:new AbortController()};
-    selectInspector("design",true);
+    renderDesign();
     bind(c);
     if(event){
       const range=document.caretRangeFromPoint(event.clientX,event.clientY);

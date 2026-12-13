@@ -12,7 +12,7 @@
 .rt-heading, .eq-head, .eq-footer, .rt-done, .eq-options {
   display:flex; align-items:center; justify-content:space-between; gap:8px;
 }
-#panelbody .rt-tools h3 { margin:5px 0 2px; }
+#designBody .rt-tools h3 { margin:5px 0 2px; }
 .rt-count { font-size:12px; color:var(--keye-muted); }
 .rt-fonts { display:grid; grid-template-columns:minmax(0,1fr) minmax(48px,27%) 33px; gap:6px; }
 .rt-fonts input, .rt-fonts select, .rt-para select {

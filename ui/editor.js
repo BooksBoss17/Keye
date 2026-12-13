@@ -12,13 +12,12 @@ let docId = "",
   selected = [],
   region = null,
   step = 0,
-  inspector = "design",
+  inspector = "chat",
   dockView = "chat",
   dockOpen = true,
   authoringScope = "auto",
   selectionButton = "left",
-  areaMode = false,
-  reference = false;
+  areaMode = false;
 const messageDraft = new Map();
 const attachingFiles = new Set();
 const attachmentDrafts=new Map();
@@ -161,6 +160,9 @@ function field(root, title, val, change, type = "text", choices = null) {
       input.append(new Option(v, k));
   } else if (type !== "textarea") input.type = type;
   input.value = val ?? "";
+  if (root.closest("#designBody")) {
+    input.title = choices ? title + " · " + (choices[val] || val) : type === "text" ? (val || title) : title;
+  }
   input.setAttribute("aria-label", title);
   if (type === "number") input.step = "any";
   const base = S.revision;
@@ -317,6 +319,8 @@ async function openDeck(id, leftCurrent=false) {
   boardIndex=0;
   AgentActivity.reset();
   docId = id;
+  inspector = "chat";
+  followChat = true;
   setAuthoringScope("auto");
   startHistory(state);
   S = state;
@@ -327,7 +331,6 @@ async function openDeck(id, leftCurrent=false) {
   selected = [];
   region = null;
   step = 0;
-  reference = false;
   if ($("dialog").open) $("dialog").close();
   const joining = SessionDock.enter(id);
   render();
@@ -427,18 +430,8 @@ $("oldfolder").onchange = async (e) => {
     e.target.value = "";
   }
 };
-function focusCanvas(on) {
-  if (on) showInspector(false);
-  $("workspace").classList.toggle("focus-canvas", on);
-  const ctl = $("focusCanvas");
-  ctl.setAttribute("aria-pressed", String(on));
-  ctl.title = on ? "退出专注视图（Esc）" : "专注画布";
-  ctl.setAttribute("aria-label", ctl.title);
-}
-$("focusCanvas").onclick = () =>
-  focusCanvas(!$("workspace").classList.contains("focus-canvas"));
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !stopPlay && !document.querySelector("dialog[open]")) {
+  if (e.key === "Escape" && !stopPlay && !document.querySelector("dialog[open], #designRibbon :popover-open")) {
     if(viewingBoards){ switchRail(false); $("slideMode").focus(); return; }
     if (drag) {
       stopPointer();
@@ -448,7 +441,7 @@ document.addEventListener("keydown", (e) => {
       choose([]);
     } else if ($("workspace").classList.contains("inspector-open")) {
       $("inspectorClose").click();
-    } else focusCanvas(false);
+    }
   }
 });
 function pickPage(id, following = false) {
@@ -457,7 +450,6 @@ function pickPage(id, following = false) {
   pageId = id;
   selected = [];
   region = null;
-  reference = false;
   step = 0;
   render();
 }
@@ -477,7 +469,6 @@ function visualKey(page) {
   return key;
 }
 let mountedPage = null,
-  mountedReference = false,
   canvasSize = "";
 let canvasStamp = null;
 function render(preserveFocus = false) {
@@ -487,8 +478,6 @@ function render(preserveFocus = false) {
   $("saved").textContent = failedWrites.has(docId) || S.unsaved ? "修改未保存" : "● 已保存";
   $("undo").disabled = !S.canUndo;
   $("redo").disabled = !S.canRedo;
-  $("compare").disabled = !slide().reference;
-  $("compare").classList.toggle("chosen", reference);
   $("pagepos").textContent =
     String(S.deck.order.indexOf(pageId) + 1).padStart(2, "0") +
     " / " +
@@ -506,12 +495,12 @@ function render(preserveFocus = false) {
     canvasSize !== S.deck.width + "/" + S.deck.height ||
     stamp !== canvasStamp ||
     mountedPage !== pageId ||
-    mountedReference !== reference ||
     region
   ) {
     paint();
   } else selectionPaint();
-  if (!preserveFocus || !$("panelbody").contains(focused)) panel();
+  if (!preserveFocus || !$("panelbody").contains(focused)) renderInspector();
+  if (!preserveFocus || (!$("designBody").contains(focused) && !StudioTextEditor.active)) renderDesign();
   renderDock(preserveFocus && $("notesPane").contains(focused));
   AgentActivity.reposition();
 }
@@ -609,7 +598,8 @@ function switchRail(show){
   if(!S || show===viewingBoards)return;
   viewingBoards=show;
   if(show){
-    showInspector(false);focusCanvas(false);
+    showInspector(false);
+    dismissDesign();
     EditorPreview.reset();stopInlinePreview?.();stopInlinePreview=null;
     if(thumbMenu.matches(":popover-open"))thumbMenu.hidePopover();
   }
@@ -824,18 +814,12 @@ function paint() {
     Classpage.styleCanvas(canvas, S.deck, slide(), source);
     canvas.replaceChildren(cached.fragment);
   } else Classpage.mount(canvas, S.deck, slide(), source, false, false, true, {deck:docId,page:pageId});
-  if (!reference) EditorPreview.mount(canvas);
+  EditorPreview.mount(canvas);
   canvas.classList.toggle("selecting-area",areaMode);
   mountedDoc = docId;
   canvasStamp = stamp;
   mountedPage = pageId;
-  mountedReference = reference;
   selectionPaint();
-  if (reference && slide().reference) {
-    const img = nodes("img", "", "reference");
-    img.src = source(slide().reference);
-    $("canvas").append(img);
-  }
   if (drag?.kind === "region") drag.marquee = marquee(drag.bounds);
   else if (region) marquee(region);
   const size = S.deck.width + "/" + S.deck.height;
@@ -873,7 +857,8 @@ function choose(ids) {
       chip.classList.toggle("on", on);
       chip.setAttribute("aria-pressed", String(on));
     }
-  } else panel();
+  } else renderInspector();
+  renderDesign();
   renderDock(true);
 }
 function setSelectionButton(button) {
@@ -905,10 +890,6 @@ $("areaTool").onclick = () => setAreaMode(!areaMode);
 $("holder").oncontextmenu = event => {
   if (EditorPreview.context(event)) return;
   if (selectionButton === "right" && !event.target.closest("input,textarea,.rt-editing")) event.preventDefault();
-};
-$("compare").onclick = () => {
-  reference = !reference;
-  render();
 };
 function coord(ev) {
   const r = $("canvas").getBoundingClientRect();
@@ -947,13 +928,12 @@ $("holder").onpointerdown = (e) => {
     });
   }
   const id = box?.dataset.object;
-  if (area || right || (left && (!id || reference))) {
+  if (area || right || (left && !id)) {
     region = null;
-    if (area) selected = [];
+    if (area && selected.length) choose([]);
     drag = { kind: "region", area, at, bounds: [at[0], at[1], 0, 0], base: S.revision };
     paint();
-  } else if (reference) return;
-  else if (id) {
+  } else if (id) {
     const r = box.getBoundingClientRect(),
       resizing =
         !e.target.closest(".component-grip") && selected.includes(id) &&
@@ -1146,9 +1126,10 @@ function cancelPointer(e) {
 $("canvas").onpointercancel = cancelPointer;
 $("canvas").onlostpointercapture = cancelPointer;
 const canvasText = () => {
-  focusCanvas(false);
-  selectInspector("design", true);
-  $("objectText")?.focus();
+  if (!$("objectText")) return;
+  if (compactRibbon.matches && !$("designBody").matches(":popover-open")) $("designToggle").click();
+  if (!$("objectText").closest(".details-sheet").matches(":popover-open")) $("editContent").click();
+  $("objectText").focus();
 };
 async function openFormula(oid=null) {
   const before=oid&&obj(oid),base=S.revision,originalPage=pageId,originalDoc=docId;
@@ -1171,7 +1152,7 @@ function editTextBox(id,event) {
   canvasText();
 }
 $("canvas").ondblclick = event => {
-  if (areaMode || event.altKey || reference || StudioTextEditor.active || event.target.closest("input,textarea")) return;
+  if (areaMode || event.altKey || StudioTextEditor.active || event.target.closest("input,textarea")) return;
   const id=document.elementFromPoint(event.clientX,event.clientY)?.closest("#canvas [data-object]")?.dataset.object;
   if(id&&obj(id))editTextBox(id,event);
 };
@@ -1206,7 +1187,6 @@ async function insert(kind, extra = {}) {
     o = { ...defaultObject(kind), ...extra };
   const originalDoc = docId,
     originalPage = pageId;
-  inspector = "design";
   choose([]);
   if (
     (await edit([set(ep(id), o), set(pp("order"), [...slide().order, id])])) &&
@@ -1338,6 +1318,10 @@ async function duplicateObjects() {
     choose(ids);
 }
 function panel() {
+  renderInspector();
+  renderDesign();
+}
+function renderInspector() {
   stopInlinePreview?.();
   stopInlinePreview = null;
   const body = $("panelbody");
@@ -1349,7 +1333,55 @@ function panel() {
     trigger.classList.toggle("on", on);
     trigger.setAttribute("aria-pressed", String(on));
   }
-  if (inspector !== "design") return renderObjectList(body);
+  $("chatPane").hidden = inspector !== "chat";
+  body.hidden = inspector === "chat";
+  if (!body.hidden) renderObjectList(body);
+  else if (followChat) latestMessage();
+}
+
+const compactRibbon = matchMedia("(max-width: 1023px), (max-height: 540px)");
+function sizeRibbon() {
+  const body = $("designBody");
+  dismissDesign();
+  body.popover = compactRibbon.matches ? "auto" : null;
+  if (!compactRibbon.matches) body.scrollTop = 0;
+}
+compactRibbon.addEventListener("change", sizeRibbon);
+sizeRibbon();
+
+// Keep long fields in the top layer, outside the fixed-height strip. Native
+// popovers handle outside clicks, Escape and nested compact-mode panels.
+function ribbonPopup(root, title, id) {
+  const trigger = nodes("button", title, "ribbon-more");
+  const sheet = nodes("section", "", "details-sheet");
+  trigger.id = id;
+  sheet.popover = "auto";
+  sheet.setAttribute("aria-label", title);
+  trigger.popoverTargetElement = sheet;
+  const head = nodes("header");
+  const close = button("×", () => sheet.hidePopover());
+  close.setAttribute("aria-label","关闭" + title);
+  head.append(nodes("strong",title),close);
+  sheet.append(head);
+  sheet.addEventListener("beforetoggle", event => {
+    if (event.newState !== "open") return;
+    const rect = trigger.getBoundingClientRect();
+    sheet.style.setProperty("--origin", Math.round(rect.left) + "px");
+    sheet.style.setProperty("--top", Math.round(rect.bottom + 6) + "px");
+  });
+  root.append(trigger,sheet);
+  return sheet;
+}
+function dismissDesign() {
+  for (const sheet of $("designRibbon").querySelectorAll(":popover-open")) {
+    if (sheet.matches(":popover-open")) sheet.hidePopover();
+  }
+}
+function renderDesign() {
+  const body = $("designBody");
+  body.replaceChildren();
+  body.dataset.kind = StudioTextEditor.active ? "typing" : !selected.length ? "page" :
+    selected.length === 1 ? obj(selected[0]).type : "multiple";
   if (StudioTextEditor.active)return StudioTextEditor.tools(body);
   if (!selected.length) {
     const a = section(body, "页面");
@@ -1368,7 +1400,7 @@ function panel() {
       const key = await MotionGallery.pickTransition(current);
       if (key && key !== current && here(loc)) {
         await edit([set(pp("transition"), key)], loc.base);
-        if (here(loc)) $("panelbody").querySelector(".transition-picker")?.focus();
+        if (here(loc)) $("designBody").querySelector(".transition-picker")?.focus();
       }
     }, "transition-picker");
     picker.setAttribute("aria-label", "切换效果：" + transitions[current]);
@@ -1387,7 +1419,7 @@ function panel() {
     duration.min = 0;
     duration.max = 20;
     duration.step = 0.1;
-    const b = section(body, "幻灯片");
+    const b = section(body, "文稿");
     field(b, "幻灯片名称", S.deck.title, (v, base) =>
       edit([set(["title"], v)], base),
     );
@@ -1399,7 +1431,7 @@ function panel() {
       "color",
     );
     const themeActions = nodes("div", "", "theme-actions");
-    b.append(themeActions);
+    body.append(themeActions);
     for (const [scope,label] of [["page","统一本页主题色"],["deck","统一所有幻灯片主题色"]]) {
       themeActions.append(button(label, async () => {
         if (!await finishEdits())return toast("请先确认配色修改已保存到编辑器");
@@ -1418,12 +1450,8 @@ function panel() {
       },"outline"));
     }
     if (S.deck.importReport) {
-      const details = nodes("details");
-      details.append(
-        nodes("summary", "导入说明"),
-        nodes("p", S.deck.importReport.join("\n"), "minor"),
-      );
-      body.append(details);
+      const details = ribbonPopup(body, "导入说明", "importDetails");
+      details.append(nodes("p", S.deck.importReport.join("\n"), "minor"));
     }
     return;
   }
@@ -1431,8 +1459,9 @@ function panel() {
     o = obj(id),
     a = section(
       body,
-      selected.length === 1 ? o.name : "选中 " + selected.length + " 个对象",
+      selected.length === 1 ? names[o.type] || "对象" : "选中 " + selected.length + " 个对象",
     );
+  a.classList.add("object-info");
   const originalPage = pageId,
     originalIDs = [...selected];
   const props = (k, v, b) =>
@@ -1450,15 +1479,19 @@ function panel() {
       ink:{...o.ink,view:[x-extra/2,y-extra/2,w+extra,h+extra]}};
     return edit([set(["slides",originalPage,"elements",id],updated)],base);
   };
+  let appearanceHost = body;
   if (selected.length === 1) {
     field(a, "名称", o.name, (v, b) => props("name", v, b));
     if (o.type === "component") {
+      const playback = section(body, "组件播放");
+      const options = ribbonPopup(a,"组件设置","componentOptions");
+      appearanceHost = options;
       const mode = o.playbackMode || "";
       const changeOption = key => (v, base) => {
         const path = ["slides", originalPage, "elements", id, key];
         return edit([v ? set(path, v) : del(path)], base);
       };
-      field(a, "播放方式", mode, changeOption("playbackMode"), "text", {
+      field(playback, "播放方式", mode, changeOption("playbackMode"), "text", {
         "": "兼容原稿", auto: "自动展示", step: "分步播放",
         interactive: "自主交互", hybrid: "混合控制",
       });
@@ -1469,28 +1502,28 @@ function panel() {
         interactive: "可先自动示范。操作后保留结果，翻页推进其他内容。",
         hybrid: "按步引导，也可随时接管。接管后自动跳过本模型后续预设。",
       };
-      a.append(nodes("p", help[mode], "minor"));
+      options.append(nodes("p", help[mode], "minor"));
       const effects = slide().steps.filter(s => s.target === id && s.effect === "component");
       if (mode === "auto" || mode === "step") {
-        field(a, "局部播放", o.localPlayback || "", changeOption("localPlayback"), "text", {
+        field(playback, "局部播放", o.localPlayback || "", changeOption("localPlayback"), "text", {
           "": "不显示控件", pause: "暂停与继续", replay: "重播", basic: "暂停、重播", full: "暂停、重播、倍速",
         });
         if (o.localPlayback)
-          a.append(nodes("p", "仅在组件使用可页时钟或标记了 CSS 动画时显示，按钮位于右下角。", "minor"));
+          options.append(nodes("p", "仅在组件使用可页时钟或标记了 CSS 动画时显示，按钮位于右下角。", "minor"));
       }
       if (mode === "auto" && o.actions?.length)
-        field(a, "进入时动作", o.entryAction || "", changeOption("entryAction"), "text",
+        field(playback, "进入时动作", o.entryAction || "", changeOption("entryAction"), "text",
           Object.fromEntries([["","组件自行启动"], ...o.actions.map(x => [x,x])]));
       if (mode === "interactive" || mode === "hybrid") {
-        field(a, "跨页返回", o.rememberState ? "save" : "reset",
+        field(playback, "跨页返回", o.rememberState ? "save" : "reset",
           (v,b) => props("rememberState", v === "save", b), "text",
           {reset: "重新进入", save: "恢复已提交状态"});
-        if (o.rememberState) a.append(nodes("p","只在本次放映内有效，需组件支持保存和恢复。","minor"));
+        if (o.rememberState) options.append(nodes("p","只在本次放映内有效，需组件支持保存和恢复。","minor"));
       }
       if (effects.length && !Classpage.enabled(slide(), effects[0]))
-        a.append(nodes("p", "放映时跳过 " + effects.length + " 个组件动作，原步骤保留。", "minor"));
+        options.append(nodes("p", "放映时跳过 " + effects.length + " 个组件动作，原步骤保留。", "minor"));
       if (mode === "step" && !effects.length)
-        a.append(nodes("p","尚未绑定动作。请在动画窗格添加组件动作。","minor"));
+        options.append(nodes("p","尚未绑定动作。请在动画窗格添加组件动作。","minor"));
       for (const [key, val] of Object.entries(o.parameters || {})) {
         const title =
           {
@@ -1503,7 +1536,7 @@ function panel() {
             daylight: "昼夜分界",
           }[key] || key;
         field(
-          a,
+          options,
           title,
           val,
           (next, b) =>
@@ -1526,7 +1559,7 @@ function panel() {
       }
       const details = nodes("details");
       details.append(nodes("summary", "编辑组件源码"));
-      a.append(details);
+      options.append(details);
       field(details, "HTML", o.html, (v, b) => props("html", v, b), "textarea");
       field(
         details,
@@ -1552,8 +1585,9 @@ function panel() {
     } else if (o.richText || o.type==="formula") {
       a.append(button(o.type==="formula"&&!o.richText?"编辑公式":"编辑文字与公式",()=>editTextBox(id),"rt-add-formula"));
     } else if (!["image", "video", "audio", "ink"].includes(o.type)) {
+      const content = ribbonPopup(a, ["chart", "table"].includes(o.type) ? "编辑数据" : "编辑内容", "editContent");
       const f = field(
-        a,
+        content,
         o.type === "table"
           ? "表格（Tab 分列）"
           : o.type === "chart"
@@ -1565,11 +1599,11 @@ function panel() {
       );
       f.id = "objectText";
       f.rows = 3;
-      if(o.type==="text")a.append(button("编辑文字与公式",()=>editTextBox(id),"rt-add-formula"));
+      if(o.type==="text")content.append(button("编辑文字与公式",()=>editTextBox(id),"rt-add-formula"));
     }
   }
   const g = nodes("div", "", "fieldgrid");
-  a.append(g);
+  section(body, "位置与大小").append(g);
   for (const [k, label] of Object.entries({
     x: "X",
     y: "Y",
@@ -1580,8 +1614,9 @@ function panel() {
   }))
     field(g, label, o[k], (v, b) => k === "size" && o.type === "ink" && selected.length === 1
       ? penSize(v,b) : props(k, v, b), "number");
-  const s = section(body, "外观"),
+  const s = section(appearanceHost, o.type === "ink" ? "笔迹" : "外观"),
     grid = nodes("div", "", "fieldgrid");
+  if (appearanceHost === body) s.classList.add("appearance");
   s.append(grid);
   field(grid, o.type === "ink" ? "笔画颜色" : "文字颜色", o.color, (v, b) => props("color", v, b), "color");
   if (o.type === "ink" && selected.length === 1) {
@@ -1608,8 +1643,11 @@ function panel() {
     center: "居中",
     right: "右对齐",
   });
+  const actions = nodes("div", "", "object-actions");
+  body.append(actions);
+  const more = ribbonPopup(actions, "排列与操作", "objectOptions");
   const row = nodes("div", "", "buttonline");
-  body.append(row);
+  more.append(row);
   row.append(
     button("置底", () =>
       edit([
@@ -1629,9 +1667,12 @@ function panel() {
     ),
     button("复制", duplicateObjects),
     button("删除", removeObjects),
-    button("添加动画", addStep),
   );
-  arrangeSelection(body);
+  if (selected.length > 1) {
+    a.classList.add("multi-info");
+    arrangeSelection(a);
+  } else arrangeSelection(more);
+  actions.append(button("添加动画", addStep));
 }
 function arrangeSelection(root) {
   const acts = nodes("div", "", "buttonline");
@@ -1681,6 +1722,7 @@ let currentDraft = "",
   feedbackSending = false;
 function renderDock(keepNotes = false) {
   if ($("editorSettings").open) updateConnectionSettings();
+  renderChat();
   const chat = dockView === "chat";
   if (!chat || !dockOpen) $("chatDelivery").hidden=true;
   $("dock").classList.toggle("collapsed", !dockOpen);
@@ -1738,19 +1780,39 @@ function renderDock(keepNotes = false) {
     [pageLabel, scope === "scene" && "AI 自定义", where, "步骤 " + step];
   $("feedbackContext").textContent = details.filter(Boolean).join(" · ");
   $("feedbackContext").title = $("feedbackContext").textContent;
+}
+let followChat = true;
+const logPane = $("feedbackLog");
+function latestMessage() {
+  followChat = true;
+  logPane.scrollTop = logPane.scrollHeight;
+  $("latestReply").hidden = true;
+}
+$("latestReply").onclick = latestMessage;
+logPane.addEventListener("scroll", () => {
+  if (!logPane.clientHeight) return;
+  followChat = logPane.scrollHeight - logPane.clientHeight - logPane.scrollTop < 28;
+  $("latestReply").hidden = followChat;
+});
+new ResizeObserver(() => {
+  if (logPane.clientHeight && followChat) latestMessage();
+}).observe(logPane);
+
+function renderChat() {
   if (S.feedback === shownFeedback && S.deck.order === shownPageOrder && shownSessionMarker === SessionDock.marker) return;
   shownSessionMarker = SessionDock.marker;
   shownFeedback = S.feedback;
   shownPageOrder = S.deck.order;
-  const log = $("feedbackLog"),
-    oldScroll = log.scrollTop;
-  const entries = S.feedback
-    .slice()
-    .reverse()
-    .map((f) => {
+  const oldScroll = logPane.scrollTop;
+  // Local feedback and paired conversations use opposite query orders.
+  // Their task sequence is shared. Older imports may predate task tracking.
+  const entries = [...S.feedback, ...SessionDock.history.slice().reverse()]
+    .sort((a,b) => (a.chatOrder ?? 0) - (b.chatOrder ?? 0))
+    .map(f => {
       const row = nodes("div", "", "feedback");
       const page = S.deck.order.indexOf(f.context.slide);
-      const status = {
+      const location = page < 0 ? "原页已删除" : "第 " + (page+1) + " 页";
+      const status = f.link ? SessionDock.labels[f.state] : {
         pending: "待处理",
         scheduled: "排队中",
         needs_input: "需要补充",
@@ -1761,34 +1823,40 @@ function renderDock(keepNotes = false) {
       const receipt=stats?(stats.edits?"已写入 "+stats.edits+" 项修改":"未改稿"):"";
       const level=f.context.apiEffort;
       const effort=level===undefined?"":" · "+(level==="none"||level==="off"?"Off":level||"模型默认");
-      const header=(receipt||status)+" · "+(page<0?"原页已删除":"第 "+(page+1)+" 页")+effort;
-      if(stats)row.title="内置 Agent · "+stats.rounds+" 轮 · "+stats.previews+" 次预览";
-      row.append(nodes("small",header));
-      ReplyReader.add(row,f,header);
+      const actor = f.host || f.label || (stats ? "内置 Agent" : "Agent");
+      const header = actor + " · " + (receipt || status || f.state) + " · " + location + effort;
+      row.dataset.message = f.id;
+      row.dataset.state = f.state;
+      const meta = nodes("small",actor + " · " + (receipt || status || f.state) + effort);
+      meta.title = f.label || header;
+      row.append(meta);
+      ReplyReader.add(row, f, header, location);
+      const steps = nodes("div","","chat-writes");
+      steps.dataset.count = f.chatSteps || 0;
+      steps.hidden = true;
+      row.querySelector(".reader-heading").after(steps);
       if(stats)row.append(nodes("small",stats.rounds+" 轮调用"+(stats.previews?" · "+stats.previews+" 次预览":"")+
         (stats.tokens?" · "+stats.tokens+" tokens":""),"native-receipt"));
+      if (f.state==="queued" && SessionDock.needsPrompt(f.link)) {
+        SessionDock.addReceiptAction(row);
+      } else if(f.state==="queued" && ["busy","sent","uncertain","unavailable","dispatching"].includes(f.wake)) {
+        const unavailable = f.host==="WorkBuddy"
+          ? "留言已保留。请打开已绑定的 WorkBuddy 聊天，向上滚动至配对消息或上次可页提醒，保持输入框空闲。也可在原聊天说「领取可页留言」。"
+          : "目标会话当前不可达，留言已保留";
+        row.append(nodes("small",({busy:"聊天忙碌，稍后提醒",sent:"已发唤醒提醒，尚未领取",uncertain:"提醒结果未确认，等待会话领取",unavailable,dispatching:"提醒已提交或正在确认"})[f.wake]));
+      }
       return row;
     });
-  const linked = SessionDock.history.map(f => {
-    const row=nodes("div","","feedback");
-    const header=(f.host || f.label || "外部会话")+" · "+SessionDock.labels[f.state]+" · 第 "+f.context.pageNumber+" 页";
-    const meta=nodes("small",header);meta.title=f.label||header;row.append(meta);
-    ReplyReader.add(row,f,header);
-    if (f.state==="queued" && SessionDock.needsPrompt(f.link)) {
-      SessionDock.addReceiptAction(row);
-    } else if(f.state==="queued" && ["busy","sent","uncertain","unavailable","dispatching"].includes(f.wake)) {
-      const unavailable = f.host==="WorkBuddy"
-        ? "留言已保留。请打开已绑定的 WorkBuddy 聊天，向上滚动至配对消息或上次可页提醒，保持输入框空闲。也可在原聊天说「领取可页留言」。"
-        : "目标会话当前不可达，留言已保留";
-      row.append(nodes("small",({busy:"聊天忙碌，稍后提醒",sent:"已发唤醒提醒，尚未领取",uncertain:"提醒结果未确认，等待会话领取",unavailable,dispatching:"提醒已提交或正在确认"})[f.wake]));
-    }
-    return row;
-  });
-  entries.unshift(...linked);
-  log.replaceChildren(
-    ...(entries.length ? entries : [nodes("span", "暂无反馈", "minor")]),
-  );
-  log.scrollTop = oldScroll;
+  if (!entries.length) {
+    const empty = nodes("div","","chat-empty");
+    empty.append($("chatTab").querySelector("svg").cloneNode(true),
+      nodes("strong","还没有对话"),nodes("p","在画布下方发送消息，答复会显示在这里。"));
+    entries.push(empty);
+  }
+  logPane.replaceChildren(...entries);
+  AgentActivity.updateTranscript();
+  if (followChat) latestMessage();
+  else logPane.scrollTop = oldScroll;
 }
 function showDock(view, focus = false) {
   dockView = view;
@@ -1850,7 +1918,12 @@ async function sendFeedback(interrupt) {
       if(images.length)context.imageAttachments=[...new Set(images)];
       outgoing=lines.map(line=>attached.has(line)?line.split(/[\\/]/).pop():line).join("\n");
     }
+    const deck = docId;
     if (await SessionDock.send(context, outgoing, S.revision, interrupt)) {
+      if (deck === docId) {
+        selectInspector("chat");
+        latestMessage();
+      }
       if (restoreDraft(key) === message) {
         messageDraft.set(key, "");
         draftImages(key).clear();
@@ -2188,7 +2261,7 @@ function reorderAnimation(loc, from, to) {
 function syncAnimationCues() {
   const canvas = $("canvas");
   canvas.querySelectorAll(".motion-cue").forEach((n) => n.remove());
-  if (inspector !== "time" || reference) return;
+  if (inspector !== "time") return;
   const perObject = new Map();
   Classpage.timeline(slide()).forEach((items, group) => {
     for (const s of items) {
@@ -2715,12 +2788,6 @@ function editStep(i) {
 }
 const narrow = matchMedia("(max-width: 820px)");
 function showInspector(open) {
-  if (
-    open &&
-    narrow.matches &&
-    $("workspace").classList.contains("focus-canvas")
-  )
-    focusCanvas(false);
   $("workspace").classList.toggle("inspector-open", open && narrow.matches);
   $("inspectorToggle").setAttribute(
     "aria-expanded",
@@ -2730,7 +2797,7 @@ function showInspector(open) {
 function selectInspector(view, reveal = false) {
   inspector = view;
   if (reveal) showInspector(true);
-  panel();
+  renderInspector();
 }
 for (const trigger of document.querySelectorAll("[data-inspector]")) {
   trigger.onclick = () => selectInspector(trigger.dataset.inspector);
@@ -3281,6 +3348,7 @@ if (desktop) {
   });
 }
 async function present(fromStart = false) {
+  dismissDesign();
   EditorPreview.reset();
   stopInlinePreview?.();
   stopInlinePreview = null;

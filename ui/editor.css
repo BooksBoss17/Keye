@@ -139,7 +139,7 @@ textarea:focus {
   padding: 2px 8px;
 }
 #workspace {
-  height: calc(100dvh - 59px);
+  height: calc(100dvh - var(--agent-top));
   display: grid;
   grid-template-columns: 190px minmax(0, 1fr) 270px;
   overflow: hidden;
@@ -433,13 +433,6 @@ textarea:focus {
 .preset {
   min-width: 32px;
 }
-.reference {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
 .status busy {
   color: var(--keye-accent);
 }
@@ -591,17 +584,10 @@ dialog::backdrop {
   height: 17px;
   flex: none;
 }
-.tools .chosen,
-#focusCanvas[aria-pressed="true"] {
+.tools .chosen {
   color: var(--keye-accent-ink);
   background: var(--keye-tint);
   box-shadow: inset 0 0 0 1px var(--keye-tint-line);
-}
-#focusCanvas {
-  border-left: 1px solid var(--line);
-  border-radius: 0;
-  margin-left: 3px;
-  padding-left: 12px;
 }
 .board {
   background-color: var(--keye-workbench);
@@ -704,18 +690,6 @@ dialog::backdrop {
   right: 0;
   height: 1px;
 }
-#workspace.focus-canvas {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-}
-.focus-canvas > .rail,
-.focus-canvas > .panel,
-.focus-canvas .lower {
-  display: none;
-}
-.focus-canvas .board {
-  padding: 14px 24px;
-}
 button:focus-visible {
   outline: 2px solid var(--keye-accent);
   outline-offset: 2px;
@@ -784,7 +758,7 @@ button:focus-visible {
 #undo span, #redo span { display: none; }
 .docname { min-width: 0; max-width: 28vw; font-size: 14px; }
 #saved { font-size: 11px; color: var(--keye-muted); flex: none; }
-#workspace { position: relative; height: calc(100dvh - 58px); grid-template-columns: var(--rail-width,clamp(142px,13vw,205px)) minmax(0,1fr) var(--panel-width,clamp(264px,21vw,344px)); }
+#workspace { position: relative; grid-template-columns: var(--rail-width,clamp(142px,13vw,205px)) minmax(0,1fr) var(--panel-width,clamp(264px,21vw,344px)); }
 .rail, .panel { position: relative; }
 .rail { container: rail / inline-size; }
 .panel { container: inspector / inline-size; }
@@ -810,7 +784,7 @@ button:focus-visible {
 .panel-tabs button { flex: 1; padding: 7px 5px; font-size: 13px; border-radius: 0; gap: 5px; }
 .panel-tabs button.on, .dock-head button.on { color: var(--keye-accent-ink); background: var(--keye-tint); box-shadow: inset 0 -2px var(--keye-accent); }
 #panelbody { flex: 1; min-height: 0; padding: 12px 15px; scrollbar-gutter: stable; }
-#panelbody h3, .history h3 { color: var(--keye-text); font-weight: 650; font-size: 13px; margin: 4px 0 10px; }
+#panelbody h3 { color: var(--keye-text); font-weight: 650; font-size: 13px; margin: 4px 0 10px; }
 #panelbody .chip[data-type] {
   display: flex; width: 100%; align-items: center; justify-content: flex-start;
   margin: 0 0 4px; min-height: 32px; padding: 6px 9px; text-align: left; overflow-wrap: anywhere;
@@ -834,7 +808,7 @@ button:focus-visible {
 .collapsed #dockToggle svg { transform: rotate(180deg); }
 #pending:not(:empty) { font: 11px system-ui; border-radius: 4px; background: var(--keye-tint); padding: 1px 4px; }
 #pending:empty { display: none; }
-#conversation { display: grid; grid-template-columns: minmax(0,1.7fr) minmax(130px,1fr); flex: 1; min-height: 0; container: conversation / size; }
+#conversation { display: grid; grid-template-columns: minmax(0,1fr); flex: 1; min-height: 0; container: conversation / size; }
 #conversation[hidden], #notesPane[hidden] { display: none; }
 .composer { display: grid; grid-template-columns:minmax(0,1fr); grid-template-rows: auto minmax(27px,1fr) auto; gap: 5px; padding: 7px 14px; min-height: 0; min-width: 0; }
 #feedbackContext { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; line-height: 1.25; }
@@ -941,8 +915,6 @@ button:focus-visible {
 #sessionSheet .copy-result { color: var(--keye-text); font-size: 12px; }
 #sendFeedback { flex: none; padding: 4px 10px; min-height: 28px; font-size: 12px; }
 #sendFeedback .ui-icon { width: 13px; height: 13px; }
-.history { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-left: 1px solid var(--line); padding: 8px 12px; }
-.history h3 { font-size: 12px; margin: 0 0 6px; }
 #feedbackLog { overflow: auto; overscroll-behavior: contain; }
 .feedback { padding: 5px 0 7px; font-size: 12px; }
 .feedback:first-child { border-top: 0; }
@@ -1006,7 +978,6 @@ button:focus-visible {
   #message { padding-block: 1px; line-height: 1.25; }
   .composer-actions #sendFeedback, #addFeedbackFiles, .composer-actions .connection { min-height: 22px; padding-block: 1px; }
 }
-#workspace.focus-canvas { grid-template-columns: minmax(0,1fr); }
 
 /* The gallery and the running order use the same original pictograms. */
 .motion-mark {
@@ -1103,7 +1074,6 @@ dialog.motion-gallery {
   border-radius: 3px; font: 600 10px/1.25 system-ui,sans-serif; white-space: nowrap; pointer-events: none;
 }
 .motion-cue.inside { right: auto; left: 0; }
-.focus-canvas .motion-cue { display: none; }
 @media (max-width: 580px) {
   .motion-gallery-head { margin: 10px 12px 6px; }
   .motion-gallery > input { width: calc(100% - 24px); margin: 0 12px; }
@@ -1145,44 +1115,22 @@ dialog.motion-gallery {
 .tools .selection-switch button[aria-pressed="false"]:hover { background:var(--keye-hover); color:var(--keye-accent-ink); }
 .selection-switch svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 /* The panes are independently resizable. Fit controls to the pane, not the monitor. */
-@container desk (width < 760px) {
-  .tools { padding:5px 7px; gap:3px; }
-  .tools button { padding-inline:6px; }
-  .tools i { margin-inline:1px; }
-  #focusCanvas { margin-left:0; padding-left:7px; }
-}
-@container desk (width < 650px) {
-  .tools > button > span, .tools i { display:none; }
-  .tools > button { min-width:32px; }
-}
 @container desk (width < 475px) {
-  .tools { padding:4px; gap:2px; }
-  .tools .selection-switch button { padding-inline:5px; }
-  .tools > button { min-width:29px; padding-inline:4px; }
-  #focusCanvas { padding-left:5px; }
   .status { gap:5px; padding-inline:5px; }
   .canvas-zoom { gap:1px; flex:none; }
   .canvas-zoom select { width:102px; }
   .canvas-zoom input[type=range] { width:54px; }
   .dock-head { padding-inline:5px; }
   .dock-head button { padding:4px 6px; }
-  #conversation { grid-template-columns:minmax(0,1fr) clamp(76px,27%,122px); }
-  .composer, .history { padding:5px 7px; }
+  .composer { padding:5px 7px; }
   .composer-actions { gap:4px; }
   #sendFeedback { padding:3px 6px; }
 }
-@container desk (width < 425px) {
-  .selection-switch span span { display:none; }
-}
 @container desk (width < 375px) {
-  .tools { padding:3px; gap:1px; }
-  .tools > button, #focusCanvas { padding-inline:3px; min-width:26px; }
-  .tools .selection-switch > svg, #dimensions, #sendFeedback .ui-icon { display:none; }
-  .tools .selection-switch { --icon-slot:0px; grid-template-columns:repeat(2,1fr); padding-inline:3px; }
-  .tools .selection-switch button { padding-inline:6px; }
+  #dimensions, #sendFeedback .ui-icon { display:none; }
   .board { padding-inline:6px; }
-  .composer, .history { padding-inline:4px; }
-  .history h3, .composer-actions button, #addFeedbackFiles, #sendFeedback { font-size:11px; }
+  .composer { padding-inline:4px; }
+  .composer-actions button, #addFeedbackFiles, #sendFeedback { font-size:11px; }
   #addFeedbackFiles, #sendFeedback { padding-inline:3px; }
   .composer-actions { gap:2px; }
   #message { padding-inline:4px; font-size:12px; }
@@ -1191,18 +1139,10 @@ dialog.motion-gallery {
   .dock-head .tabs { min-width:0; }
   #pending { max-width:3em; overflow:hidden; text-overflow:ellipsis; }
 }
-@container desk (width < 330px) {
-  .tools #areaTool span span { display:none; }
-  .tools .selection-switch button { padding-inline:4px; }
-}
 @container desk (width < 290px) {
-  .tools { padding-inline:1px; gap:0; overflow-x:auto; scrollbar-width:thin; }
-  .tools > button, #focusCanvas { min-width:24px; padding-inline:2px; }
-  .tools .selection-switch button { padding-inline:1px; }
   .dock-head .tabs svg, #feedbackContext, #selectionStatus { display:none; }
   .canvas-zoom { flex:1; }
   .canvas-zoom input[type=range] { flex:1; }
-  #conversation { grid-template-columns:minmax(0,1fr) 65px; }
 }
 @container rail (width < 143px) {
   .rail-head { flex-wrap:wrap; justify-content:center; gap:3px; padding:5px 10px 5px 5px; }
@@ -1257,8 +1197,6 @@ dialog.motion-gallery {
 }
 @media (max-height:425px) {
   .appbar { height:42px; }
-  #workspace { height:calc(100dvh - 42px); }
-  .desk .tools { padding-block:2px; }
   .desk .board { min-height:0; padding-block:5px; }
   .lower:not(.collapsed) { height:max(116px,34vh); }
   .lower:not(.collapsed).sized { height:clamp(116px,var(--dock-height),min(46vh,100dvh - 190px)); }
@@ -1276,7 +1214,6 @@ dialog.motion-gallery {
 @media (max-height:300px) {
   .desk { overflow-y:auto; }
   .desk .board { min-height:42px; }
-  .desk .tools { flex:none; }
 }
 @media (prefers-reduced-motion: reduce) { .selection-switch::before { transition: none; } }
 .appbar #historyToggle { min-width:24px; padding:4px 2px; }

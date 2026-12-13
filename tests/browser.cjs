@@ -104,8 +104,9 @@ async function until(fn) {
       async () => (await state(ids.demo)).deck.slides.p1.order.length === beforeInsert + 1,
     );
     await p.waitForFunction(
-      () => document.querySelector("#panelbody h3")?.textContent === "文本框",
+      () => document.querySelector("#designBody h3")?.textContent === "文本框",
     );
+    await p.click("#editContent");
     await p.locator("#objectText").fill("协同编辑演示");
     await p.locator("#objectText").press("Tab");
     await until(async () =>
@@ -132,7 +133,7 @@ async function until(fn) {
       .locator("#panelbody")
       .getByRole("button", { name: "标题", exact: true })
       .click();
-    await p.locator("#propertiesTab").click();
+    await p.click("#editContent");
     const localText = p.locator("#objectText");
     await localText.fill("老师未提交的标题");
     const base = (await state(ids.demo)).revision;

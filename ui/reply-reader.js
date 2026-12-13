@@ -148,7 +148,7 @@ const ReplyReader = (() => {
     if(!panel.open)panel.showModal();
     paper.scrollTop=0;paper.focus({preventScroll:true});
   }
-  function add(row,item,header){
+  function add(row,item,header,location){
     const question=String(item.message||""),reply=String(item.reply||"");
     const stats=item.context?.nativeResult;
     const details=stats?" · "+stats.rounds+" 轮调用 · "+stats.previews+" 次预览"+(stats.tokens?" · "+stats.tokens+" tokens":""):"";
@@ -160,12 +160,17 @@ const ReplyReader = (() => {
     const inspect=()=>open(entry,button);
     button.addEventListener("click",inspect);
     head.append(meta,button);
-    const previewOf=value=>value.length<=480?value:value.slice(0,480).replace(/[\ud800-\udbff]$/,"")+"…";
-    row.append(head,el("p",previewOf(question),"reader-prompt"));
+    const previewOf=value=>value.length<=1000?value:value.slice(0,1000).replace(/[\ud800-\udbff]$/,"")+"…";
+    const stamp=el("small",location,"reader-location");
+    if(item.chatUpdated){
+      const updated=new Date(item.chatUpdated*1000);
+      stamp.textContent+=" · "+updated.toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
+      stamp.title="最后更新 "+updated.toLocaleString("zh-CN");
+    }
+    row.append(el("p",previewOf(question),"reader-prompt"),stamp,head);
     if(reply){
-      const text=previewOf(reply).replace(/^\s*#{1,6}\s+/gm,"").replace(/\*\*([^*\n]+)\*\*/g,"$1")
-        .replace(/\s+/g," ").trim();
-      const preview=el("div",text,"reader-preview");
+      const preview=el("div",null,"reader-preview");
+      preview.append(render(previewOf(reply)));
       preview.title="点按查看全文";
       preview.onclick=()=>{if(!getSelection()?.toString())inspect()};
       row.append(preview);

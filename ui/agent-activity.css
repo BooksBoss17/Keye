@@ -1,5 +1,5 @@
 /* Local editor chrome only. No decorations are added to slide content. */
-:root { --agent-bar: 39px; --agent-top: 58px; }
+:root { --agent-bar: 39px; --agent-top: calc(var(--app-height) + var(--ribbon-height)); }
 #agentBar[data-floating] {
   position:fixed; inset:var(--agent-top) 0 auto 0; z-index:20;
   box-shadow:0 2px 8px #15367718;
@@ -68,7 +68,7 @@ body:has(#agentBar:not([hidden],[data-floating])) #workspace {
   background:#247bff; box-shadow:0 0 0 2px white,0 1px 7px #1a69ec9e;
 }
 body:has(#presentation:not([hidden])) :is(#agentBar,#agentGlow,#agentFocus) { visibility:hidden; animation:none; }
-@media (max-height:425px) { :root { --agent-top:42px; --agent-bar:32px; } }
+@media (max-height:425px) { :root { --agent-bar:32px; } }
 @media (max-width:720px) {
   #agentBar { padding-inline:9px; gap:5px; }
   #agentBar :is(button,select) { padding-inline:7px; }
