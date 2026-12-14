@@ -13,7 +13,6 @@ function createPresentationBoards(deck, stage, changeMode, blocked) {
   function control(label,cls,action){
     const button=create("button",cls);
     button.type="button";
-    button.title=label;
     button.setAttribute("aria-label",label);
     button.onclick=()=>{if(!blocked())action();};
     return button;
@@ -37,9 +36,10 @@ function createPresentationBoards(deck, stage, changeMode, blocked) {
   const down=icon(control("下一块黑板","board-down",()=>go(index+1)),'<path d="M6 9l6 6 6-6"/>');
   view.append(canvas);
   rail.append(add,up,list,down);
-  pane.append(view,rail,back);
+  pane.append(view,rail);
   pane.inert=true;
-  stage.append(enter,pane);
+  // The return tab stays beside the toolbar while the board slides into view.
+  stage.append(enter,pane,back);
   // Scroll a long list without consuming wheel gestures outside the rail.
   rail.addEventListener("wheel",e=>e.stopPropagation());
   function append(explicit){
@@ -62,7 +62,8 @@ function createPresentationBoards(deck, stage, changeMode, blocked) {
     up.disabled=index===0;
     down.disabled=index===sheets.length-1;
     add.disabled=sheets.length>=2000;
-    status.textContent="黑板 "+(index+1)+" / "+sheets.length;
+    const count=(index+1)+" / "+sheets.length;
+    presenterIcon(status,"board","黑板 "+count).append(count);
   }
   function go(next,force=false){
     if(!active || next<0 || next>=sheets.length || (!force && next===index))return;

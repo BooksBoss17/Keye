@@ -492,13 +492,7 @@ internal sealed class StudioWindow : Form
         }
         if (msg == "presenter-ready") presenterReady = true;
         else if (msg == "exit") { canClose = true; BeginInvoke(new Action(Close)); }
-        else if (msg == "fullscreen") {
-            if (FormBorderStyle == FormBorderStyle.None) {
-                var area=Screen.FromControl(this).WorkingArea;
-                FormBorderStyle = FormBorderStyle.Sizable;
-                Bounds=new Rectangle(area.X+area.Width/8,area.Y+area.Height/8,area.Width*3/4,area.Height*3/4);
-            } else EnterFullscreen(Screen.FromControl(this));
-        } else if (msg.StartsWith("save-screenshot:", StringComparison.Ordinal) && !savingScreenshot) {
+        else if (msg.StartsWith("save-screenshot:", StringComparison.Ordinal) && !savingScreenshot) {
             savingScreenshot = true;
             BeginInvoke(new Action(async () => {
                 string error = null;

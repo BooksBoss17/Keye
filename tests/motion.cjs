@@ -59,12 +59,12 @@ const [home, id, html, out] = process.argv.slice(2);
     assert.match(await lab.locator("#readout").innerText(), /全反射/);
     await page.getByRole("button", { name: "展开放映控制" }).click();
     assert.match(await page.locator("#controls span").innerText(), /^1 \/ 2/);
-    await page.getByText("下一步 ›").click();
+    await page.getByRole("button",{name:"下一步 ›",exact:true}).click();
     await page.waitForTimeout(200);
     const source = await lab.locator("#incoming").getAttribute("d");
     await page.waitForTimeout(180);
     assert.notEqual(await lab.locator("#incoming").getAttribute("d"), source);
-    await page.getByText("下一步 ›").click();
+    await page.getByRole("button",{name:"下一步 ›",exact:true}).click();
     await page.waitForTimeout(60);
     const paused = await lab.locator("#incoming").getAttribute("d");
     await page.waitForTimeout(150);
@@ -78,7 +78,7 @@ const [home, id, html, out] = process.argv.slice(2);
     assert.ok(frame, "refraction component frame is attached");
     await Promise.all([
       page.waitForEvent("framedetached", { predicate: detached => detached === frame }),
-      page.getByText("下一步 ›").click(),
+      page.getByRole("button",{name:"下一步 ›",exact:true}).click(),
     ]);
     assert.ok(frame.isDetached());
     await lab.locator("#globe").waitFor();

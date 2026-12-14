@@ -257,12 +257,18 @@ class StoreTests(unittest.TestCase):
 
     def test_workspace_options_are_shared_and_independent_of_deck_history(self):
         other = Store(self.db.path)
-        defaults = {"grid": True, "autoSnap": True, "compact": False, "liveComponents": True,
+        defaults = {"grid": True, "autoSnap": True, "toolbarRight": False, "compact": False, "liveComponents": True,
                     "sendSelection": True, "holdEnterToCancel": True,
                     "showAgentEdits": True, "allowAgentInterrupt": True, "followAgentEdits": False}
         self.assertEqual(other.workspace_options(), defaults)
         self.db.workspace_options({"compact": True})
         self.assertEqual(other.workspace_options({"grid": False}), dict(defaults, grid=False, compact=True))
+        self.db.workspace_options({"toolbarRight": True})
+        self.assertTrue(other.workspace_options()["toolbarRight"])
+        with self.assertRaises(ValueError):
+            other.workspace_options({"toolbarRight": "right"})
+        self.assertTrue(self.db.workspace_options()["toolbarRight"])
+        self.assertFalse(other.workspace_options({"toolbarRight": False})["toolbarRight"])
         self.db.workspace_options({"autoSnap": False})
         self.assertFalse(other.workspace_options()["autoSnap"])
         with self.assertRaises(ValueError):

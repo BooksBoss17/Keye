@@ -35,6 +35,8 @@ const SettingsScreen = (() => {
       pane.prepend(head);main.append(pane);return {key,tab,pane,head};
     });
     dialog.replaceChildren(sidebar,main);dialog.setAttribute("aria-label",title);
+    const playback = dialog.querySelector('[data-page="animation"]');
+    const loadToolbar = playback && toolbarPreference(playback);
     const library = dialog.querySelector(".resource-browser");
     const gallery = library && KeyeResourceGallery.create(library);
     if (gallery) dialog.addEventListener("close", gallery.stop);
@@ -47,6 +49,7 @@ const SettingsScreen = (() => {
       }
       if (key==="resources") gallery?.browse();
       else gallery?.stop();
+      if (key==="animation") loadToolbar?.();
       main.scrollTop=0;onSelect?.(key);
     }
     entries.forEach(({key,tab},index)=>{
@@ -64,6 +67,52 @@ const SettingsScreen = (() => {
     }};
   }
   // Both settings windows edit the same database record. Keep unsent input while switching categories.
+  // Both settings dialogs write the same machine preference. Dragging never writes it.
+  let toolbarWrite;
+  async function toolbarRight() {
+    if (toolbarWrite) await toolbarWrite;
+    return (await api("/api/workspace-options")).toolbarRight === true;
+  }
+  function toolbarPreference(root) {
+    root.insertAdjacentHTML("beforeend", `
+      <h3>放映工具栏</h3>
+      <div class="prefs-card">
+        <label class="prefs-row">默认位置
+          <select id="prefToolbarDock" disabled aria-describedby="toolbarDockHint">
+            <option value="bottom">下方（横向）</option>
+            <option value="right">右侧（纵向）</option>
+          </select>
+        </label>
+      </div>
+      <p class="prefs-note" id="toolbarDockHint">放映时拖动工具栏的点阵把手或收起时的箭头，即可在下方和右侧之间切换。下次放映仍用这里的设置。</p>
+      <p id="toolbarDockStatus" role="status"></p>`);
+    const select=root.querySelector("#prefToolbarDock"), status=root.querySelector("#toolbarDockStatus");
+    let revision=0, last="bottom";
+    async function update(save) {
+      const ticket=++revision;
+      select.disabled=true;
+      status.textContent="";
+      try {
+        let right;
+        if (save) {
+          toolbarWrite=api("/api/workspace-options", {toolbarRight:select.value==="right"});
+          try { right=(await toolbarWrite).toolbarRight; } finally { toolbarWrite=null; }
+        } else {
+          right=await toolbarRight();
+        }
+        if (ticket!==revision) return;
+        select.value=last=right?"right":"bottom";
+        select.disabled=false;
+      } catch (error) {
+        if (ticket!==revision) return;
+        select.value=last;
+        select.disabled=!save;
+        status.textContent=error.message;
+      }
+    }
+    select.onchange=()=>update(true);
+    return ()=>update(false);
+  }
   function retention(root) {
     root.innerHTML = `<h3>版本回滚 <button type="button" class="rollback-help" aria-label="版本回滚说明" aria-describedby="prefVersionHelp">?</button><span id="prefVersionHelp" class="rollback-tip">退出时保留最近一次保存的版本。静置达到设定时长后，该版本成为大版本，下一段重新计数。每份文件独立保留历史。</span></h3>
       <form class="prefs-card">
@@ -162,5 +211,5 @@ const SettingsScreen = (() => {
     for (const box of inputs) box.onchange = () => sync(box);
     return () => sync();
   }
-  return {create,retention,selectionPreference};
+  return {create,retention,selectionPreference,toolbarRight};
 })();

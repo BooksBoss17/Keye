@@ -795,6 +795,120 @@ window.Classpage = (() => {
     canvas.style.transform = "scale(" + scale + ")";
     return scale;
   }
+  // Keep one control tree: moving it must not restart media, reset ink or step the slide.
+  function presenterDock(stage, controls, notes, toggle, grip, initialRight, busy, resizeLens) {
+    let drag, swallowClick = false;
+    const lifetime = new AbortController();
+    const listen = (name, fn, capture = false) =>
+      controls.addEventListener(name, fn, {capture, signal:lifetime.signal});
+    const right = () => controls.classList.contains("controls-right");
+    function measure() {
+      const side = right();
+      const width = side ? controls.offsetWidth + 20 : 0;
+      const bottom = side ? 18 : controls.offsetHeight + 18;
+      notes.style.bottom = bottom + "px";
+      notes.style.maxWidth = side ? "min(70vw, calc(97% - " + width + "px))" : "";
+      controls.style.setProperty("--bar-space", bottom + "px");
+      // Anchor flyouts to their own trigger, even when the bar wraps or changes sides.
+      const bar=controls.getBoundingClientRect();
+      for (const panel of controls.querySelectorAll(".ink-settings:not([hidden])")) {
+        const anchor=panel.parentElement.querySelector('[aria-expanded="true"]');
+        if (!anchor || !panel.offsetWidth) continue;
+        const box=anchor.getBoundingClientRect();
+        const half=(side?panel.offsetHeight:panel.offsetWidth)/2;
+        const center=side ? box.top+box.height/2 : box.left+box.width/2;
+        const extent=side ? stage.clientHeight : stage.clientWidth;
+        const offset=Math.max(half+8,Math.min(extent-half-8,center))-(side?bar.top:bar.left);
+        panel.style.setProperty("--anchor", Math.round(offset)+"px");
+      }
+      stage.style.setProperty("--board-inset", width + "px");
+      resizeLens();
+    }
+    function dock(side) {
+      controls.classList.toggle("controls-right", side);
+      grip.setAttribute("aria-label",side ? "拖动或点击移到下方" : "拖动或点击移到右侧");
+      measure();
+    }
+    function cancel() {
+      if (!drag) return false;
+      const {target, id, moved, preview} = drag;
+      drag = null;
+      if (target.hasPointerCapture(id)) target.releasePointerCapture(id);
+      if (moved) swallowClick = true;
+      controls.classList.remove("controls-dragging");
+      preview?.remove();
+      return true;
+    }
+    function move(e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (!drag.moved && Math.hypot(e.clientX-drag.x, e.clientY-drag.y) < 7) return;
+      drag.moved = true;
+      const bounds = stage.getBoundingClientRect();
+      const dx = bounds.right - e.clientX, dy = bounds.bottom - e.clientY;
+      // Prefer the closest edge, with a dead band at the bottom-right corner.
+      if (Math.abs(dx-dy) > 8) drag.side = dx < dy;
+      if (!drag.preview) {
+        // The inert outline retains the toolbar's content measurements, never its handlers.
+        const preview=controls.cloneNode(true);
+        preview.removeAttribute("id");
+        preview.removeAttribute("aria-label");
+        preview.setAttribute("aria-hidden","true");
+        preview.inert=true;
+        preview.classList.add("dock-preview");
+        controls.after(preview);
+        controls.classList.add("controls-dragging");
+        drag.preview=preview;
+      }
+      drag.preview.classList.toggle("controls-right", drag.side);
+    }
+    listen("pointerdown", e => {
+      if (drag || !e.isPrimary || e.button !== 0) return;
+      swallowClick = false;
+      const target = e.target.closest(".controls-grip,.controls-toggle") || e.target;
+      if (busy() || !(target === grip || target === toggle || target === controls ||
+          target.closest(".show-progress,.board-count"))) return;
+      if (!target.isConnected) return;
+      target.setPointerCapture(e.pointerId);
+      drag = {id:e.pointerId, x:e.clientX, y:e.clientY, target, side:right(), moved:false};
+    });
+    listen("pointermove", move);
+    listen("pointerup", e => {
+      if (drag?.id !== e.pointerId) return;
+      move(e);
+      const {side,moved}=drag;
+      cancel();
+      if (moved) dock(side);
+    });
+    for (const type of ["pointercancel","lostpointercapture"]) {
+      listen(type, e => { if (drag?.id === e.pointerId) cancel(); });
+    }
+    listen("click", e => {
+      // Browsers dispatch a click after a captured drag. Keep keyboard clicks usable.
+      if (swallowClick && e.detail) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      swallowClick = false;
+    }, true);
+    grip.onclick = () => { if (!busy()) dock(!right()); };
+    const observer = new ResizeObserver(measure);
+    observer.observe(controls);
+    observer.observe(stage);
+    // The same toolbar hosts two independent ink palettes, one for each canvas.
+    const observeFlyouts=()=>{
+      for (const n of controls.querySelectorAll(".ink-settings")) observer.observe(n);
+    };
+    observeFlyouts();
+    dock(initialRight === true);
+    return {cancel, observeFlyouts, dispose() {
+      cancel();
+      lifetime.abort();
+      observer.disconnect();
+      stage.style.removeProperty("--board-inset");
+      controls.style.removeProperty("--bar-space");
+      controls.classList.remove("controls-right");
+    }};
+  }
   function play(deck, assetURL, stage, controls, opts = {}) {
     let lastSlide = null;
     let page = Math.max(0, Math.min(deck.order.length - 1, opts.page || 0)),
@@ -806,9 +920,13 @@ window.Classpage = (() => {
       underlay = null,
       transitionAnimation = null,
       finishMorph = null;
-    const status = el("span"),
+    const status = el("span","show-progress"),
       notes = el("aside", "speaker-notes");
     notes.hidden = true;
+    const noteBody=el("div","notes-body");
+    const noteHead=el("header","notes-head");
+    noteHead.append("演讲备注",presenterIcon(button("",()=>toggleNotes(false)),"close","关闭备注"));
+    notes.append(noteHead,noteBody);
     stage.replaceChildren(canvas, notes);
     function finishTransition() {
       finishMorph?.();
@@ -955,11 +1073,18 @@ window.Classpage = (() => {
       while (step>0 && !blocks[step].length) step--;
       const scale = fit(canvas, stage, deck);
       if (change || instant) ink.mount(canvas, deck.order[page], scale);
-      notes.textContent = current().notes || current().title;
+      noteBody.textContent = current().notes || current().title;
       cancel = animate(canvas, current(), step, instant, instant, blocks, retained);
       for(const group of triggered.values()) cancel.triggerGroup(group,true);
-      status.textContent =
-        page + 1 + " / " + deck.order.length + "　·　步骤 " + blocks.slice(1,step+1).filter(g=>g.length).length;
+      const stepNumber=blocks.slice(1,step+1).filter(g=>g.length).length;
+      const position=el("b"), divider=el("i","progress-divider"), progress=el("small");
+      position.textContent=(page+1)+" / "+deck.order.length;
+      if (deck.order.length>=100) position.className="long-count";
+      divider.textContent="　·　步骤 ";
+      presenterIcon(progress,"step").append(String(stepNumber));
+      progress.hidden=!blocks.slice(1).some(g=>g.length);
+      status.setAttribute("aria-label","第 "+(page+1)+" 页，共 "+deck.order.length+" 页，步骤 "+stepNumber);
+      status.replaceChildren(position,divider,progress);
       if (change && current().transition !== "none") {
         const frames = StudioMotion.transition(current().transition, {
           w: deck.width,
@@ -1069,6 +1194,10 @@ window.Classpage = (() => {
     }
     const key = (e) => {
       if (deciding || menu.visible) return;
+      if (e.key === "Escape" && dock.cancel()) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Escape" && opts.close) {
         e.preventDefault();
         requestExit();
@@ -1086,7 +1215,7 @@ window.Classpage = (() => {
         if(!e.repeat)navigateKey("ArrowRight");
       }
     };
-    const lens = presenterLens(stage, button, () => ink.deactivate());
+    const lens = presenterLens(stage, controls, button, () => ink.deactivate());
     ink.tools.addEventListener("click", () => { if (ink.enabled) lens.close(); });
     const menu = presenterMenu(stage, deck, () => page, goToPage, () => requestExit(opts.close || dispose), button);
     function openMenu(x, y) {
@@ -1140,19 +1269,19 @@ window.Classpage = (() => {
         screenshot.focus({preventScroll:true});
       }
     });
-    const fullscreen=button("全屏", opts.fullscreen || (() => stage.parentElement.requestFullscreen?.().catch(() => {})));
     const exit=opts.close ? button("退出", () => requestExit()) : null;
+    function toggleNotes(visible) {
+      notes.hidden=!visible;
+      notesButton.setAttribute("aria-pressed",String(visible));
+    }
+    const notesButton=presenterIcon(button("",()=>toggleNotes(notes.hidden)),"note","备注");
+    toggleNotes(false);
+    presenterIcon(screenshot,"camera","保存截图");
+    if (exit) presenterIcon(exit,"leave","退出");
     controls.replaceChildren(
-      button("‹ 上一步", previous),
-      status,
-      button("下一步 ›", next),
-      ink.tools,
-      lens.tools,
-      screenshot,
-      button("备注", () => {
-        notes.hidden = !notes.hidden;
-      }),
-      fullscreen,
+      presenterIcon(button("",previous),"prev","‹ 上一步"), status,
+      presenterIcon(button("",next),"next","下一步 ›"),
+      ink.tools, lens.tools, screenshot, notesButton
     );
     if (exit) controls.append(exit);
     const toggle = button("", () =>
@@ -1166,9 +1295,10 @@ window.Classpage = (() => {
       const label = collapsed ? "展开放映控制" : "收起放映控制";
       toggle.setAttribute("aria-expanded", String(!collapsed));
       toggle.setAttribute("aria-label", label);
-      toggle.title = label;
     }
-    controls.append(toggle);
+    const grip = el("button", "controls-grip");
+    grip.type = "button";
+    controls.append(grip, toggle);
     const slideTools=[...controls.children];
     let slideCollapsed=true;
     // An already open pre-update desktop host can still serve its old list of scripts.
@@ -1176,8 +1306,10 @@ window.Classpage = (() => {
       ? createPresentationBoards(deck,stage,changeBoardMode,()=>deciding)
       : {active:false,dirty:false,edits:()=>[],resize(){},dispose(){}};
     setControlsCollapsed(true);
+    const dock = presenterDock(stage, controls, notes, toggle, grip, opts.toolbarRight, () => deciding || menu.visible, lens.resize);
     function changeBoardMode(enter) {
       if (deciding || boards.active===enter) return;
+      dock.cancel();
       menu.close();
       if (enter) {
         ink.end();
@@ -1190,13 +1322,14 @@ window.Classpage = (() => {
           clearTimeout(advanceTimer);
           advanceAt=0;
         }
-        controls.replaceChildren(boards.status,boards.ink.tools,screenshot,fullscreen,...(exit?[exit]:[]),toggle);
+        controls.replaceChildren(boards.status,boards.ink.tools,screenshot,...(exit?[exit]:[]),grip,toggle);
       } else {
         controls.replaceChildren(...slideTools);
         if(remaining!==null){scheduleAdvance(remaining);remaining=null;}
       }
       canvas.inert=enter;
       boards.setActive(enter);
+      dock.observeFlyouts();
       setControlsCollapsed(enter?false:slideCollapsed);
     }
 
@@ -1312,17 +1445,9 @@ window.Classpage = (() => {
       if (before !== canvas.style.transform) finishTransition();
       ink.resize(scale);
       boards.resize();
-      lens.resize();
       menu.close();
     });
     ro.observe(stage);
-    // The toolbar grows by whole rows when the window narrows or lens controls open.
-    const barObserver = new ResizeObserver(() => {
-      const reserved = controls.offsetHeight + 18;
-      notes.style.bottom = reserved + "px";
-      controls.style.setProperty("--bar-space", reserved + "px");
-    });
-    barObserver.observe(controls);
     draw(true);
     const dispose = () => {
       manual.clear();
@@ -1333,8 +1458,7 @@ window.Classpage = (() => {
       stage.classList.remove("board-active");
       cancel();
       ro.disconnect();
-      barObserver.disconnect();
-      controls.style.removeProperty("--bar-space");
+      dock.dispose();
       transitionAnimation?.cancel();
       underlay?.remove();
       document.removeEventListener("keydown", key);
@@ -1351,7 +1475,7 @@ window.Classpage = (() => {
       stage.replaceChildren();
       controls.replaceChildren();
     };
-    dispose.requestExit = () => menu.visible ? menu.close() : requestExit();
+    dispose.requestExit = () => { if (!dock.cancel()) menu.visible ? menu.close() : requestExit(); };
     return dispose;
   }
   function playOffline() {
@@ -1373,9 +1497,10 @@ window.Classpage = (() => {
             else parent[key] = edit.value;
           }
           const doc = document.documentElement.cloneNode(true);
+          doc.querySelector(".dock-preview")?.remove();
           for (const selector of ["#stage","#controls"]) {
             const node = doc.querySelector(selector);
-            node.replaceChildren(); node.removeAttribute("class");
+            node.replaceChildren(); node.removeAttribute("class"); node.removeAttribute("style");
           }
           doc.querySelectorAll("dialog.ink-exit").forEach(el=>el.remove());
           const payload = JSON.stringify(updated).replace(/</g,"\\u003c");
