@@ -220,7 +220,7 @@ def serve(store):
                     requested = msg.get("params",{}).get("protocolVersion")
                     versions = ("2024-11-05","2025-03-26","2025-06-18","2025-11-25")
                     result = {"protocolVersion":requested if requested in versions else versions[-1],
-                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.19.4",
+                              "capabilities":{"tools":{}},"serverInfo":{"name":"classpage-studio","title":"可页","version":"1.19.5",
                                                 "description":"项目作者（GitHub 账号）：BooksBoss17",
                                                 "websiteUrl":"https://github.com/BooksBoss17/Keye"},
                               "instructions":"For a new HTMLPPT, begin with studio_create or studio_catalog(section='authoring'); plan on the returned canvas before choosing effects. For local edits inspect the requested slide. For live multi-step work use studio_edit(id,command) with op='task': action='begin' with unique request gives taskId (for paired work use the received feedbackId as taskId and include credential instead). Send action='progress' with taskId, slide and optional object/total, then action='step' with taskId, base, fresh request and edits per atomic step. Use returned revision as next base. Check action='status', stop on cancellation. End with action='finish' or 'fail' (paired work ends with studio_session_reply without repeating steps). For a paired request include the full user-facing reply in studio_session_reply and show that complete answer in this same chat, not just a receipt. Follow the returned next field; never show credentials."}

@@ -217,7 +217,7 @@ const SessionDock = (() => {
         JSON.stringify({program:config.mcpServers.classpage.command,args:["-B","-X","utf8",setup,"connect",target]}));
     }else lines.push("缺工具时，通过客户端支持的 MCP 管理入口复用或添加本机服务，保留其他配置，刷新后重试。"+JSON.stringify(config));
     lines.push("不要代点授权、放宽权限、重启软件或绕过 MCP。码失效时请我重新复制。");
-    lines.push("若重试仍缺工具，或需要我"+({codex:"在 Codex 重新载入 MCP 或确认工具权限",workbuddy:"在 WorkBuddy 信任该服务",claude:"在 Connectors 重载服务或确认工具权限",dsh:"手动重载 Harness"}[target])+"，请立即打开可页新手引导，说明卡在哪一步，保持本轮任务，等待用户确认后刷新工具，仍在当前聊天用原码重试一次。不要要求我再发消息。若出现客户端授权卡，等我确认即可，不重复调用。成功时不要打开。我要求重新打开引导时也用此入口。");
+    lines.push("若重试仍缺工具，或需要我"+({codex:"在 Codex 重新载入 MCP 或确认工具权限",workbuddy:"在 WorkBuddy 信任该服务",claude:"在 Connectors 重载服务或确认工具权限",dsh:"手动重载 Harness"}[target])+"，请立即打开可页新手引导，说明卡在哪一步，保持本轮任务，等待用户确认后刷新工具，仍在当前聊天用原码重试一次。不要要求我再发消息。本轮最多打开一次引导，不要循环。若出现客户端授权卡，等我确认即可，不重复调用。成功时不要打开。我要求重新打开引导时也用此入口。");
     if(guideExe)lines.push("引导入口，用支持等待的命令同步运行（Windows 用 Start-Process -Wait -PassThru，最长 8 分钟），仅退出码 0 允许重试。非零表示取消或超时，请停止。"+JSON.stringify({program:guideExe,args:["--guide-wait",target]})+"。仅在无法启动时打开帮助页，未收到配对回执不能报告成功。"+JSON.stringify({
       method:"POST",url:new URL("/api/onboarding/"+target,location.origin).href,body:{ticket:guideTickets[target]}
     })+"。");
@@ -315,7 +315,7 @@ const SessionDock = (() => {
     const hints={
       claude:claudeHint,
       codex:"连接原聊天后，答复保留在 Codex 和可页。先核对自动通知，不可用时由原聊天在线等候。"+(canConfigure?"点登记时仅为可页管理的 Codex 服务设置 11 分钟的工具超时，支持单次等候 10 分钟。":"")+"普通连接每次可等候 45 秒。",
-      workbuddy:"首次登记后按引导信任可页，再把提示词发到目标聊天。若工具逐次请求授权，请核对后允许本次操作。发送留言时可页会短暂切换到已校验的 WorkBuddy 聊天，并在空白输入框中发送提醒。"
+      workbuddy:"首次或重新登记请先刷新并信任可页，再进入要配对的任务。若工具逐次请求授权，请核对后允许本次操作。发送留言时可页会短暂切换到已校验的 WorkBuddy 聊天，并在空白输入框中发送提醒。"
     };
     const tip=nodes("p",setupMessage || hints[software] || "把连接指令发给目标聊天。已有可页工具时可直接配对。","minor");
     tip.id="connectionHint";
@@ -363,7 +363,7 @@ const SessionDock = (() => {
       let copied=false;
       try{await copyPrompt(pairingText(code,config,target),target,current);copied=true;}catch{}
       if(!current())return;
-      setupMessage=(copied?"已复制。":"已生成，可手动复制。")+(target==="claude"?"发到本机 Code 会话。配对及收发留言可能分别请求授权，逐次核对 classpage 和操作后选 Allow once（允许一次）。":"发到目标聊天一次即可。")+" 看到「已绑定」即为成功。";
+      setupMessage=(copied?"已复制。":"已生成，可手动复制。")+(target==="claude"?"发到本机 Code 会话。配对及收发留言可能分别请求授权，逐次核对 classpage 和操作后选 Allow once（允许一次）。":target==="workbuddy"?"请发到服务就绪后打开的任务。旧任务没有新工具时，先新建任务再发送。":"发到目标聊天一次即可。")+" 看到「已绑定」即为成功。";
       await refresh();paintDialog();
     };
     const prepareHost=canConfigure;

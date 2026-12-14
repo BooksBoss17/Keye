@@ -96,7 +96,7 @@ async function api(route,body){
      assert(prompt.includes("studio_session_pair")&&!prompt.includes("继续连接可页"));
      if(key==="dsh")assert(prompt.includes("list_mcp_resources")&&prompt.includes("server=classpage"));
      if(key==="claude")assert(prompt.includes("逐次确认"));
-     if(key==="workbuddy")assert(prompt.includes("ToolSearch"));
+     if(key==="workbuddy")assert(prompt.includes("ToolSearch") && prompt.includes("本轮最多打开一次引导"));
      assert(await p.evaluate(v=>qa.clip===v,prompt));
      assert.equal(await p.evaluate(()=>qa.clips),report.pairings.length);
      assert(await sheet.getByText(/等待配对 · 配对码/).isVisible());

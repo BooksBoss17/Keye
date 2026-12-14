@@ -20,6 +20,15 @@ internal sealed class ConnectionGuide : Form
     readonly Host guide;
     readonly string host, mode;
     bool confirmed, trustPending;
+    bool sawTrust, checkedConfig, needsRefresh;
+    DateTime? editorStamp;
+    static DateTime? WorkBuddyStamp(){
+        try{
+            string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".workbuddy","mcp.json");
+            return File.Exists(path)?(DateTime?)File.GetLastWriteTimeUtc(path):null;
+        }catch(IOException){return null;}
+        catch(UnauthorizedAccessException){return null;}
+    }
     readonly Label instruction=new Label();
     readonly Stopwatch elapsed=Stopwatch.StartNew();
     readonly Label position=new Label(), heading=new Label(), body=new Label(), status=new Label();
@@ -72,6 +81,7 @@ internal sealed class ConnectionGuide : Form
     }
     ConnectionGuide(string host,string mode){
         this.host=host;this.mode=mode;
+        if(host=="workbuddy" && mode!="manual")editorStamp=WorkBuddyStamp();
         var all=new JavaScriptSerializer().Deserialize<Dictionary<string,Host>>(
             File.ReadAllText(Path.Combine(root,"app","ui","agent-guide.json"),System.Text.Encoding.UTF8));
         guide=all[host];
@@ -104,7 +114,7 @@ internal sealed class ConnectionGuide : Form
         previous.Text="上一步";previous.Click+=delegate{MoveStep(-1);};
         next.Click+=delegate{
             if(index+1<guide.steps.Length){MoveStep(1);return;}
-            if(registering || service.Length==0 || (host=="workbuddy" && trustPending))return;
+            if(registering || service.Length==0 || (host=="workbuddy" && (trustPending || needsRefresh)))return;
             confirmed=true;Close();
         };
         foreach(var b in new[]{next,previous,close}){b.AutoSize=true;b.MinimumSize=new Size(px(62),px(27));actions.Controls.Add(b);}
@@ -161,13 +171,14 @@ internal sealed class ConnectionGuide : Form
             register.Text=service.Length>0?"打开连接器":"登记并打开 WorkBuddy";
             next.Enabled=service.Length>0 && !registering && (index==0 || !trustPending);
             if(index==0){
-                next.Text="已看到服务";
+                next.Text=mode=="manual"?"已看到服务":"已核对配置";
                 if(service.Length==0)body.Text="请先登记本机可页服务。登记完成后再到 WorkBuddy 的「自定义连接器」中确认。";
                 status.Text=service.Length>0?"已登记 "+service:"尚未确认登记";
             }
         }
     }
     void OpenConnectors(){
+        status.Text="未跳转？发现 → 插件 → 我的 → 添加 → 自定义连接器";
         try{Process.Start(new ProcessStartInfo("workbuddy://connectors"){UseShellExecute=true});}
         catch(Exception){status.Text="请打开 WorkBuddy → 发现 → 插件 → 我的 → 添加 → 自定义连接器。";}
     }
@@ -193,7 +204,7 @@ internal sealed class ConnectionGuide : Form
     }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out int pid);
-    static Rectangle Target(IntPtr window,string name,string serviceName,out bool manager,out bool listed,out bool editor,out bool pending){
+    static Rectangle Target(IntPtr window,string name,string serviceName,out bool manager,out bool listed,out bool editor,out bool pending,bool refreshFirst=false){
         editor=false;pending=false;
         manager=false;listed=false;
         try{
@@ -276,6 +287,11 @@ internal sealed class ConnectionGuide : Form
                     b.Top-labels[0].Bottom<=labels[0].Height*4).ToList();
                 pending=matches.Count>0;
                 if(matches.Count==1)return Rectangle.Inflate(matches[0],4,3);
+                // A previous registration can still be listed as 14/14 after disconnect.
+                // Never use that cached row as proof that this new command has loaded.
+                if(refreshFirst && !pending){
+                    return Rectangle.Inflate(visible["添加 MCP"].OrderBy(r=>r.Top).First(),4,3);
+                }
             }
             if(!visible.ContainsKey(name) || (name=="信任" && !listed))return Rectangle.Empty;
             var candidates=visible[name].AsEnumerable();
@@ -315,11 +331,20 @@ internal sealed class ConnectionGuide : Form
         if(querying)return;querying=true;
         try{
             bool manager=false,listed=false,editor=false,pending=false;
-            var bounds=await Task.Run(()=>Target(window,target,service,out manager,out listed,out editor,out pending));
+            bool verify=host=="workbuddy" && mode!="manual" && !sawTrust && !checkedConfig;
+            var bounds=await Task.Run(()=>Target(window,target,service,out manager,out listed,out editor,out pending,verify));
             if(IsDisposed)return;
             if(GetForegroundWindow()!=window || guide.steps[index].target!=target){outline.Hide();return;}
             if(host=="workbuddy" && !registering && service.Length>0 && manager){
+                if(editor && !editorStamp.HasValue)editorStamp=WorkBuddyStamp();
+                if(editorStamp.HasValue){
+                    var stamp=WorkBuddyStamp();
+                    if(stamp.HasValue && stamp.Value!=editorStamp.Value)checkedConfig=true;
+                }
+                if(pending)sawTrust=true;
                 trustPending=pending;
+                needsRefresh=verify && !pending && !checkedConfig;
+                if(needsRefresh)listed=false;
                 if(listed && index==0){
                     if(!sawService)MoveStep(1);
                     else if(heading.Text!=guide.steps[0].title)MoveStep(0);
@@ -330,13 +355,16 @@ internal sealed class ConnectionGuide : Form
                 if(!listed){
                     heading.Text=editor?"重新保存已有配置":"刷新 WorkBuddy 列表";
                     body.Text=editor?"确认配置中已有 "+service+"。按 Ctrl + End，在末尾加一个空格，点「保存」，再点「返回 MCP 列表」。没有这一项时请取消，回到可页重新登记。"
+                        :needsRefresh?"刚登记的服务可能还没加载。即使显示 14/14，也请点「添加 MCP」查看原配置，确认有 classpage 后在末尾加一个空格，保存并返回列表。不要重复添加。"
                         :"还没看到 "+service+"？点右上角「添加 MCP」检查已有配置，无需再添加一份。也可以先保存工作，完全退出再重开 WorkBuddy。";
                 }
                 if(editor)status.Text="保存成功后请点左上角「返回 MCP 列表」。";
+                else if(needsRefresh)status.Text="请刷新本次登记，旧工具数可能仍在显示。";
                 else status.Text=pending?"请先在 WorkBuddy 确认信任。":listed?"已找到 "+service+"，请确认服务已启用。":"已登记，等待 WorkBuddy 载入服务。";
             }else if(host=="workbuddy" && !registering && service.Length>0){
                 if(index==0 && heading.Text!=guide.steps[0].title)MoveStep(0);
-                next.Enabled=index==0 || !trustPending;
+                if(index==0 && needsRefresh)status.Text="请在服务列表刷新配置后再继续。";
+                next.Enabled=!needsRefresh && (index==0 || !trustPending);
             }
             if(bounds.IsEmpty){outline.Hide();return;}
             if(Bounds.IntersectsWith(bounds)) {
