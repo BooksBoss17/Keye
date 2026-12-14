@@ -17,6 +17,42 @@ from portable import offline, read_html, filename
 from store import Store
 
 
+class BrowserPortTests(unittest.TestCase):
+    def test_skip_blocked_ephemeral_ports(self):
+        import studio
+        from unittest.mock import Mock, patch
+        rejected = [Mock(server_port=n) for n in (6665, 6666, 6667, 6668, 6669, 10080)]
+        usable = Mock(server_port=51234)
+        with patch.object(studio, "WorkspaceHTTPServer", side_effect=[*rejected, usable]) as bind:
+            self.assertIs(studio.open_workspace_server(0), usable)
+            self.assertEqual(bind.call_count, len(rejected)+1)
+            for call in bind.call_args_list:
+                self.assertEqual(call.args[0], ("127.0.0.1", 0))
+        for server in rejected:
+            server.server_close.assert_called_once_with()
+        usable.server_close.assert_not_called()
+
+    def test_explicit_port_is_never_silently_changed(self):
+        import studio
+        from unittest.mock import patch
+        with patch.object(studio, "WorkspaceHTTPServer") as bind:
+            with self.assertRaisesRegex(ValueError, "6667"):
+                studio.open_workspace_server(6667)
+            bind.assert_not_called()
+            studio.open_workspace_server(8081)
+            bind.assert_called_once_with(("127.0.0.1", 8081), studio.HTTP)
+
+    def test_blocked_port_retry_is_bounded(self):
+        import studio
+        from unittest.mock import Mock, patch
+        blocked = Mock(server_port=6667)
+        with patch.object(studio, "WorkspaceHTTPServer", return_value=blocked) as bind:
+            with self.assertRaises(OSError):
+                studio.open_workspace_server(0)
+            self.assertEqual(bind.call_count, 16)
+            self.assertEqual(blocked.server_close.call_count, bind.call_count)
+
+
 class StoreTests(unittest.TestCase):
     def test_history_jumps_recovery_and_branching(self):
         key = self.key

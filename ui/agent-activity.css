@@ -201,9 +201,59 @@ body:has(#presentation:not([hidden])) :is(#agentBar,#agentGlow,#agentFocus) { vi
   #agentBar[data-handoff] button { padding:0 6px; }
 }
 
+#sessionSheet .pair-steps {
+  display:flex; align-items:center; list-style:none; width:100%; gap:6px;
+  margin:2px 0 4px; padding:0; color:var(--keye-muted); font-size:13px;
+}
+.pair-steps li { display:flex; align-items:center; gap:5px; white-space:nowrap; counter-increment:pair; }
+.pair-steps li:not(:last-child) { flex:1; }
+.pair-steps li:not(:last-child)::after { content:""; flex:1; height:1px; background:var(--line); margin-left:2px; }
+.pair-steps li::before {
+  content:counter(pair); display:grid; place-items:center; width:20px; height:20px;
+  color:var(--keye-muted); background:#eef2f8; border-radius:50%; font-size:12px;
+}
+.pair-steps [aria-current] { color:var(--keye-accent-ink); font-weight:600; }
+.pair-steps [aria-current]::before { color:white; background:var(--keye-accent); }
+.pair-steps .done::before { content:"✓"; color:#116b52; background:#e3f6ee; }
+#sessionSheet .pair-intro { line-height:1.55; font-size:14px; margin:0; }
+#sessionSheet .pair-footnote { width:100%; font-size:12px; color:var(--keye-muted); line-height:1.5; }
+@media (max-width:430px) {
+  #sessionSheet .pair-steps {font-size:12px;gap:3px;}
+  .pair-steps li {gap:3px;}
+  .pair-steps li::before {width:17px;height:17px;font-size:11px;}
+}
+@media (max-height:420px) {
+  #dialog[open]:has(.connection-tabs) {padding:12px 16px;}
+  #dialog[open]:has(.connection-tabs) .dialog-head {margin-bottom:5px;}
+  #sessionSheet {row-gap:6px;}
+  #sessionSheet .receipt-card {padding:8px 10px;}
+  #sessionSheet .receipt-card p {font-size:13px;}
+  #sessionSheet .receipt-card small {font-size:12px;}
+}
 #sessionSheet > .private-chat-option {
-  display:flex; align-items:center; gap:8px; min-height:30px; margin:2px 0 0;
-  color:var(--keye-text); font-size:14px; cursor:pointer;
+  display:flex; align-items:center; gap:2px; width:100%; min-height:30px; margin:2px 0 0;
+  color:var(--keye-text); font-size:14px;
+}
+.private-chat-option label {
+  display:flex; align-items:center; gap:8px; margin:0; font:inherit; color:inherit; cursor:pointer;
+}
+.private-help { display:inline-flex; }
+.private-help button {
+  position:relative; anchor-name:--private-chat-help;
+  display:grid; place-items:center; width:26px; height:26px; padding:0; border-radius:50%;
+  color:var(--keye-accent-ink); font:600 12px/1 Arial,sans-serif;
+}
+.private-help button::before {
+  content:""; position:absolute; width:16px; height:16px; border:1px solid currentColor; border-radius:50%;
+}
+@position-try --private-above { position-area:top; margin-inline:10px; }
+@position-try --private-below { position-area:bottom; margin-inline:10px; }
+#privateHelpText {
+  position:fixed; position-anchor:--private-chat-help; inset:auto;
+  position-area:right; position-try-fallbacks:--private-above, --private-below;
+  margin:0; box-sizing:border-box; width:min(316px, calc(100vw - 24px)); max-height:calc(100dvh - 20px);
+  padding:10px 13px; border:1px solid var(--line); border-radius:9px; box-shadow:0 5px 20px #152e5026;
+  color:var(--keye-text); background:white; font-size:13px; line-height:1.65; overflow-wrap:anywhere;
 }
 .private-chat-option input { flex:none; width:16px; height:16px; margin:0; accent-color:var(--keye-accent); cursor:pointer; }
 #sessionSheet > #connectionHint { margin:0 0 6px; line-height:1.6; text-wrap:pretty; }
@@ -215,4 +265,3 @@ body:has(#presentation:not([hidden])) :is(#agentBar,#agentGlow,#agentFocus) { vi
 #sessionSheet .receipt-card .needs-receiver { margin-right:8px; }
 #sessionSheet .prompt-preview, #sessionSheet .prompt-preview + details { margin-top:0; color:var(--keye-muted); font-size:13px; }
 #sessionSheet > h3 {margin:4px 0 0;}
-#sessionSheet > .private-chat-option {font-size:13px;color:var(--keye-muted);}

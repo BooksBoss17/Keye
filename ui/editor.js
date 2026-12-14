@@ -333,6 +333,7 @@ async function openDeck(id, leftCurrent=false) {
   step = 0;
   if ($("dialog").open) $("dialog").close();
   const joining = SessionDock.enter(id);
+  $("connectAgent").disabled = false;
   render();
   await joining;
   if (ticket !== openingTicket) return;
@@ -1723,6 +1724,11 @@ let currentDraft = "",
 function renderDock(keepNotes = false) {
   if ($("editorSettings").open) updateConnectionSettings();
   renderChat();
+  const empty=logPane.querySelector(".chat-empty p");
+  if(empty){
+    const hint=SessionDock.emptyChatHint();
+    if(empty.textContent!==hint)empty.textContent=hint;
+  }
   const chat = dockView === "chat";
   if (!chat || !dockOpen) $("chatDelivery").hidden=true;
   $("dock").classList.toggle("collapsed", !dockOpen);
@@ -1763,7 +1769,7 @@ function renderDock(keepNotes = false) {
     $("message").value = restoreDraft(key) || "";
     $("message").disabled = false;
   }
-  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || (SessionDock.pending && !(workerModel && workerDeck===docId)) || !$("message").value.trim();
+  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || ((SessionDock.pending || SessionDock.expired) && !(workerModel && workerDeck===docId)) || !$("message").value.trim();
   AgentInbox.paint();
   const activeModel=workerDeck===docId && workerModel;
   SessionDock.paintStatus(!!activeModel);
@@ -1773,7 +1779,8 @@ function renderDock(keepNotes = false) {
   const layers = feedbackSelection().map(id => obj(id).name || id);
   const where = layers.length ? layers.join("、") : region ? "圈选区域" :
     areaMode ? "请先划区" : scope === "auto" ? "" : "整页";
-  $("message").placeholder = scope === "deck" ? "输入整份幻灯片的修改要求" :
+  $("message").placeholder = !activeModel && SessionDock.expired ? "提示词已失效，请重新连接。草稿会保留" :
+    !activeModel && SessionDock.pending ? "等待聊天确认，可以先写草稿。点击连接状态查看步骤" : scope === "deck" ? "输入整份幻灯片的修改要求" :
     scope === "scene" ? "描述要演示的过程或互动方式" : "输入修改要求，或将文件拖到这里";
   const pageLabel = "第 " + (S.deck.order.indexOf(pageId) + 1) + " 页";
   const details = scope === "deck" ? [layers.length && pageLabel, layers.join("、"), "共 " + S.deck.order.length + " 页"] :
@@ -1890,7 +1897,7 @@ document.addEventListener("visibilitychange", clearPendingEnter);
 $("message").oninput = (e) => {
   clearPendingEnter();
   messageDraft.set(currentDraft, e.target.value);
-  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || (SessionDock.pending && !(workerModel && workerDeck===docId)) || !e.target.value.trim();
+  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || ((SessionDock.pending || SessionDock.expired) && !(workerModel && workerDeck===docId)) || !e.target.value.trim();
   AgentInbox.paint();
 };
 async function sendFeedback(interrupt) {
@@ -3333,7 +3340,7 @@ function prefsCurrent(opening) {
   return prefsDialog.open && prefsDocument === docId && opening === prefsOpening;
 }
 function updateConnectionSettings() {
-  $("prefAgentState").textContent = SessionDock.bound || SessionDock.pending || !SessionDock.ready
+  $("prefAgentState").textContent = SessionDock.bound || SessionDock.pending || SessionDock.expired || !SessionDock.ready
     ? SessionDock.describe() : "未连接";
   $("prefModelState").textContent = workerDeck === docId && workerModel ? workerModel : "未连接";
   $("prefConnection").disabled = !SessionDock.ready;
@@ -3609,6 +3616,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 async function start() {
+  $("connectAgent").disabled = true;
   await workspaceLogin();
   const [agentStatus, options] = await Promise.all([api("/api/agent"), api("/api/workspace-options")]);
   applyWorkspaceOptions(options);

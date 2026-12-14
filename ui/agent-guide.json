@@ -12,7 +12,7 @@
         "title": "核对并启用可页",
         "text": "只在 {service} 这一行点「信任」。如有确认，请核对命令指向可页安装目录后允许。等待服务显示已启用和工具数，再继续。若已启用，无需重复信任。",
         "target": "信任",
-        "prepare": "只在 {service} 这一行点「信任」，核对命令来自可页。等到显示已启用和工具数，点「准备好了」。随后进入目标任务，粘贴提示词并发送一次。"
+        "prepare": "只在 {service} 这一行点「信任」，核对命令来自可页。等到显示已启用和工具数，再打开要接收留言的任务。"
       }
     ]
   },
@@ -40,12 +40,12 @@
         "text": "选择 Code 和 This computer。新会话没有 Connectors，直接使用连接提示词，无需先发问候。已有聊天打开右侧栏 → Connectors。若有 Config changed，点 Reload → Reload servers → Done，核对 Classpage。",
         "register": true,
         "target": "Connectors",
-        "prepare": "选择 Code 和 This computer。空白 New session 直接点「下一步」，不用先发问候。已有聊天打开右侧栏 → Connectors。若有 Config changed，点 Reload → Reload servers → Done，再核对 Classpage。"
+        "prepare": "选择 Code 和 This computer。空白 New session 直接点「下一步」，不用先发问候。已有聊天在会话菜单或侧栏找 Connectors。若有 Config changed，点 Reload → Reload servers → Done，再核对 Classpage。"
       },
       {
         "title": "确认工具请求",
         "text": "如出现授权卡，核对 classpage 和本次操作，再选 Allow once（允许一次）。收发也可能单独请求权限。已发送指令时，等候原聊天继续，不要重复发送。",
-        "prepare": "点「准备好了」，到目标聊天粘贴并发送一次。若出现授权卡，核对 classpage 和本次操作，再点 Allow once（允许一次）。接收、确认和回复可能分别请求授权。",
+        "prepare": "发送后，若出现授权卡，核对 classpage 和本次操作，再点 Allow once（允许一次）。接收、确认和回复可能分别请求授权。",
         "target": "Allow once"
       }
     ]

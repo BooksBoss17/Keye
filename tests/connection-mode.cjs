@@ -15,7 +15,7 @@ async function api(route,body){
 (async()=>{
  const {id}=await api("/api/create",{title:"连接方式测试"});
  const browser=await chromium.launch({channel:process.env.STUDIO_CHANNEL||"msedge"});
- const ctx=await browser.newContext({viewport:{width:1236,height:826}});
+ const ctx=await browser.newContext({hasTouch:true,viewport:{width:1236,height:826}});
  const p=await ctx.newPage();
  const editor=new URL(url);editor.searchParams.set("deck",id);editor.searchParams.set("connect","agent");
  p.setDefaultTimeout(5600);
@@ -25,6 +25,18 @@ async function api(route,body){
  const sheet=p.locator("#sessionSheet");
  const select=key=>p.getByRole("combobox",{name:"Agent 软件",exact:true}).selectOption(key);
  const toggle=p.locator("#privateChat");
+ const help=sheet.getByRole("button",{name:"了解「仅在可页内对话」",exact:true});
+ const tip=sheet.locator("#privateHelpText");
+ const checkTip=async(checked=false)=>{
+   await tip.waitFor();
+   const {x,y,width,height}=await tip.boundingBox(),view=p.viewportSize();
+   const b=await help.boundingBox();
+   if(view.width>=820)assert(x>=b.x+b.width-1,"show help to the right of the selected client name");
+   assert(x>=0&&y>=0&&x+width<=view.width+1&&y+height<=view.height+1,"help inside viewport");
+   assert(x>=b.x+b.width-1||y+height<=b.y+1||y>=b.y+b.height-1,"question unobstructed");
+   assert(await tip.evaluate(e=>e.scrollWidth<=e.clientWidth+1&&e.scrollHeight<=e.clientHeight+1));
+   assert.equal(await toggle.isChecked(),checked);
+ };
  const action=name=>sheet.getByRole("button",{name,exact:true});
  const confirm=()=>p.once("dialog",d=>d.accept());
  const setting=()=>api("/api/workspace-options");
@@ -72,9 +84,29 @@ async function api(route,body){
   assert.equal((await setting()).allowAgentInterrupt,true);
   await select("dsh");assert.equal(await toggle.count(),0);
   assert(await action("复制连接提示词").isVisible());
-  for(const key of ["codex","claude","workbuddy"]){
+  assert.equal(await help.count(),0);
+  for(const [key,client] of [["codex","Codex"],["claude","Claude Code"],["workbuddy","WorkBuddy"]]){
     await select(key);await checkDefault(false);report.supported.push(key);
+    assert.equal(await sheet.getByRole("checkbox",{name:"仅在可页内对话",exact:true}).count(),1);
+    assert.equal(await tip.isVisible(),false);
+    await help.hover();await checkTip();
+    const message=await tip.innerText();
+    for(const term of [client,"账号和额度","只在可页显示","客户端的聊天列表","原聊天记录","关闭可页后需重新连接"])assert(message.includes(term),term);
+    if(key==="codex"){
+      await shot("help");await tip.hover();await checkTip();
+    }
+    await p.mouse.move(1,1);await tip.waitFor({state:"hidden"});
   }
+  await toggle.focus();await p.keyboard.press("Tab");await checkTip();
+  await p.keyboard.press("Escape");await tip.waitFor({state:"hidden"});await checkDefault(false);
+  await p.keyboard.press("Enter");await checkTip();
+  await p.keyboard.press("Tab");await tip.waitFor({state:"hidden"});
+  await help.click();await p.mouse.move(1,1);await checkTip();
+  await help.click();await tip.waitFor({state:"hidden"});
+  await help.click();await checkTip();await sheet.locator("h3").click();
+  await tip.waitFor({state:"hidden"});await checkDefault(false);
+  assert.equal(await p.evaluate(()=>window.registrationAttempts),0);
+  report.checks.push("isolated help, host text, hover, keyboard, Escape, click, outside dismissal");
   await shot("default");
   for (const [width,height] of [[1072,734],[820,615],[480,370],[360,270]]){
     await p.setViewportSize({width,height});
@@ -85,7 +117,12 @@ async function api(route,body){
     }));
     assert(await sheet.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
     if(width===480)await shot("compact");
+    await help.hover();await checkTip();
+    if(width===360)await shot("help-compact");
+    await p.mouse.move(1,1);await tip.waitFor({state:"hidden"});
   }
+  await help.tap();await checkTip();await help.tap();await tip.waitFor({state:"hidden"});
+  report.checks.push("touch, unclipped help in four viewports, keyboard activation and blur");
   await p.setViewportSize({width:1236,height:826});
   await toggle.uncheck();await checkDefault(false);
   assert.equal(await sheet.getByText(/未登记/).count(),0);
@@ -99,6 +136,8 @@ async function api(route,body){
   assert.deepEqual(report.private,[]);assert.deepEqual(report.pairings,[]);
   report.checks.push("creation, desktop, supported hosts, narrow layout, focus, tabs, one-time choice");
   await toggle.check();await checkDefault(true);
+  await help.click();await checkTip(true);await shot("checked-help");
+  await p.keyboard.press("Escape");await tip.waitFor({state:"hidden"});await checkDefault(true);
   p.once("dialog",d=>d.dismiss());await action("开启专用会话").click();
   await checkDefault(true);assert.deepEqual(report.private,[]);
   await toggle.uncheck();await action("复制连接提示词").click();

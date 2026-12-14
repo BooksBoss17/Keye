@@ -108,6 +108,9 @@ internal sealed class ConnectionGuide : Form
         };
         instruction.Dock=DockStyle.Fill;instruction.TextAlign=ContentAlignment.MiddleLeft;
         instruction.ForeColor=accent;
+        // Empty WinForms labels can inherit the preceding instruction as their UIA name.
+        status.Visible=false;
+        status.TextChanged+=delegate { status.Visible=status.Text.Length>0; };
         grid.Controls.Add(instruction,0,3);grid.Controls.Add(register,0,4);grid.Controls.Add(status,0,5);
         var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
         var close=new Button{Text="退出引导",AutoSize=true};close.Click+=delegate{Close();};CancelButton=close;
@@ -151,12 +154,14 @@ internal sealed class ConnectionGuide : Form
         heading.Text=step.title;
         var message=mode=="prepare" && !String.IsNullOrEmpty(step.prepare)?step.prepare:step.text;
         body.Text=message.Replace("{service}",service.Length>0?service:"classpage");
-        instruction.Text=mode=="prepare"?"确认后，可页将复制指令。请到目标聊天粘贴并发送一次。":
+        bool last=index+1==guide.steps.Length;
+        instruction.Text=mode=="prepare" ?
+            (last?"点「复制提示词」，再到选定的聊天粘贴并发送一次。":"先完成这一步。下一步会提示你复制，当前还没有连接。") :
             mode=="wait"?"当前配对正在等待。确认后会在原任务中重试，无需再发消息。":
             "尚未发送时，在可页复制指令并发送一次。已发过请查看可页的绑定状态。";
         status.Text="";register.Visible=step.register && service.Length==0;
         if(step.register)register.Text="登记可页 MCP";
-        previous.Enabled=index>0;next.Text=index+1<guide.steps.Length?"下一步":mode=="prepare"?"准备好了":mode=="wait"?"继续配对":"关闭引导";
+        previous.Enabled=index>0;next.Text=!last?"下一步":mode=="prepare"?"复制提示词":mode=="wait"?"继续配对":"关闭引导";
         next.Enabled=!registering && service.Length>0;outline.Hide();
         if(host=="codex" && index==0){
             register.Visible=service.Length==0;
