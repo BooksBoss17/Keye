@@ -206,4 +206,13 @@ body:has(#presentation:not([hidden])) :is(#agentBar,#agentGlow,#agentFocus) { vi
   color:var(--keye-text); font-size:14px; cursor:pointer;
 }
 .private-chat-option input { flex:none; width:16px; height:16px; margin:0; accent-color:var(--keye-accent); cursor:pointer; }
-#sessionSheet > #connectionHint { margin:0 0 6px; line-height:1.6; text-wrap:balance; }
+#sessionSheet > #connectionHint { margin:0 0 6px; line-height:1.6; text-wrap:pretty; }
+
+#sessionSheet > .paired-chat { width:100%; overflow-wrap:anywhere; font-weight:600; color:var(--keye-accent-ink); }
+#sessionSheet > .connection-error { color:var(--keye-danger); }
+#sessionSheet > .copy-result:empty {display:none}
+#sessionSheet > .receipt-card small {display:block; margin-top:6px; color:var(--keye-muted); overflow-wrap:anywhere}
+#sessionSheet .receipt-card .needs-receiver { margin-right:8px; }
+#sessionSheet .prompt-preview, #sessionSheet .prompt-preview + details { margin-top:0; color:var(--keye-muted); font-size:13px; }
+#sessionSheet > h3 {margin:4px 0 0;}
+#sessionSheet > .private-chat-option {font-size:13px;color:var(--keye-muted);}

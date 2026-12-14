@@ -166,6 +166,10 @@ internal sealed class ConnectionGuide : Form
                 status.Text="已登记可页服务 classpage。";
             }
         }
+        if(host=="claude" && service.Length==0){
+            heading.Text="先登记可页服务";
+            body.Text="点击「登记可页 MCP」。登记后再检查本机 Code 聊天。";
+        }
         if(host=="workbuddy"){
             register.Visible=index==0;
             register.Text=service.Length>0?"打开连接器":"登记并打开 WorkBuddy";
@@ -192,26 +196,35 @@ internal sealed class ConnectionGuide : Form
             string result="";
             int exit=await Task.Run(()=>{using(var p=Process.Start(info)){result=p.StandardOutput.ReadToEnd().Trim();p.WaitForExit();return p.ExitCode;}});
             if(IsDisposed)return;
+            if(!inspect && exit==0){
+                // Re-read the actual registration. A successful write does not imply pairing.
+                info.Arguments="-B -X utf8 \""+Path.Combine(root,"setup","agents.py")+"\" status "+host;
+                exit=await Task.Run(()=>{using(var p=Process.Start(info)){result=p.StandardOutput.ReadToEnd().Trim();p.WaitForExit();return p.ExitCode;}});
+                if(IsDisposed)return;
+            }
             {
                 service=exit==0 && result=="classpage"?result:"";
                 MoveStep(0);
                 if(service.Length==0 && inspect)status.Text="尚未登记，请先点上方登记按钮。";
                 if(service.Length==0 && !inspect && index==origin)status.Text="登记失败。请检查现有同名服务或配置文件，再重试。";
-                if(service.Length>0 && host!="workbuddy")status.Text="已登记 classpage，请在客户端核对启用状态。";
+                if(service.Length>0 && host!="workbuddy")status.Text="已登记 classpage，尚未配对。";
             }
-        }catch(Exception){if(!IsDisposed && index==origin)status.Text="未能登记，请在编辑器中查看本机 MCP 配置。";}
+        }catch(Exception){if(!IsDisposed && index==origin)status.Text="未能登记，请在主页设置的「协作与模型」中核对。";}
         finally{registering=false;if(!IsDisposed){register.Enabled=true;next.Enabled=service.Length>0 && !trustPending;}}
     }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [StructLayout(LayoutKind.Sequential)]
+    struct WindowRect {public int left,top,right,bottom;}
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window,out WindowRect bounds);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out int pid);
-    static Rectangle Target(IntPtr window,string name,string serviceName,out bool manager,out bool listed,out bool editor,out bool pending,bool refreshFirst=false){
-        editor=false;pending=false;
+    static Rectangle Target(IntPtr window,string name,string serviceName,out bool manager,out bool listed,out bool editor,out bool pending,out string hint,bool saved,bool refreshFirst=false){
+        editor=false;pending=false;hint="";
         manager=false;listed=false;
         try{
             var uia=(IUIAutomation)new CUIAutomation8();
             var limits=(IUIAutomation2)uia;limits.ConnectionTimeout=1500;limits.TransactionTimeout=2200;
             var cache=uia.CreateCacheRequest();
-            foreach(int prop in new[]{30005,30001,30022,30003})cache.AddProperty(prop);
+            foreach(int prop in new[]{30005,30001,30022,30003,30010})cache.AddProperty(prop);
             var condition=uia.CreateOrCondition(uia.CreatePropertyCondition(30003,50000),uia.CreatePropertyCondition(30003,50020));
             if(name=="Connectors" || name=="Allow once" || name=="MCP" || name=="自定义连接器" || name=="studio_session_pair")
                 foreach(int kind in new[]{50005,50007,50011,50019})condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,kind));
@@ -220,13 +233,19 @@ internal sealed class ConnectionGuide : Form
                 condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,50011));
                 condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,50007));
             }
+            if(name=="自定义连接器" || name=="信任"){
+                foreach(int kind in new[]{50004,50030})condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,kind));
+            }
             var items=uia.ElementFromHandle(window).FindAllBuildCache(TreeScope.TreeScope_Descendants,condition,cache);
             var visible=new Dictionary<string,List<Rectangle>>();
             var wanted=new HashSet<string>{name,serviceName,"添加 MCP","我的 MCP","MCP 服务管理","信任",
                 "Connectors","Allow once","Reload","Reload servers","重新加载服务器","连接器","允许一次","studio_session_pair","MCP"};
             wanted.UnionWith(new[]{"MCP Hub","暂无 MCP 服务器","返回 MCP 列表","配置保存成功","保存",
                 "MCP servers","Side panel","Reconnect","重新连接","侧边栏"});
+            if(name=="Connectors")wanted.UnionWith(new[]{"New session","新会话","New chat","This computer","新建会话","Changes","Terminal","Config changed","Done","完成","Connected"});
             if(name=="Codex MCP")wanted.UnionWith(new[]{"MCP 服务器","MCP servers","MCP Servers","设置","Settings"});
+            bool saveEnabled=false;
+            var braces=new List<Rectangle>();var editors=new List<Rectangle>();
             var order=new List<string>();
             var trust=new List<Rectangle>();
             for(int i=0;i<items.Length;i++){
@@ -238,68 +257,122 @@ internal sealed class ConnectionGuide : Form
                 }
                 if(label.StartsWith("我的 MCP(") || label.StartsWith("我的 MCP（"))label="我的 MCP";
                 if(label=="mcp__classpage__studio_session_pair" || label=="classpage__studio_session_pair")label="studio_session_pair";
-                if(el.CachedIsOffscreen!=0 || label.Length==0)continue;
+                if(el.CachedIsOffscreen!=0)continue;
+                if(el.CachedControlType==50004 || el.CachedControlType==50030){
+                    var panel=el.CachedBoundingRectangle;
+                    editors.Add(Rectangle.FromLTRB(panel.left,panel.top,panel.right,panel.bottom));
+                }
+                if(label.Length==0)continue;
                 if(name=="Codex MCP" && el.CachedControlType==50020 && label!=serviceName)continue;
                 var r=el.CachedBoundingRectangle;
                 if(r.right<=r.left || r.bottom<=r.top)continue;
                 var box=Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom);
+                if(label=="}")braces.Add(box);
+                if(label=="保存" && el.CachedIsEnabled!=0)saveEnabled=true;
                 if(label=="信任" && TrustRow(order,serviceName))trust.Add(box);
                 order.Add(label);
                 if(!wanted.Contains(label))continue;
                 if(!visible.ContainsKey(label))visible[label]=new List<Rectangle>();
                 visible[label].Add(box);
             }
-            if(name=="Codex MCP")return CodexTarget(visible,serviceName);
-            if(name=="studio_session_pair" || name=="MCP"){
-                List<Rectangle> found;
-                return visible.TryGetValue(name,out found) && found.Count==1 ? Rectangle.Inflate(found[0],4,3):Rectangle.Empty;
-            }
-            if(name=="Connectors" || name=="Allow once"){
-                if(name=="Allow once" && !visible.ContainsKey("studio_session_pair"))return Rectangle.Empty;
-                bool pairing=visible.ContainsKey("studio_session_pair");
-                bool ownConnector=visible.ContainsKey("classpage") && visible.ContainsKey("MCP servers");
-                if(ownConnector && name=="Connectors" && !visible.ContainsKey("Reload servers") &&
-                        !visible.ContainsKey("重新加载服务器"))return Rectangle.Empty; // Already on service details.
-                var actions=pairing ?new[]{"Allow once","允许一次","studio_session_pair"}:
-                    new[]{"Reload servers","重新加载服务器","Reload","classpage","Connectors","连接器","Side panel","侧边栏"};
-                name=actions.FirstOrDefault(visible.ContainsKey);
-                if(name==null)return Rectangle.Empty;
-            }
-            editor=visible.ContainsKey("返回 MCP 列表");
-            manager=editor || (visible.ContainsKey("添加 MCP") && (visible.ContainsKey("我的 MCP") || visible.ContainsKey("MCP 服务管理") || visible.ContainsKey("MCP Hub") || visible.ContainsKey("暂无 MCP 服务器")));
-            if(editor){
-                var button=visible.ContainsKey("配置保存成功")?"返回 MCP 列表":"保存";
-                List<Rectangle> choices;
-                return visible.TryGetValue(button,out choices) && choices.Count==1 ?
-                    Rectangle.Inflate(choices[0],4,3):Rectangle.Empty;
-            }
-            listed=manager && serviceName.Length>0 && visible.ContainsKey(serviceName);
-            if(manager){
-                if(!listed){
-                    // Pick only the top Add button, not the duplicate empty-state button.
-                    var add=visible["添加 MCP"].OrderBy(r=>r.Top).First();
-                    return Rectangle.Inflate(add,4,3);
-                }
-                name=serviceName;
-                var labels=visible[serviceName];
-                if(labels.Any(r=>!r.IntersectsWith(labels[0])))return Rectangle.Empty;
-                var matches=trust.Where(b=>b.Left>=labels[0].Right && b.Top>=labels[0].Top &&
-                    b.Top-labels[0].Bottom<=labels[0].Height*4).ToList();
-                pending=matches.Count>0;
-                if(matches.Count==1)return Rectangle.Inflate(matches[0],4,3);
-                // A previous registration can still be listed as 14/14 after disconnect.
-                // Never use that cached row as proof that this new command has loaded.
-                if(refreshFirst && !pending){
-                    return Rectangle.Inflate(visible["添加 MCP"].OrderBy(r=>r.Top).First(),4,3);
-                }
-            }
-            if(!visible.ContainsKey(name) || (name=="信任" && !listed))return Rectangle.Empty;
-            var candidates=visible[name].AsEnumerable();
-            var boxes=candidates.OrderBy(r=>r.Width*r.Height).ToList();
-            if(boxes.Count==0 || boxes.Any(r=>!r.IntersectsWith(boxes[0])))return Rectangle.Empty;
-            return Rectangle.Inflate(boxes[0],4,3);
+            return ResolveMarker(name,serviceName,visible,braces,editors,trust,saveEnabled,refreshFirst,saved,
+                out manager,out listed,out editor,out pending,out hint);
         }catch(COMException){return Rectangle.Empty;}
         catch(InvalidCastException){return Rectangle.Empty;}
+    }
+    internal static Rectangle ResolveMarker(string name,string serviceName,Dictionary<string,List<Rectangle>> visible,
+        List<Rectangle> braces,List<Rectangle> editors,List<Rectangle> trust,bool saveEnabled,bool refreshFirst,bool saved,
+        out bool manager,out bool listed,out bool editor,out bool pending,out string hint){
+        manager=listed=editor=pending=false;
+        hint="";
+        if(name=="Codex MCP")return CodexTarget(visible,serviceName);
+        if(name=="studio_session_pair" || name=="MCP"){
+            List<Rectangle> found;
+            return visible.TryGetValue(name,out found) && found.Count==1 ? Rectangle.Inflate(found[0],4,3):Rectangle.Empty;
+        }
+        if(name=="Connectors" || name=="Allow once"){
+            if(name=="Allow once" && !visible.ContainsKey("studio_session_pair"))return Rectangle.Empty;
+            bool pairing=visible.ContainsKey("studio_session_pair");
+            if(!pairing && name=="Connectors" && !visible.ContainsKey("Connectors") &&
+                !visible.ContainsKey("连接器") && !visible.ContainsKey("classpage") && !visible.ContainsKey("Reload") &&
+                !visible.ContainsKey("Reload servers") && !visible.ContainsKey("重新加载服务器") &&
+                (visible.ContainsKey("New session") || visible.ContainsKey("新会话") || visible.ContainsKey("New chat") ||
+                 visible.ContainsKey("新建会话") || (visible.ContainsKey("Changes") && visible.ContainsKey("Terminal")))){
+                hint="新会话无需查找 Connectors";return Rectangle.Empty;
+            }
+            bool ownConnector=visible.ContainsKey("classpage") && visible.ContainsKey("MCP servers");
+            if(ownConnector && !pairing && (visible.ContainsKey("Reconnect")||visible.ContainsKey("重新连接"))){
+                name=visible.ContainsKey("Reconnect")?"Reconnect":"重新连接";
+                hint="重新连接 Classpage";
+                return visible[name].Count==1?Rectangle.Inflate(visible[name][0],4,3):Rectangle.Empty;
+            }
+            if(ownConnector && name=="Connectors" && !visible.ContainsKey("Reload servers") &&
+                    !visible.ContainsKey("重新加载服务器")){
+                if(visible.ContainsKey("Connected") && visible.ContainsKey("Done") && visible["Done"].Count==1){
+                    hint="已加载，点 Done 返回聊天";return Rectangle.Inflate(visible["Done"][0],4,3);
+                }
+                return Rectangle.Empty;
+            }
+            var actions=pairing ?new[]{"Allow once","允许一次","studio_session_pair"}:
+                new[]{"Reload servers","重新加载服务器","Reload","classpage","Connectors","连接器","Side panel","侧边栏"};
+            name=actions.FirstOrDefault(visible.ContainsKey);
+            if(name==null)return Rectangle.Empty;
+            hint=name=="Reload"?"点击 Reload 重新加载":name=="Reload servers"?"点击 Reload servers":
+                name=="Side panel"?"打开聊天侧栏":name=="classpage"?"查看 Classpage 状态":"";
+        }
+        editor=visible.ContainsKey("返回 MCP 列表");
+        manager=editor || (visible.ContainsKey("添加 MCP") && (visible.ContainsKey("我的 MCP") || visible.ContainsKey("MCP 服务管理") || visible.ContainsKey("MCP Hub") || visible.ContainsKey("暂无 MCP 服务器")));
+        if(editor){
+            bool done=visible.ContainsKey("配置保存成功") || (saved && !saveEnabled);
+            if(!done && !saveEnabled){
+                hint="点最后一个 } 后，按 Enter ↵ 换行";
+                var back=visible["返回 MCP 列表"][0];
+                if(visible.ContainsKey("保存")){
+                    var save=visible["保存"][0];
+                    var ends=braces.Where(b=>b.Top>back.Bottom && b.Left>=back.Left-8 && b.Right<save.Right)
+                        .OrderByDescending(b=>b.Top).ToList();
+                    if(ends.Count>0){
+                        var end=ends[0];
+                        return Rectangle.FromLTRB(end.Left-5,end.Top-4,end.Right+Math.Max(34,end.Height*2),end.Bottom+5);
+                    }
+                    // A code editor may expose only its document, with no individual lines.
+                    var panels=editors.Where(b=>b.Top>=back.Bottom && b.Width>back.Width && b.Height>=back.Height*2 &&
+                        b.Left<save.Left && b.Right>back.Right).OrderBy(b=>b.Width*b.Height).ToList();
+                    if(panels.Count>0)return Rectangle.Inflate(panels[0],3,3);
+                }
+                return Rectangle.Empty;
+            }
+            var button=done?"返回 MCP 列表":"保存";
+            hint=done?"返回 MCP 列表":"点击保存";
+            List<Rectangle> choices;
+            return visible.TryGetValue(button,out choices) && choices.Count==1 ?
+                Rectangle.Inflate(choices[0],4,3):Rectangle.Empty;
+        }
+        listed=manager && serviceName.Length>0 && visible.ContainsKey(serviceName);
+        if(manager){
+            if(!listed){
+                // Pick only the top Add button, not the duplicate empty-state button.
+                var add=visible["添加 MCP"].OrderBy(r=>r.Top).First();
+                return Rectangle.Inflate(add,4,3);
+            }
+            name=serviceName;
+            var labels=visible[serviceName];
+            if(labels.Any(r=>!r.IntersectsWith(labels[0])))return Rectangle.Empty;
+            var matches=trust.Where(b=>b.Left>=labels[0].Right && b.Top>=labels[0].Top &&
+                b.Top-labels[0].Bottom<=labels[0].Height*4).ToList();
+            pending=matches.Count>0;
+            if(matches.Count==1){hint="核对可页后，点击信任";return Rectangle.Inflate(matches[0],4,3);}
+            // A previous registration can still be listed as 14/14 after disconnect.
+            // Never use that cached row as proof that this new command has loaded.
+            if(refreshFirst && !pending){
+                return Rectangle.Inflate(visible["添加 MCP"].OrderBy(r=>r.Top).First(),4,3);
+            }
+        }
+        if(!visible.ContainsKey(name) || (name=="信任" && !listed))return Rectangle.Empty;
+        var candidates=visible[name].AsEnumerable();
+        var boxes=candidates.OrderBy(r=>r.Width*r.Height).ToList();
+        if(boxes.Count==0 || boxes.Any(r=>!r.IntersectsWith(boxes[0])))return Rectangle.Empty;
+        return Rectangle.Inflate(boxes[0],4,3);
     }
     // Only consider a service label together with a visible MCP navigation control.
     internal static Rectangle CodexTarget(Dictionary<string,List<Rectangle>> visible,string serviceName){
@@ -323,7 +396,7 @@ internal sealed class ConnectionGuide : Form
     async Task Highlight(){
         string target=guide.steps[index].target;IntPtr window=GetForegroundWindow();int pid;
         GetWindowThreadProcessId(window,out pid);
-        if(String.IsNullOrEmpty(target) || window==IntPtr.Zero || window==Handle || (host=="workbuddy" && service.Length==0)){outline.Hide();return;}
+        if(String.IsNullOrEmpty(target) || window==IntPtr.Zero || window==Handle || service.Length==0 || registering){outline.Hide();return;}
         try{using(var process=Process.GetProcessById(pid)){
             string wanted=host=="workbuddy"?"WorkBuddy-app":host=="claude"?"claude":host=="codex"?"Codex":"DeepSeek Harness";
             if(!String.Equals(process.ProcessName,wanted,StringComparison.OrdinalIgnoreCase)){outline.Hide();return;}
@@ -332,9 +405,15 @@ internal sealed class ConnectionGuide : Form
         try{
             bool manager=false,listed=false,editor=false,pending=false;
             bool verify=host=="workbuddy" && mode!="manual" && !sawTrust && !checkedConfig;
-            var bounds=await Task.Run(()=>Target(window,target,service,out manager,out listed,out editor,out pending,verify));
+            string hint="";
+            bool saved=checkedConfig;
+            var bounds=await Task.Run(()=>Target(window,target,service,out manager,out listed,out editor,out pending,out hint,saved,verify));
             if(IsDisposed)return;
             if(GetForegroundWindow()!=window || guide.steps[index].target!=target){outline.Hide();return;}
+            if(host=="claude" && index==0 && service.Length>0){
+                status.Text=hint=="新会话无需查找 Connectors"?"空白会话可直接点「下一步」，无需先发问候。":
+                    hint.Length>0?hint:"已登记，确认选好本机 Code 聊天后继续。";
+            }
             if(host=="workbuddy" && !registering && service.Length>0 && manager){
                 if(editor && !editorStamp.HasValue)editorStamp=WorkBuddyStamp();
                 if(editorStamp.HasValue){
@@ -354,11 +433,11 @@ internal sealed class ConnectionGuide : Form
                 next.Enabled=listed && (index==0 || !pending);
                 if(!listed){
                     heading.Text=editor?"重新保存已有配置":"刷新 WorkBuddy 列表";
-                    body.Text=editor?"确认配置中已有 "+service+"。按 Ctrl + End，在末尾加一个空格，点「保存」，再点「返回 MCP 列表」。没有这一项时请取消，回到可页重新登记。"
-                        :needsRefresh?"刚登记的服务可能还没加载。即使显示 14/14，也请点「添加 MCP」查看原配置，确认有 classpage 后在末尾加一个空格，保存并返回列表。不要重复添加。"
+                    body.Text=editor?"确认配置中已有 "+service+"。点最末行的 } 后面，按一次 Enter 换行。点亮起的「保存」，再点「返回 MCP 列表」。没有此项时请取消并重新登记。"
+                        :needsRefresh?"刚登记的服务可能还没加载。即使显示 14/14，也请点「添加 MCP」查看原配置，确认包含 classpage 后在最后一个 } 后按 Enter 换行，保存再返回列表。"
                         :"还没看到 "+service+"？点右上角「添加 MCP」检查已有配置，无需再添加一份。也可以先保存工作，完全退出再重开 WorkBuddy。";
                 }
-                if(editor)status.Text="保存成功后请点左上角「返回 MCP 列表」。";
+                if(editor)status.Text=hint.Length>0?hint:"保存后点左上角「返回 MCP 列表」。";
                 else if(needsRefresh)status.Text="请刷新本次登记，旧工具数可能仍在显示。";
                 else status.Text=pending?"请先在 WorkBuddy 确认信任。":listed?"已找到 "+service+"，请确认服务已启用。":"已登记，等待 WorkBuddy 载入服务。";
             }else if(host=="workbuddy" && !registering && service.Length>0){
@@ -376,14 +455,72 @@ internal sealed class ConnectionGuide : Form
                     if(rect.Contains(candidate) && !candidate.IntersectsWith(bounds)){Location=pt;break;}
                 }
             }
-            outline.Bounds=bounds;if(!outline.Visible)outline.Show();
+            WindowRect area;
+            if(GetWindowRect(window,out area))outline.FocusOn(Rectangle.FromLTRB(area.left,area.top,area.right,area.bottom),bounds,hint,Bounds);
+            else outline.Hide();
         }catch(InvalidOperationException){if(!IsDisposed)outline.Hide();}
         finally{querying=false;}
     }
-    sealed class Outline:Form {
-        public Outline(){FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;BackColor=Color.Magenta;TransparencyKey=BackColor;StartPosition=FormStartPosition.Manual;}
+    // Non-activating, click-through windows over the target client only.
+    class GuideLayer:Form {
+        public GuideLayer(){
+            FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
+            StartPosition=FormStartPosition.Manual;AutoScaleMode=AutoScaleMode.None;
+        }
         protected override bool ShowWithoutActivation {get{return true;}}
-        protected override CreateParams CreateParams {get{var c=base.CreateParams;c.ExStyle|=0x08000000|0x20|0x80;return c;}}
+        protected override CreateParams CreateParams {get{var c=base.CreateParams;c.ExStyle|=0x08000000|0x20|0x80|0x80000;return c;}}
+    }
+    sealed class Outline:GuideLayer {
+        readonly GuideLayer shade=new GuideLayer(),hint=new GuideLayer();
+        readonly Label caption=new Label();
+        public Outline(){
+            BackColor=Color.Magenta;TransparencyKey=BackColor;
+            shade.BackColor=Color.FromArgb(14,28,54);shade.Opacity=.34;
+            hint.BackColor=accent;hint.Opacity=.98;
+            caption.Dock=DockStyle.Fill;caption.ForeColor=Color.White;
+            caption.TextAlign=ContentAlignment.MiddleCenter;
+            caption.Font=new Font("Microsoft YaHei UI",10,FontStyle.Bold);
+            hint.Controls.Add(caption);
+        }
+        public new void Hide(){shade.Hide();hint.Hide();base.Hide();}
+        protected override void Dispose(bool disposing){
+            if(disposing){shade.Dispose();hint.Dispose();caption.Font.Dispose();}
+            base.Dispose(disposing);
+        }
+        internal static Region Mask(Rectangle client,Rectangle focus,Rectangle guide){
+            var hole=Rectangle.Inflate(focus,2,2);hole.Offset(-client.X,-client.Y);
+            var region=new Region(new Rectangle(Point.Empty,client.Size));region.Exclude(hole);
+            var card=guide;card.Offset(-client.X,-client.Y);region.Exclude(card);
+            return region;
+        }
+        Rectangle previousGuide;
+        public void FocusOn(Rectangle client,Rectangle focus,string text,Rectangle guide){
+            if(client.Width<1 || client.Height<1 || focus.Width<2 || focus.Height<2){Hide();return;}
+            var monitor=Screen.FromRectangle(focus).WorkingArea;
+            client=Rectangle.Intersect(client,monitor);
+            if(client.IsEmpty || !client.IntersectsWith(focus)){Hide();return;}
+            if(!shade.Visible || shade.Bounds!=client || Bounds!=focus || previousGuide!=guide){
+                previousGuide=guide;
+                var region=Mask(client,focus,guide);
+                var old=shade.Region;shade.Bounds=client;shade.Region=region;if(old!=null)old.Dispose();
+                if(!shade.Visible)shade.Show();
+                Bounds=focus;if(!Visible)Show();
+            }
+            if(String.IsNullOrEmpty(text)){hint.Hide();return;}
+            caption.Text=text;
+            var size=TextRenderer.MeasureText(text,caption.Font);
+            size.Width+=28;size.Height+=18;
+            int x=Math.Max(monitor.Left+6,Math.Min(focus.Left,monitor.Right-size.Width-6));
+            int y=focus.Top+(focus.Height-size.Height)/2;
+            foreach(var point in new[]{new Point(focus.Right+10,y),new Point(x,focus.Bottom+10),
+                new Point(x,focus.Top-size.Height-10),new Point(focus.Left-size.Width-10,y)}){
+                var box=new Rectangle(point,size);
+                if(monitor.Contains(box) && !guide.IntersectsWith(box)){
+                    hint.Bounds=box;if(!hint.Visible)hint.Show();return;
+                }
+            }
+            hint.Hide();
+        }
         protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);using(var p=new Pen(accent,3))e.Graphics.DrawRectangle(p,2,2,Width-4,Height-4);}
     }
 }

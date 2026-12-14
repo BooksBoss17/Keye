@@ -640,7 +640,8 @@ function renderConnections(files){
       const row=node("div","","connection-line");
       const kind=link.kind==="api"?"API 模型":link.host || "Agent 会话";
       const label=link.label && link.label!==kind ? kind+" · "+link.label : kind;
-      row.append(node("span",label),node("span",{enabled:"已启用",bound:"已绑定",pairing:"等待配对"}[link.state],"prefs-scope"));
+      const status=link.kind==="private"?"仅在可页":{enabled:"已启用",bound:"已绑定",pairing:"等待配对"}[link.state];
+      row.append(node("span",label),node("span",status,"prefs-scope"));
       if(link.link){
         const disconnect=node("button","断开会话","prefs-action");
         disconnect.onclick=async()=>{
@@ -680,6 +681,27 @@ async function refreshConnections(){
   }
 }
 function stopConnectionRefresh(){clearTimeout(connectionsTimer);connectionsRequest++;}
+get("advancedMcp").ontoggle=async()=>{
+  const section=get("advancedMcp"),box=get("hostConfig");
+  if(!section.open){box.replaceChildren();return;}
+  try{
+    const config=await api("/api/session/config",{});
+    if(!section.open)return;
+    const {command,args}=config.mcpServers.classpage;
+    box.replaceChildren();
+    for(const [name,value] of [["JSON",JSON.stringify(config,null,2)],["Codex TOML",
+      "[mcp_servers.classpage]\ncommand = "+JSON.stringify(command)+"\nargs = "+JSON.stringify(args)]]){
+      const text=node("textarea");text.value=value;text.readOnly=true;text.rows=4;
+      text.style.width="100%";text.setAttribute("aria-label",name+" 配置");
+      const copy=node("button","复制 "+name,"prefs-action");
+      copy.onclick=async()=>{
+        try{await navigator.clipboard.writeText(value);copy.textContent="已复制 "+name;}
+        catch{text.focus();text.select();copy.textContent="按 Ctrl+C 复制";}
+      };
+      box.append(text,copy);
+    }
+  }catch(error){box.textContent=error.message;}
+};
 const hostNote=get("hostResult").textContent;
 let hostRead=0;
 async function loadHosts(message=hostNote){

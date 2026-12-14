@@ -45,6 +45,7 @@ const SessionDock = (() => {
       code=null;setupMessage="配对码已失效，请重新生成提示词。";
     }
     if(value.link?.state==="bound"){
+      privateChoice=false;
       software=Object.keys(agentHosts).find(k=>agentHosts[k].host===value.link.host)||software;
       code=null;setupMessage="";
     }
@@ -99,12 +100,17 @@ const SessionDock = (() => {
     const seconds=status.seconds||45;
     const duration=seconds>=60 ? Math.floor(seconds/60)+" 分钟" : seconds+" 秒";
     const make=(short,tone,detail,label=short)=>({short,tone,detail,title:host+" · "+label});
-    if(link.private)return link.online ?
-      make("专用","on","独立会话，答复可在右侧「对话」展开，不会出现在原桌面聊天。","专用会话") :
-      make("离线","attention","重新连接后再发送。");
+    if(link.private){
+      if(!link.online)return make("离线","attention","请重新连接，仅在可页内对话。");
+      const last=history.find(m=>m.link===link.id);
+      if(last?.state==="resolved")return make("已回复","on","答复仅显示在可页。","仅在可页 · 已回复");
+      if(last?.state==="needs_input")return make("待检查","attention","请查看右侧对话。","仅在可页 · 待检查");
+      if(last?.state==="cancelled")return make("已取消","idle","上一条留言已取消。","仅在可页 · 已取消");
+      return make("专用","idle","答复仅显示在可页，未绑定客户端聊天。",last?"仅在可页 · 等待回复":"仅在可页 · 待发送");
+    }
     if(status.mode==="notify"){
       const problem=history.find(x=>x.link===link.id && x.state==="queued" && ["unavailable","uncertain"].includes(x.wake));
-      if(problem)return make("待确认","attention","未确认提醒是否送达。请检查原聊天，避免重复发送。","提醒待确认");
+      if(problem)return make("需领取","attention","未确认提醒是否送达。请检查原聊天，避免重复发送。","提醒待确认");
       return make("自动","on","消息会通知原聊天，送达以实际领取为准。","原聊天自动通知");
     }
     if(status.mode==="listening" && status.until*1000>Date.now()){
@@ -125,6 +131,11 @@ const SessionDock = (() => {
       "当前未在线接收。将接收指令粘贴到原聊天即可继续，每次最多等候 "+duration+"。") :
       "留言保存在可页。把领取提示发到绑定的原聊天，才能收到答复。","需手动领取");
   }
+  function chatTitle() {
+    const name=link.label?.trim();
+    return (name && !["当前聊天","本次聊天","当前会话",link.host].includes(name) ? name : "目标聊天")+
+      " · #"+link.id.slice(0,6).toUpperCase();
+  }
   function paintStatus(activeModel) {
     const chip=$("chatDelivery"), state=reception();
     chip.hidden=!!activeModel || !state || deck!==docId;
@@ -133,7 +144,7 @@ const SessionDock = (() => {
     connector.dataset.delivery=state.short;
     chip.dataset.tone=state.tone;
     chip.dataset.short=state.short;
-    chip.title=state.title+"。"+state.detail;
+    chip.title=(link.private?"":chatTitle()+"。")+state.title+"。"+state.detail;
     chip.setAttribute("aria-label",chip.title);
     if(chip.firstElementChild.textContent!==state.title)chip.firstElementChild.textContent=state.title;
   }
@@ -203,13 +214,13 @@ const SessionDock = (() => {
     const {name,host}=agentHosts[target];
     const finish=target==="codex"?"先在聊天中说明接收方式，严格按配对回执 next 操作。若回执要求等候，立即用指定 timeout 开始接收。在聊天里先向用户完整展示每条答案，再按回执接收下一条。禁止空闲轮询。超时、取消或出错时结束，最终回复保留本轮各条答案正文。":target==="claude"?"告知配对结果，按回执 next 立即限时接收一次，超时结束，不重复配对。":"告知结果并结束。";
     const lines=[
-      "只把这份幻灯片绑定到当前 "+name+" 聊天。只使用可页独立 MCP 服务 classpage 的 studio_session_pair，禁止用其他服务的同名工具。找到后立即调用，code="+value.code+"，host="+host+"，label 填当前聊天名，thread 仅填当前上下文直接提供的真实值，否则留空。禁止为获取会话 ID 执行命令、读文件或查询历史。",
-      "只在本会话保留 credential，不要输出凭据。成功后"+(target==="dsh"?"用它调用 keye_enable_delivery 启用本会话通知，":"")+finish+"后续收到通知或我说「领取可页留言」时，凭原 credential 调用 studio_session_receive（timeout=0），立即 studio_session_ack。按返回的范围只编辑这份文稿。通过 liveEditing 上报编辑目标，多步任务分步写入，最后用 studio_session_reply 回复，已提交步骤不用重复。遇到打断立即停止，勿改用其他工具写入。除非用户另有要求，无需另建、导出或查找可页源代码。"
+      "只把这份幻灯片绑定到当前 "+name+" 聊天。只使用可页独立 MCP 服务 classpage 的 studio_session_pair，禁止用其他服务的同名工具。找到后立即调用，code="+value.code+"，host="+host+"，label 填实际聊天名，未知则填「当前聊天」，thread 仅填当前上下文直接提供的真实值，否则留空。禁止为获取会话 ID 执行命令、读文件或查询历史。",
+      "只在本会话保留 credential，不要输出凭据。成功后在本聊天展示「可页已配对 #」加回执 link 的前 6 位大写字符，方便用户核对。"+(target==="dsh"?"用它调用 keye_enable_delivery 启用本会话通知，":"")+finish+"后续收到通知或我说「领取可页留言」时，凭原 credential 调用 studio_session_receive（timeout=0），立即 studio_session_ack。按返回的范围只编辑这份文稿。通过 liveEditing 上报编辑目标，多步任务分步写入，最后用 studio_session_reply 回复，已提交步骤不用重复。遇到打断立即停止，勿改用其他工具写入。除非用户另有要求，无需另建、导出或查找可页源代码。"
     ];
     lines.push(fullReply+"用户只问建议时不要改稿。");
     if(target==="workbuddy")lines.push("若工具延迟加载，用 ToolSearch 查找 classpage 下的 studio_session_pair。每次工具授权等我本人核对确认，不重复发起。不要查找 UUID，直接配对。若只看到延迟工具，按客户端的工具调用机制执行。");
     if(target==="dsh")lines.push("Harness 刚启动时工具可能还在载入。若尚未看到配对工具，先等待约 2 秒，在同一轮用 list_mcp_resources（server=classpage）触发工具刷新，再查找配对工具，最多两次。资源列表为空不代表没有工具。未配对前不要启用通知。");
-    if(target==="claude")lines.push("仅限本机 Code。配对、接收、确认、回复可能分别请求权限，由我逐次确认，等待授权即可继续原任务。新会话直接配对。已有聊天在右侧栏 Connectors 看见 Config changed 时，先 Reload → Reload servers → Done，再检查 Classpage。");
+    if(target==="claude")lines.push("仅限本机 Code。配对、接收、确认、回复可能分别请求权限，由我逐次确认，等待授权即可继续原任务。空白新会话直接用这条指令配对，不需要先发问候。已有聊天在右侧栏 Connectors 看见 Config changed 时，先 Reload → Reload servers → Done，再检查 Classpage。");
     if(target==="codex")lines.push("请在本会话使用工具搜索，查找 mcp__classpage__studio_session_pair。thread 只填当前真实线程 UUID。成功后不要再登记、重载或打开引导。");
     if(guideExe){
       const setup=guideExe.replace(/[^\\/]+$/,"setup\\agents.py");
@@ -221,7 +232,7 @@ const SessionDock = (() => {
     if(guideExe)lines.push("引导入口，用支持等待的命令同步运行（Windows 用 Start-Process -Wait -PassThru，最长 8 分钟），仅退出码 0 允许重试。非零表示取消或超时，请停止。"+JSON.stringify({program:guideExe,args:["--guide-wait",target]})+"。仅在无法启动时打开帮助页，未收到配对回执不能报告成功。"+JSON.stringify({
       method:"POST",url:new URL("/api/onboarding/"+target,location.origin).href,body:{ticket:guideTickets[target]}
     })+"。");
-    lines.push("无法打开窗口时，提示我到可页「连接模型 → 新手引导」，或打开 "+new URL("/agent-guide.html#"+target,location.origin).href);
+    lines.push("无法打开窗口时，提示我到可页「连接模型 → 连接遇到问题？ → 新手引导」，或打开 "+new URL("/agent-guide.html#"+target,location.origin).href);
     return lines.join("\n");
   }
   async function copyPrompt(text,target,valid) {
@@ -236,8 +247,7 @@ const SessionDock = (() => {
     const note=nodes("span","","copy-result");note.setAttribute("role","status");
     const copy=button("复制"+name,async()=>{
       try {
-        if(name==="连接指令")await copyPrompt(text,issuedHost,()=>box.isConnected && $("dialog").open);
-        else await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(text);
         note.textContent="已复制"+name;
       }
       catch { box.focus();box.select();note.textContent=document.execCommand("copy")?"已复制"+name:"已选中文字，可按 Ctrl+C 复制"; }
@@ -245,17 +255,10 @@ const SessionDock = (() => {
     body.append(box,copy,note);
   }
   let privateHosts=[],candidates=[],explicitDisconnect=false,tab="agent",config=null,software="dsh",setupMessage="",canConfigure=false,guideExe=null,guideTickets={},issuedHost="";
-  // No override survives closing the dialog. Repainting it (including on
-  // focus and API tab changes) must not reset an explicit choice.
-  let privateChoice = null;
+  let privateChoice=false,copyFailed=false;
   function interruptPreferenceChanged() {
-    if ((!link || link.private) && $("sessionSheet") && $("dialog").open) paintDialog();
+    if (!busy && privateChoice && $("sessionSheet") && $("dialog").open) paintDialog();
   }
-  // Refresh the status in place: replacing the dialog during focus drops the first click.
-  let refreshRegistration=null;
-  window.addEventListener("focus",()=>{
-    if(!busy && canConfigure && tab==="agent" && dialogDeck===deck && $("dialog")?.open)refreshRegistration?.();
-  });
   async function dialog(initialTab="agent") {
     const id=deck;
     if (!room || !id) return;
@@ -265,7 +268,11 @@ const SessionDock = (() => {
     candidates=result.recoverable||[];
     privateHosts=setup.privateHosts||[];
     config=setup.config;canConfigure=setup.canConfigure && !!window.chrome?.webview;guideExe=setup.guideExe;guideTickets=setup.guideTickets||{};setupMessage="";
-    privateChoice=null;
+    privateChoice=false;
+    if(link?.state==="pairing"){
+      software=Object.keys(agentHosts).find(k=>agentHosts[k].host===link.host)||software;
+      if(code?.link===link.id)setupMessage=copyFailed?"复制失败，请展开指令手动复制。":"请将已复制的提示词发到目标聊天一次。";
+    }
     tab="agent";
     const parent=openDialog("连接模型");
     const tabs=nodes("div","","connection-tabs");
@@ -289,7 +296,7 @@ const SessionDock = (() => {
   }
   function action(name, handler, cls="outline") {
     const control=button(name,async()=>{
-      if(busy)return;
+      if(busy || !control.isConnected || control.disabled)return;
       busy=true;control.disabled=true;
       try{await handler();}finally{busy=false;control.disabled=false;}
     },cls);
@@ -308,82 +315,149 @@ const SessionDock = (() => {
     paintDialog();
     await AgentActivity.sync();
   }
-  function pairingControls(body) {
-    const claudeHint=canConfigure
-      ?"首次使用可登记本机用户级 MCP。已有可页工具时选「仅复制配对提示词」。"
-      :"请在 Claude Code 本机会话中配对。首次使用可从「查看本机 MCP 配置」取得服务参数。";
-    const hints={
-      claude:claudeHint,
-      codex:"连接原聊天后，答复保留在 Codex 和可页。先核对自动通知，不可用时由原聊天在线等候。"+(canConfigure?"点登记时仅为可页管理的 Codex 服务设置 11 分钟的工具超时，支持单次等候 10 分钟。":"")+"普通连接每次可等候 45 秒。",
-      workbuddy:"首次或重新登记请先刷新并信任可页，再进入要配对的任务。若工具逐次请求授权，请核对后允许本次操作。发送留言时可页会短暂切换到已校验的 WorkBuddy 聊天，并在空白输入框中发送提醒。"
-    };
-    const tip=nodes("p",setupMessage || hints[software] || "把连接指令发给目标聊天。已有可页工具时可直接配对。","minor");
-    tip.id="connectionHint";
-    body.append(tip);
-    if(link && code?.link===link.id && issuedHost===software) {
-      body.append(nodes("p","等待配对 · 配对码 "+code.code+" · 有效至 "+new Date(code.expires*1000).toLocaleTimeString()));
-      copyBox(body,pairingText(code,config,issuedHost),"连接指令");
+  function guideButton() {
+    return action("新手引导",()=>{
+      const host=issuedHost || software;
+      if(guideExe && window.chrome?.webview)window.chrome.webview.postMessage("connection-guide:"+host);
+      else window.open("/agent-guide.html#"+host,"_blank","noopener,width=480,height=440");
+    });
+  }
+  function pendingControls(body) {
+    const host=link.host || agentHosts[software].host;
+    const name=host==="DSH"?"DeepSeek Harness":host;
+    const local=code?.link===link.id && issuedHost;
+    const card=nodes("div","","receipt-card");
+    const expires=new Date(link.expires*1000).toLocaleTimeString("zh-CN",{hour12:false});
+    card.append(nodes("strong","等待 "+name+" 聊天配对"),
+      nodes("p",local ? setupMessage : "此窗口没有可重复制的指令。可继续使用已复制的指令，或取消后重新生成。"),
+      nodes("small","有效至 "+expires+" · 收到聊天确认后才会完成绑定"));
+    body.append(card);
+    if(local){
+      const prompt=code.text;
+      const details=nodes("details","","prompt-preview");
+      const text=nodes("textarea");text.readOnly=true;text.rows=4;text.value=prompt;
+      text.setAttribute("aria-label","连接指令");
+      details.append(nodes("summary","查看连接指令"),text);
+      const note=nodes("p","","copy-result");note.setAttribute("role","status");
+      const same=()=>body.isConnected && text.isConnected && code?.link===link?.id && link?.state==="pairing";
+      const again=action("重新复制提示词",async()=>{
+        if(!same() || Date.now()>=link.expires*1000){await refresh();return;}
+        try{
+          await copyPrompt(prompt,issuedHost,same);
+          if(same()){
+            copyFailed=false;
+            card.querySelector("p").textContent="请将提示词发到目标聊天一次。";
+            note.textContent="已复制原指令，配对码未变。";
+          }
+        }catch{
+          if(!same())return;
+          copyFailed=true;
+          details.open=true;text.focus();text.select();
+          note.textContent="请按 Ctrl+C 复制选中的指令。";
+        }
+      },"primary");
+      details.open=copyFailed;
+      body.append(again,note,details);
     }
-    const issuePrompt=async configure=>{
+    const cancel=action("取消配对",async()=>{
+      await post("disconnect",{link:link.id,pending_only:true});
+      code=null;issuedHost="";setupMessage="配对已取消，原指令已失效。";await refresh();paintDialog();
+    });
+    body.insertBefore(cancel,body.querySelector(".copy-result"));
+    if(local){
+      const help=nodes("details");
+      help.append(nodes("summary","连接遇到问题？"),guideButton());
+      body.append(help);
+    }
+  }
+  function pairingControls(body) {
+    const client=agentHosts[software].name;
+    const help={
+      workbuddy:"首次连接请按引导确认信任。发送留言时，可页会切换到已核验的任务，在空白输入框中发提醒。",
+      claude:"请使用本机 Code。新聊天可以直接发指令，无需先发问候。出现工具授权时请逐项核对。",
+      codex:"请在希望接收留言的那条 Codex 聊天中发送。可页会检查能否自动通知。",
+      dsh:"请在目标聊天中发送。配对成功后，Harness 会尝试开启自动通知。"
+    };
+    const tip=nodes("p",setupMessage || help[software],"minor");
+    tip.id="connectionHint";tip.setAttribute("role","status");
+    const issuePrompt=async()=>{
       const target=software,id=deck,currentRoom=room;
       const current=()=>id===deck && currentRoom===room && dialogDeck===id &&
         body.isConnected && tip.isConnected && $("dialog").open && tab==="agent" && software===target;
-      if(configure){
-        const key="keye.guide.pending."+target;
-        try{
-          tip.textContent="正在检查本机登记…";
+      tip.textContent="正在准备 "+client+"，尚未配对…";
+      const fields=[...body.querySelectorAll("select,input")];
+      fields.forEach(el=>el.disabled=true);
+      try {
+        if(canConfigure){
+          const key="keye.guide.pending."+target;
           const initial=JSON.parse(await KeyeHosts.request(target,"inspect"));
           if(!current())return;
+          if(initial.state==="conflict")throw Error("客户端中已有其他同名服务。请到主页设置核对，未覆盖现有配置。");
           const fresh=!["managed","external"].includes(initial.state);
+          const needsCheck=["workbuddy","claude"].includes(target);
           const result=await KeyeHosts.request(target);
-          if((fresh && ["workbuddy","claude"].includes(target)) || result==="reload")
-            localStorage.setItem(key,"1");
+          if((needsCheck && fresh) || result==="reload")localStorage.setItem(key,"1");
           if(!current())return;
-          const registered=JSON.parse(await KeyeHosts.request(target,"inspect"));
-          if(!["managed","external"].includes(registered.state))
-            throw Error("尚未登记成功，请检查本机 MCP 配置。");
+          const reg=JSON.parse(await KeyeHosts.request(target,"inspect"));
           if(!current())return;
-          refreshRegistration?.();
+          if(!["managed","external"].includes(reg.state))throw Error("可页服务未登记成功，请检查客户端配置后重试。");
+          if(needsCheck && reg.state==="managed" && reg.toolsLoaded===false)localStorage.setItem(key,"1");
+          if(reg.toolsLoaded && result!=="reload")localStorage.removeItem(key);
           if(localStorage.getItem(key)){
-            tip.textContent="请先按引导检查客户端。确认后会自动复制提示词，退出不会生成新配对码。";
+            tip.textContent="请按引导检查 "+client+"，确认后会自动复制提示词。";
             const prepared=await KeyeHosts.request(target,"prepare");
             if(!current())return;
             if(prepared!=="ready"){
-              setupMessage="已退出引导，未生成新配对码。再次点「登记并复制配对提示词」可接着操作。";
+              setupMessage="已退出引导，尚未配对。点击复制可继续。";
               paintDialog();return;
             }
+            const final=JSON.parse(await KeyeHosts.request(target,"inspect"));
+            if(!current())return;
+            if(!["managed","external"].includes(final.state))throw Error("登记已变化，请重新连接。");
             localStorage.removeItem(key);
           }
-        }catch(error){if(current()){setupMessage=error.message;paintDialog();}return;}
-      }
-      if(!current())return;
-      const issued=await post("issue",{target:agentHosts[target].host,automatic:target==="codex",notify_host:target==="workbuddy"?"workbuddy":""});
-      if(!current())return;
-      code=issued;issuedHost=target;
-      let copied=false;
-      try{await copyPrompt(pairingText(code,config,target),target,current);copied=true;}catch{}
-      if(!current())return;
-      setupMessage=(copied?"已复制。":"已生成，可手动复制。")+(target==="claude"?"发到本机 Code 会话。配对及收发留言可能分别请求授权，逐次核对 classpage 和操作后选 Allow once（允许一次）。":target==="workbuddy"?"请发到服务就绪后打开的任务。旧任务没有新工具时，先新建任务再发送。":"发到目标聊天一次即可。")+" 看到「已绑定」即为成功。";
-      await refresh();paintDialog();
+        }
+        if(!current())return;
+        const issued=await post("issue",{target:agentHosts[target].host,automatic:target==="codex",notify_host:target==="workbuddy"?"workbuddy":""});
+        if(!current()){
+          await api("/api/session/disconnect",{deck:id,room:currentRoom,link:issued.link,pending_only:true}).catch(()=>{});
+          if(id===deck && currentRoom===room)await refresh();
+          return;
+        }
+        code={...issued,text:pairingText(issued,config,target)};issuedHost=target;copyFailed=false;
+        try {await copyPrompt(code.text,target,current);}
+        catch {copyFailed=true;}
+        setupMessage=(copyFailed?"复制失败，请展开指令手动复制。":"提示词已复制。")+
+          (target==="workbuddy"?"到服务就绪后的目标任务粘贴并发送一次。":
+           target==="claude"?"到本机 Code 目标聊天粘贴并发送一次，按提示核对工具权限。":
+           "到目标聊天粘贴并发送一次。");
+        if(id===deck && currentRoom===room){await refresh();if(current())paintDialog();}
+      } catch(error) {
+        if(current()){tip.textContent=error.message;tip.classList.add("connection-error");}
+      } finally {fields.forEach(el=>el.disabled=false);}
     };
-    const prepareHost=canConfigure;
-    const promptLabel=prepareHost?"登记并复制配对提示词":link?"重新生成配对提示词":"复制配对提示词";
-    body.append(action(promptLabel,()=>issuePrompt(prepareHost),"primary"));
-    if(prepareHost)body.append(action("仅复制配对提示词",()=>issuePrompt(false)));
+    body.append(tip,action("复制连接提示词",issuePrompt,"primary"));
   }
   function paintDialog() {
     const body=$("sessionSheet");
     if (!body || dialogDeck!==deck || tab!=="agent")return;
     body.replaceChildren();
-    refreshRegistration=null;
+
     let privateMode = false;
     if(link?.state==="bound") {
-      body.append(nodes("h3","已绑定 · "+link.host+(link.label?" · "+link.label:"")),
-        nodes("p",link.private ? (link.online ?
-          (AgentActivity.interruptAllowed ? "可打断当前任务并优先处理新消息。" : "已在设置中关闭打断。") + "关闭可页后需要重新连接。" :
-          "专用会话已离线。请确认本机客户端已登录，再重新连接。上次未完成的任务不会自动重发。") :
-          "答复请在原聊天中阅读。可页保留预览和全文副本。","minor"));
-
+      if(link.private) {
+        body.append(nodes("h3", link.host+" · 仅在可页内对话"),
+          nodes("p",link.online ? "没有绑定客户端中的聊天。请在画布下方发送消息，在右侧「对话」看回复。关闭可页后需重新连接。" :
+          "专用会话已中断。请检查本机客户端登录状态，重新连接后确认是否需要重发。","minor"));
+        const card=nodes("div","","receipt-card");
+        const last=history.find(m=>m.link===link.id);
+        card.append(nodes("strong",link.online?(last?"最近留言 · "+(labels[last.state]||"等待确认"):"等待第一条留言"):"已离线"),
+          nodes("p",link.online?"发送后，客户端会使用本机登录和额度处理留言。":"上次未完成的任务不会自动重发。"));
+        body.append(card);
+      } else {
+        body.append(nodes("h3","已绑定 · "+link.host),nodes("div",chatTitle(),"paired-chat"),
+          nodes("p","可在原聊天核对编号。请在画布下方留言，在右侧查看回复。","minor"));
+      }
       if(workerModel && workerDeck===deck){
         body.append(nodes("p","当前留言由 API 模型 "+workerModel+" 处理。","minor"),
           action("改由此会话处理",async()=>{
@@ -393,20 +467,25 @@ const SessionDock = (() => {
       if(link.private) {
         if(!link.online)body.append(action("重新连接专用会话",()=>connectPrivate(link.host,link.id),"primary"));
       } else {
-        const continuation=nodes("details");continuation.append(nodes("summary","在这条会话中取件"));
+        const continuation=nodes("details");
+        continuation.append(nodes("summary","接收设置"));
         if(link.thread)continuation.append(nodes("p","线程 "+link.thread,"minor"));
-        copyBox(continuation,continuationText(),"接续提示词");
         const info=reception(),card=nodes("div","","receipt-card");
-        card.append(nodes("strong",info.title),nodes("p",info.detail,"minor"));
+        const last=history.find(x=>x.link===link.id);
+        card.append(nodes("strong",info.title),nodes("p",info.detail,"minor"),
+          nodes("small",last?"最近留言 · "+(labels[last.state]||"等待确认"):"还没有从可页发送留言"));
+        if(needsPrompt(link.id)){
+          addReceiptAction(card);
+          copyBox(continuation,continuationText(),"接续提示词");
+        }
         if(link.host==="Codex" && !link.wakeEnabled){
           if(link.delivery?.mode==="listening"){
             card.append(action("暂停在线接收",async()=>{
               await post("listen",{link:link.id,enabled:false});await refresh();
             }));
           }else if(needsPrompt(link.id)){
-            addReceiptAction(card);
             if(canConfigure && link.delivery?.seconds!==600){
-              card.append(action("登记并复制接收指令",async()=>{
+              continuation.append(action("登记并复制接收指令",async()=>{
                 const id=link.id;
                 try {await KeyeHosts.request("codex");}
                 catch(error){toast(error.message);return;}
@@ -420,25 +499,25 @@ const SessionDock = (() => {
         body.append(card);
         body.append(continuation);
         if(link.host==="Codex" && link.thread && link.delivery?.mode!=="listening") {
-          body.append(action(link.wakeEnabled?"停用空闲唤醒":"验证并启用 Codex 空闲唤醒",async()=>{
+          continuation.append(action(link.wakeEnabled?"停用空闲唤醒":"验证并启用 Codex 空闲唤醒",async()=>{
             await post("wake",{link_id:link.id,enabled:!link.wakeEnabled});await refresh();
           }));
-          body.append(nodes("p",link.wakeEnabled?"已登记同线程提醒，忙碌时等待，送达以会话确认为准。":"可选。需要同一台机器上的 Codex 共享服务，仅提醒已验证的空闲线程。","minor"));
+          continuation.append(nodes("p",link.wakeEnabled?"已登记同线程提醒，忙碌时等待，送达以会话确认为准。":"可选。需要同一台机器上的 Codex 共享服务，仅提醒已验证的空闲线程。","minor"));
         }
-        if(link.host==="WorkBuddy")body.append(action(link.wakeEnabled?"停用窗口投递":"验证并启用窗口投递",async()=>{
+        if(link.host==="WorkBuddy")continuation.append(action(link.wakeEnabled?"停用窗口投递":"验证并启用窗口投递",async()=>{
           await post("wake",{link_id:link.id,enabled:!link.wakeEnabled});await refresh();
         }));
         continuation.append(nodes("p",link.wakeEnabled ? "打断时会核对原会话和回合。无法确定时，请在客户端停止后回到可页确认。" :
           "在线等候或手动取件时，可页会先拦截旧任务的写入。请在客户端停止后回到可页确认。","minor"));
-        if(!link.wakeEnabled && privateHosts.includes(link.host))continuation.append(nodes("p",
-          "需要直接打断时，请在设置中允许打断，处理完待办并断开绑定后，勾选「新建可打断专用会话」。","minor"));
       }
-      body.append(action("断开绑定",async()=>{
-        if(!window.confirm("断开该聊天并取消尚未完成的定向留言？"))return;
+      body.append(action(link.private?"结束专用会话":"断开绑定",async()=>{
+        if(!window.confirm(link.private?"结束可页内的专用会话并取消未完成留言？":"仅断开该聊天并取消未完成留言？其他聊天和 MCP 登记会保留。"))return;
         explicitDisconnect=true;
-        try { await post("disconnect",{link:link.id});code=null;setupMessage="会话已断开，MCP 登记保留。";await refresh(); }
+        try { const privateOnly=link.private;await post("disconnect",{link:link.id});code=null;privateChoice=false;setupMessage=privateOnly?"已结束专用会话。":"已断开该聊天，MCP 登记保留。";await refresh(); }
         finally { explicitDisconnect=false; }
       }));
+    } else if(link?.state==="pairing") {
+      pendingControls(body);
     } else {
       if(moved){
         body.append(nodes("p","原绑定已在其他窗口变更。可重新配对，或将后续留言发送到此幻灯片的普通待办。","minor"));
@@ -449,12 +528,11 @@ const SessionDock = (() => {
       for(const [id,{name}] of Object.entries(agentHosts)){
         const option=nodes("option",name);option.value=id;host.append(option);
       }
-      host.value=software;host.onchange=()=>{software=host.value;setupMessage="";paintDialog();};
-      body.append(nodes("h3","选择 Agent"),host);
+      host.value=software;host.onchange=()=>{software=host.value;privateChoice=false;setupMessage="";paintDialog();};
+      body.append(nodes("h3","连接客户端聊天"),host);
       const selectedHost=agentHosts[software].host;
       if (!link && privateHosts.includes(selectedHost)) {
-        const allowed=AgentActivity.interruptAllowed;
-        privateMode=privateChoice ?? allowed;
+        privateMode=privateChoice;
         const option=nodes("label","","private-chat-option");
         const checkbox=nodes("input");
         checkbox.id="privateChat";
@@ -467,21 +545,19 @@ const SessionDock = (() => {
           paintDialog();
           $("privateChat")?.focus({preventScroll:true});
         };
-        option.append(checkbox,allowed ? "新建可打断专用会话" : "新建专用会话");
+        option.append(checkbox,"改用专用会话（仅在可页内对话）");
         body.append(option);
       }
       if (privateMode) {
+        body.querySelector("h3").textContent="仅在可页内对话";
         const tip=nodes("p","使用 "+selectedHost+" 的账号和额度。答复仅在可页显示，取消勾选可连接原聊天。"+
           (AgentActivity.interruptAllowed ? "" : "打断功能已在设置中关闭。"),"minor");
         tip.id="connectionHint";
         if(setupMessage)body.append(nodes("p",setupMessage,"minor"));
-        body.append(tip,action("连接",()=>connectPrivate(selectedHost),"primary"));
+        body.append(tip,action("开启专用会话",()=>connectPrivate(selectedHost),"primary"));
       } else {
         pairingControls(body);
       }
-      if(link)body.append(action("取消配对",async()=>{
-        await post("disconnect",{link:link.id});code=null;setupMessage="配对已取消，旧提示词已失效。";await refresh();paintDialog();
-      }));
       if(!link && candidates.length) {
         const group=section(body,"接回此幻灯片的既有会话");
         for(const c of candidates)group.append(action("接回 "+(c.label||c.host),async()=>{
@@ -490,62 +566,6 @@ const SessionDock = (() => {
         }));
       }
     }
-    // Private clients are managed directly, without pairing or MCP setup.
-    if (privateMode) return;
-    body.append(action("新手引导",async()=>{
-      const host=link?.state==="bound"?Object.keys(agentHosts).find(id=>agentHosts[id].host===link.host)||software:software;
-      if(guideExe && window.chrome?.webview){
-        window.chrome.webview.postMessage("connection-guide:"+host);
-      }
-      else window.open("/agent-guide.html#"+host,"_blank","noopener,width=480,height=440");
-    }));
-    const selected=link?.state==="bound"?Object.keys(agentHosts).find(k=>agentHosts[k].host===link.host):software;
-    if(canConfigure && selected){
-      const label=nodes("p","正在读取服务登记…","minor");
-      body.append(label);
-      let remove;
-      refreshRegistration=async()=>{
-        const state=await KeyeHosts.inspect(selected,label,()=>{
-          if(remove?.isConnected)return;
-          remove=action("断开 MCP",async()=>{
-            explicitDisconnect=true;
-            try{
-              const result=await KeyeHosts.disconnect(selected);
-              if(issuedHost===selected)code=null;
-              candidates=(await post("status",{include_recoverable:true})).recoverable||[];
-              await refresh();setupMessage=result;paintDialog();toast(result);
-            }catch(e){toast(e.message);}
-            finally{explicitDisconnect=false;}
-          });
-          label.after(remove);
-        });
-        if(state && !state.managed)remove?.remove();
-      };
-      refreshRegistration();
-    }
-    const info=nodes("details");info.append(nodes("summary","查看本机 MCP 配置"));
-    if(candidates.length){
-      const group=section(body,"其他已连接会话");
-      for(const c of candidates){
-        const row=nodes("div");row.append(nodes("span",c.host+" · "+(c.label||"未命名会话")));
-        row.append(action("断开",async()=>{
-          if(!window.confirm("断开该会话并取消它尚未处理的留言？"))return;
-          await api("/api/session/disconnect-saved",{deck,link:c.id});
-          candidates=(await post("status",{include_recoverable:true})).recoverable||[];paintDialog();
-        }));group.append(row);
-      }
-    }
-    info.ontoggle=async()=>{
-      if(!info.open || info.children.length>1)return;
-      try{
-        const result=await api("/api/session/config",{});
-        const {command,args}=result.mcpServers.classpage;
-        copyBox(info,JSON.stringify(result,null,2),"MCP 配置");
-        copyBox(info,"[mcp_servers.classpage]\ncommand = "+JSON.stringify(command)+"\nargs = "+JSON.stringify(args),"Codex TOML 配置");
-      }
-      catch(e){toast(e.message);}
-    };
-    body.append(info);
   }
   return {enter,send,refresh,pollQuery,update,describe,dialog,interruptPreferenceChanged,labels,paintStatus,needsPrompt,manualSend,manualTask,addReceiptAction,
     get room(){return room},get marker(){return marker},get history(){return history},get bound(){return link?.state==="bound"},

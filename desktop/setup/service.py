@@ -39,6 +39,12 @@ if sys.argv[1:2]==["--managed"]:
     if not active():
         raise SystemExit(1)
     threading.Thread(target=monitor,daemon=True).start()
+    if host in ("workbuddy","claude") and os.name=="nt":
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        sys.path.insert(0,str(app))
+        import agents
+        import mcp_stdio
+        mcp_stdio.on_tools_list=lambda: agents.tools_event(key,publish=True)
     if host=="codex":
         try:
             owner=json.loads(receipt.read_bytes())

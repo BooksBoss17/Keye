@@ -34,9 +34,9 @@ async function api(route,body){
    await p.locator(expected?"#privateChat:checked":"#privateChat:not(:checked)").waitFor();
    assert.equal(await sheet.locator("button.primary").count(),1);
    assert.equal(await sheet.getByRole("button",{name:/可打断专用会话/}).count(),0);
-   assert.equal(await action("连接").isVisible(),expected);
-   assert.equal(await action("登记并复制配对提示词").isVisible(),!expected);
-   assert.equal(await action("仅复制配对提示词").isVisible(),!expected);
+   assert.equal(await action("开启专用会话").isVisible(),expected);
+   assert.equal(await action("复制连接提示词").isVisible(),!expected);
+   assert.equal(await action("仅复制配对提示词").count(),0);
  };
  let supported=["WorkBuddy","Codex","Claude Code"];
  await p.route("**/api/session/config",async r=>{
@@ -58,7 +58,7 @@ async function api(route,body){
        qa.clips++;qa.native=(qa.native||0)+1;qa.clip=v.split(":").slice(3).join(":");
        return send("copied");
      }
-     if(op==="inspect-host")return send(JSON.stringify({state:qa.registered[host]?"managed":"absent"}));
+     if(op==="inspect-host")return send(JSON.stringify({state:qa.conflict?"conflict":qa.registered[host]?"managed":"absent",toolsLoaded:qa.loaded}));
      qa.ops.push(op+":"+host);
      if(op==="configure-host"){
        qa.registered[host]=true;
@@ -74,8 +74,8 @@ async function api(route,body){
  p.on("request",r=>{if(r.url().endsWith("/api/session/issue"))report.pairings.push(r.postDataJSON().target)});
  try{
    await p.goto(editor.href);await sheet.waitFor();
-   const choose=async key=>{await select(key);if(await toggle.count())await toggle.uncheck()};
-   const go=()=>action("登记并复制配对提示词").click();
+   const choose=async key=>{await select(key);if(await toggle.count())assert.equal(await toggle.isChecked(),false)};
+   const go=()=>action("复制连接提示词").click();
    const count=()=>p.evaluate(()=>qa.ops.filter(x=>x.startsWith("prepare")).length);
    await choose("workbuddy");await go();await sheet.getByText(/已退出引导/).waitFor();
    assert.equal(await count(),1);assert.equal(report.pairings.length,0);
@@ -86,11 +86,11 @@ async function api(route,body){
    for(const [key,steps,reload] of [["workbuddy",3],["workbuddy",3],["claude",4],["claude",4],["codex",4],["codex",5,true],["dsh",5]]){
      await choose(key);
      await p.evaluate(({key,reload})=>{qa.reload=!!reload;qa.unfocused=key==="claude"||key==="workbuddy"},{key,reload});
-     const button=await action("登记并复制配对提示词").elementHandle();
+     const button=await action("复制连接提示词").elementHandle();
      await p.evaluate(()=>window.dispatchEvent(new Event("focus")));
      assert(await button.evaluate(b=>b.isConnected),"focus must keep the button under the pointer");
      await go();
-     const box=p.getByLabel("连接指令",{exact:true});await box.waitFor();
+     const box=p.getByLabel("连接指令",{exact:true});await box.waitFor({state:"attached"});
      const prompt=await box.inputValue();
      assert.equal(await count(),steps);
      assert(prompt.includes("studio_session_pair")&&!prompt.includes("继续连接可页"));
@@ -99,13 +99,43 @@ async function api(route,body){
      if(key==="workbuddy")assert(prompt.includes("ToolSearch") && prompt.includes("本轮最多打开一次引导"));
      assert(await p.evaluate(v=>qa.clip===v,prompt));
      assert.equal(await p.evaluate(()=>qa.clips),report.pairings.length);
-     assert(await sheet.getByText(/等待配对 · 配对码/).isVisible());
+     assert(await sheet.getByText(/等待 .+ 聊天配对/).isVisible());
+     assert.equal(await action("复制连接提示词").count(),0);
+     assert.equal(await box.isVisible(),false);
+     assert.equal(await sheet.getByRole("combobox").count(),0);
      report.checks.push(key+(reload?" reload":"")+" prepared, issued once, pending");
      await action("取消配对").click();await sheet.getByText(/配对已取消/).waitFor();
    }
    assert.equal(await p.evaluate(()=>qa.native),4);
    report.checks.push("four native clipboard fallbacks and focus without dropping controls");
-   assert.equal(report.pairings.length,7);assert.deepEqual(report.errors,[]);
+   assert.equal(report.pairings.length,7);
+   await choose("workbuddy");await go();
+   await action("重新复制提示词").waitFor();
+   const original=await p.evaluate(()=>qa.clip);
+   await close();await open();
+   await p.setViewportSize({width:440,height:395});
+   await shot("pending");
+   assert(await sheet.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+   await action("重新复制提示词").click();await sheet.getByText(/配对码未变/).waitFor();
+   assert(await p.evaluate(first=>qa.clip===first,original),"Re-copy changed the original prompt");
+   assert.equal(report.pairings.length,8);
+   await action("取消配对").click();
+   report.checks.push("stable prompt re-copy");
+   await p.setViewportSize({width:1100,height:730});
+   await p.evaluate(()=>{qa.reload=false;qa.loaded=false;});
+   await choose("claude");await go();await action("取消配对").waitFor();
+   assert.equal(await count(),6,"registered but unloaded requires guidance");
+   await action("取消配对").click();await action("复制连接提示词").waitFor();
+   await p.evaluate(()=>qa.loaded=true);await go();await action("取消配对").waitFor();
+   assert.equal(await count(),6,"skip redundant guide for a live service");
+   await action("取消配对").click();await action("复制连接提示词").waitFor();
+   report.checks.push("registered vs loaded");
+   await p.evaluate(()=>qa.conflict=true);
+   const total=report.pairings.length;
+   await go();await sheet.getByText(/同名服务/).waitFor();
+   assert.equal(report.pairings.length,total);
+   report.checks.push("conflict cannot issue a prompt");
+   assert.deepEqual(report.errors,[]);
    report.pass=true;console.log(report.checks);
  }finally{fs.writeFileSync(path.join(out,"report.json"),JSON.stringify(report,null,2));await browser.close()}
 })().catch(e=>{console.error(e.stack?.slice(0,570));process.exitCode=1});

@@ -30,6 +30,24 @@ class SessionLinks(unittest.TestCase):
         result=sl.issue(self.db,self.key,room or self.room)
         return sl.pair(self.db,result["code"],"Codex","教学")
 
+    def test_cancel_cannot_discard_a_pairing_that_just_succeeded(self):
+        ticket=sl.issue(self.db,self.key,self.room,target="Claude Code")
+        with self.assertRaises(ValueError):
+            sl.pair(self.db,ticket["code"],"WorkBuddy","其他聊天")
+        bound=sl.pair(self.db,ticket["code"],"Claude Code","验收聊天")
+        with self.assertRaises(Conflict):
+            sl.disconnect(self.db,self.key,self.room,ticket["link"],pending_only=True)
+        current=sl.status(self.db,self.key,self.room)["link"]
+        self.assertEqual((current["id"],current["state"],current["label"]),(bound["link"],"bound","验收聊天"))
+        sl.disconnect(self.db,self.key,self.room,ticket["link"])
+
+    def test_cancel_before_pairing_invalidates_only_the_pending_code(self):
+        invite=sl.issue(self.db,self.key,self.room,target="Codex")
+        sl.disconnect(self.db,self.key,self.room,invite["link"],pending_only=True)
+        self.assertIsNone(sl.status(self.db,self.key,self.room)["link"])
+        with self.assertRaises(ValueError):
+            sl.pair(self.db,invite["code"],"Codex")
+
     def test_revoke_only_selected_host(self):
         primary=self.bind()
         second=sl.issue(self.db,self.key,uid(),target="WorkBuddy")

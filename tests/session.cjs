@@ -31,18 +31,19 @@ function transport(){
   async function useExisting(p){
    const option=p.locator("#privateChat");
    if(await option.isVisible())await option.uncheck();
-   await p.getByRole("button",{name:"复制配对提示词",exact:true}).waitFor();
+   await p.getByRole("button",{name:"复制连接提示词",exact:true}).waitFor();
   }
   async function pair(p,client,host,label){ await p.bringToFront();
    await p.locator("#connectAgent").click();
    await p.getByLabel("Agent 软件",{exact:true}).selectOption(host.toLowerCase());
    await useExisting(p);
-   await p.getByRole("button",{name:"复制配对提示词",exact:true}).click();const prompt=p.getByLabel("连接指令",{exact:true});const value=await prompt.inputValue();
-   await p.getByRole("button",{name:"复制连接指令",exact:true}).click();
-   await p.getByText("已复制连接指令",{exact:true}).waitFor(); assert.ok((await p.evaluate(()=>navigator.clipboard.readText())).replaceAll("\r\n","\n")===value,"clipboard matches the prompt");
+   await p.getByRole("button",{name:"复制连接提示词",exact:true}).click();const prompt=p.getByLabel("连接指令",{exact:true});const value=await prompt.inputValue();
+   await p.getByRole("button",{name:"重新复制提示词",exact:true}).click();
+   await p.getByText(/配对码未变/).waitFor(); assert.ok((await p.evaluate(()=>navigator.clipboard.readText())).replaceAll("\r\n","\n")===value,"clipboard matches the prompt");
    const code=value.match(/CP-[A-F0-9-]{14}/)[0];
    const result=await client.tool("session_pair",{code,host,label});
    await p.getByRole("button",{name:"断开绑定",exact:true}).waitFor();
+   assert.match(await p.locator(".paired-chat").innerText(),new RegExp(label+" · #"+result.link.slice(0,6).toUpperCase()));
    await p.locator("#dismiss").click();
    return {code,...result}
   }
@@ -203,7 +204,7 @@ function transport(){
   await a.tool("session_reply",{credential:ca.credential,feedback_id:reg.feedbackId,reply:"已定位框选区域。"});
   const delayed=b.tool("session_receive",{credential:cb.credential,timeout:40});b.cancel(b.seq());assert.deepEqual(await delayed,{status:"cancelled"});
   await ui.locator("#connectAgent").click();
-  await ui.getByText("在这条会话中取件",{exact:true}).click();
+  await ui.getByText("接收设置",{exact:true}).click();
   assert.ok((await ui.getByLabel("接续提示词",{exact:true}).inputValue()).includes("studio_session_receive"));
   ui.once("dialog",d=>d.accept());
   await ui.getByRole("button",{name:"断开绑定",exact:true}).click();
@@ -213,7 +214,7 @@ function transport(){
   for(const [host,name] of [["dsh","DSH"],["workbuddy","WorkBuddy"],["claude","Claude Code"],["codex","Codex"]]){
     await selected.selectOption(host);
     await useExisting(ui);
-    await ui.getByRole("button",{name:"复制配对提示词",exact:true}).click();
+    await ui.getByRole("button",{name:"复制连接提示词",exact:true}).click();
     const text=await ui.getByLabel("连接指令",{exact:true}).inputValue();
     assert.ok(text.includes("host="+name+"，") && text.includes("studio_session_pair") && text.includes("/agent-guide.html#"+host));
     assert.equal(text.includes("keye_enable_delivery"),host==="dsh");
@@ -237,7 +238,7 @@ function transport(){
     }
     if(host==="codex")assert.ok(text.includes("mcp__classpage__studio_session_pair") && text.includes("请立即打开可页新手引导"));
     await ui.getByRole("button",{name:"取消配对",exact:true}).click();
-    await ui.getByText("配对已取消，旧提示词已失效。",{exact:true}).waitFor();
+    await ui.getByText("配对已取消，原指令已失效。",{exact:true}).waitFor();
     assert.equal(await selected.inputValue(),host);
   }
   await a.tool("session_receive",{credential:ca.credential,timeout:0},true);

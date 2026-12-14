@@ -225,6 +225,19 @@ class ManagedRegistrationTests(unittest.TestCase):
                 self.assertEqual(setup.profile_entries(host,cfg.read_text("utf8")),(servers,None))
                 self.assertFalse(receipt.exists())
 
+    def test_windows_guide_receives_the_service_name_after_connect(self):
+        import runpy
+        import sys
+        script=self.new/"setup/agents.py"
+        script.parent.mkdir()
+        script.write_bytes(source.read_bytes())
+        for host in ("claude","dsh"):
+            with self.subTest(host=host), patch.object(sys,"argv",[str(script),"connect",host]), patch.object(sys,"path",list(sys.path)), patch("builtins.print") as output:
+                runpy.run_path(str(script),run_name="__main__")
+                output.assert_any_call("classpage")
+                with patch.object(setup,"APP",self.new), patch.object(setup,"SPEC",setup.launch_spec(host,str(self.new/"runtime/python.exe"))):
+                    self.assertEqual(setup.inspect_host(host)["state"],"managed")
+
     def test_edited_profile_is_never_overwritten(self):
         for host in ("workbuddy","claude","dsh"):
             self.registration(self.old,host)

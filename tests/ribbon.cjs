@@ -70,6 +70,41 @@ function layout(){
   await page.goto(session.href);await wait(()=>S && SessionDock.ready);
   assert.equal(await page.locator('[data-inspector].on').innerText(),"对话");
   assert.equal(await page.locator('#conversation #feedbackLog,[data-inspector=design]').count(),0);
+  // Hover feedback must not change the grid tracks or move adjacent ribbon tools.
+  const measureTools=()=>page.evaluate(()=>{
+    const rects={};
+    for(const el of document.querySelectorAll(".selection-switch, #designRibbon .tools button, #designBody, #designBody input")){
+      const {x,y,width,height}=el.getBoundingClientRect();
+      if(width && height)rects[el.id || el.className+"-"+Object.keys(rects).length]=[x,y,width,height];
+    }
+    return rects;
+  });
+  report.hover=[];
+  for(const width of [1236,1281,1280,1151,1150,1024,820,451,450,360]){
+    await resize(width,828);
+    for (const [active,other] of [["#selectTool","#regionTool"],["#regionTool","#selectTool"]]){
+      await click(active);
+      assert.equal(await page.getAttribute(active,"aria-pressed"),"true");
+      await page.mouse.move(1,1);
+      const before=await measureTools();
+      for(const target of [active,other]){
+        await page.hover(target);
+        assert(await page.locator(target).evaluate(el=>el.matches(":hover")));
+        const hovered=await measureTools();
+        await page.mouse.move(1,1);
+        const after=await measureTools();
+        report.hover.push({width,active,target,before,hovered,after});
+      }
+    }
+  }
+  for(const sample of report.hover){
+    assert.deepEqual(sample.hovered,sample.before,"hover moved the ribbon "+sample.width+" "+sample.active+" "+sample.target);
+    assert.deepEqual(sample.after,sample.before);
+  }
+  await click("#selectTool");
+  await page.mouse.move(1,1);
+  await resize(1236,828);
+  report.checks.push("stable left/right selection buttons on hover and leave");
   await matrix();
   await click(".transition-picker");await click('[data-effect="fade"]');
   await wait(()=>slide().transition==="fade");

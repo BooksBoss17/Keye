@@ -334,13 +334,38 @@ def registration(host,path,text,ownership):
     return state,old,plugin
 
 
+def tools_event(key, *, publish=False):
+    """Local process-lifetime hint only. Pairing still needs a valid one-use code."""
+    if os.name!="nt" or not isinstance(key,str) or not re.fullmatch("[0-9a-f]{32}",key):
+        return None
+    import ctypes
+    import hashlib
+    from ctypes import wintypes as w
+    name="Local\\KeyeTools-"+hashlib.sha256(key.encode("ascii")).hexdigest()
+    system=ctypes.WinDLL("kernel32")
+    if publish:
+        system.CreateEventW.restype=w.HANDLE
+        system.CreateEventW.argtypes=(w.LPVOID,w.BOOL,w.BOOL,w.LPCWSTR)
+        # Held by the dedicated stdio process. Windows closes it on exit.
+        return system.CreateEventW(None,True,True,name)
+    system.OpenEventW.restype=w.HANDLE
+    system.OpenEventW.argtypes=(w.DWORD,w.BOOL,w.LPCWSTR)
+    event=system.OpenEventW(0x00100000,False,name)
+    if event:
+        system.CloseHandle.argtypes=(w.HANDLE,)
+        system.CloseHandle(event)
+    return bool(event)
+
 def inspect_host(host):
     path,_,receipt=profile(host)
     text=path.read_text("utf-8-sig") if path.exists() else ""
     owner=json.loads(receipt.read_bytes()) if receipt.is_file() else {}
     state,old,plugin=registration(host,path,text,owner)
     own_plugin=bool(plugin and plugin.get("name")==str(APP/"app/dsh_wake.cjs"))
-    return dict(state=state,delivery=own_plugin,managed=bool(old or own_plugin))
+    result=dict(state=state,delivery=own_plugin,managed=bool(old or own_plugin))
+    if state=="managed" and host in ("workbuddy","claude"):
+        result["toolsLoaded"]=tools_event(owner.get("key"))
+    return result
 
 
 def configure(host, remove, refresh=False, *, track=False, upgrade=False, delivery=False, extended=False):
@@ -590,6 +615,10 @@ if __name__ == "__main__":
                       track=True,upgrade=args.operation=="upgrade",
                       extended=host=="codex" and args.operation=="connect",
                       delivery=host=="dsh" and args.operation in ("connect","install","remove"))
+            if host in ("claude","dsh") and args.operation=="connect":
+                if inspect_host(host)["state"] not in ("external","managed"):
+                    raise ValueError("未找到可用的 classpage 登记")
+                print("classpage")
             if host=="workbuddy" and args.operation=="connect":
                 print(registered_workbuddy())
             if host=="codex":

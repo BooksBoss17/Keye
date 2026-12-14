@@ -3,16 +3,16 @@
     "name": "WorkBuddy",
     "steps": [
       {
-        "title": "打开 MCP 服务列表",
-        "text": "点「打开连接器」→「自定义连接器」。未跳转可从「发现 → 插件 → 我的 → 添加 → 自定义连接器」进入。找不到 {service} 时点「添加 MCP」查看并重新保存已有配置，不要添加同名服务。",
+        "title": "在 WorkBuddy 找到可页服务",
+        "text": "点「打开连接器」→「自定义连接器」。没跳转可从「发现 → 插件 → 我的 → 添加 → 自定义连接器」进入。列表中查找 {service}。缺少服务时请按提示刷新，勿重复添加。",
         "target": "自定义连接器",
-        "prepare": "点「打开连接器」→「自定义连接器」。没跳转时走「发现 → 插件 → 我的 → 添加 → 自定义连接器」。没有「信任」时，先点「添加 MCP」检查已有 {service}，按 Ctrl + End 加一个空格并保存，返回列表。"
+        "prepare": "点「打开连接器」→「自定义连接器」，找到 {service}。列表没更新时，点「添加 MCP」检查已有配置。点最后一个 } 后面，按 Enter 换行，再保存并返回列表。"
       },
       {
         "title": "核对并启用可页",
         "text": "只在 {service} 这一行点「信任」。如有确认，请核对命令指向可页安装目录后允许。等待服务显示已启用和工具数，再继续。若已启用，无需重复信任。",
         "target": "信任",
-        "prepare": "只在 {service} 一行点「信任」，核对命令来自可页。等到显示已启用和工具数，再点「准备好了」。请在服务加载后进入目标任务，再发送一次。若旧任务没有加载新工具，先新建任务。"
+        "prepare": "只在 {service} 这一行点「信任」，核对命令来自可页。等到显示已启用和工具数，点「准备好了」。随后进入目标任务，粘贴提示词并发送一次。"
       }
     ]
   },
@@ -36,16 +36,16 @@
     "name": "Claude Code",
     "steps": [
       {
-        "title": "在本机 Code 检查连接",
-        "text": "已有聊天打开右上角 Side panel → Connectors。若显示 Config changed，点 Reload → Reload servers → Done。点 Classpage，看到 Connected 即可，断开时点 Reconnect。没有这项时，请先确认已选择本机 Code。",
+        "title": "先选择本机 Code 聊天",
+        "text": "选择 Code 和 This computer。新会话没有 Connectors，直接使用连接提示词，无需先发问候。已有聊天打开右侧栏 → Connectors。若有 Config changed，点 Reload → Reload servers → Done，核对 Classpage。",
         "register": true,
         "target": "Connectors",
-        "prepare": "选 Code 和 This computer（本机）。空白新会话直接点「下一步」。已有聊天打开右上角 Side panel → Connectors。若显示 Config changed，先点 Reload → Reload servers → Done。点 Classpage 查看状态，断开时点 Reconnect。"
+        "prepare": "选择 Code 和 This computer。空白 New session 直接点「下一步」，不用先发问候。已有聊天打开右侧栏 → Connectors。若有 Config changed，点 Reload → Reload servers → Done，再核对 Classpage。"
       },
       {
         "title": "确认工具请求",
-        "text": "如出现授权卡，核对 {service} 和 studio_session_pair，选 Allow once（允许一次）。接收、确认、回复可能分别请求权限。若提示 Auto mode 安全检查变化，先阅读说明再决定是否继续。",
-        "prepare": "发送一次后，如出现授权卡，核对 {service} 和 studio_session_pair，选 Allow once（允许一次）。收发留言也可能要求确认。若提示 Auto mode 安全检查变化，请先阅读说明再决定是否继续。可页显示「在线接收」后即可发送首条留言。",
+        "text": "如出现授权卡，核对 classpage 和本次操作，再选 Allow once（允许一次）。收发也可能单独请求权限。已发送指令时，等候原聊天继续，不要重复发送。",
+        "prepare": "点「准备好了」，到目标聊天粘贴并发送一次。若出现授权卡，核对 classpage 和本次操作，再点 Allow once（允许一次）。接收、确认和回复可能分别请求授权。",
         "target": "Allow once"
       }
     ]

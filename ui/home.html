@@ -236,6 +236,11 @@
           <div id="hostList" class="prefs-card"></div>
           <p class="prefs-note" id="hostResult" role="status">登记状态与会话绑定分开显示。断开 MCP 会同时断开该软件的所有可页会话。</p>
         </div>
+        <details id="advancedMcp">
+          <summary>高级设置 · 本机 MCP 配置</summary>
+          <p class="prefs-note">仅在客户端需要手动配置时使用。已有 classpage 时请勿重复添加。</p>
+          <div id="hostConfig"></div>
+        </details>
         <div class="connection-heading"><h3>已有连接</h3><button class="prefs-action" id="refreshConnections">刷新</button></div>
         <p class="prefs-note">关闭文件后仍可查看已绑定的 Agent 会话。API 模型会在启用它的窗口关闭后移出列表。</p>
         <p id="connectionStatus" class="prefs-note" role="status"></p>
@@ -248,7 +253,7 @@
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.21.0">
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.22.0">
         <div class="product-intro">
           <img src="/studio-mark.png" width="66" height="66" alt="" />
           <div>

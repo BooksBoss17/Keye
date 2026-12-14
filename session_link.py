@@ -164,10 +164,12 @@ def pair(store, code, host, label="", thread=""):
             **chat_delivery.pair_result(auto,notified,once=host=="Claude Code")}
 
 
-def disconnect(store, deck, room, link):
+def disconnect(store, deck, room, link, pending_only=False):
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
-        require_owner(db, deck, room, link)
+        current=require_owner(db, deck, room, link)
+        if pending_only and current["state"]!="pairing":
+            raise Conflict("此聊天已完成配对，请刷新后核对")
         revoke(db,link)
     return {}
 

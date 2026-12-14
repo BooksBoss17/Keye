@@ -1107,11 +1107,13 @@ dialog.motion-gallery {
 .selection-switch > svg { justify-self: center; width: 16px; height: 16px; }
 .tools #areaTool { white-space: nowrap; }
 .tools #areaTool > span { display: inline; }
-.tools .selection-switch button, .tools .selection-switch button:hover {
+.tools .selection-switch button {
   min-height: 27px; padding: 3px 7px; border: 0; border-radius: 4px;
   background: transparent; box-shadow: none; color: var(--keye-muted);
 }
-.tools .selection-switch button[aria-pressed="true"] { color: var(--keye-accent-ink); font-weight: 650; }
+.tools .selection-switch button[aria-pressed="true"] {
+  background: transparent; color: var(--keye-accent-ink); font-weight: 650;
+}
 .tools .selection-switch button[aria-pressed="false"]:hover { background:var(--keye-hover); color:var(--keye-accent-ink); }
 .selection-switch svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
 /* The panes are independently resizable. Fit controls to the pane, not the monitor. */
