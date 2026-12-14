@@ -6,7 +6,7 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.20.1
+AppVersion=1.20.2
 AppMutex=Keye.Desktop.Editor
 DefaultDirName={userdesktop}\可页
 DefaultGroupName={#Product}
@@ -30,7 +30,9 @@ CloseApplications=no
 RestartApplications=no
 ; An earlier selection must not re-create MCPs disconnected in the editor.
 UsePreviousTasks=no
-DisableDirPage=yes
+; Show the choice on upgrades too, prefilled with the last successful location.
+DisableDirPage=no
+UsePreviousAppDir=yes
 DisableWelcomePage=no
 ShowLanguageDialog=no
 
@@ -222,7 +224,66 @@ begin
 end;
 
 [Messages]
+SetupAppTitle=可页安装程序
+SetupWindowTitle=安装 %1
+ButtonBack=上一步(&B)
+ButtonNext=下一步(&N)
+ButtonCancel=取消
+ButtonInstall=安装(&I)
+ButtonFinish=完成(&F)
+ButtonOK=确定
+ButtonYes=是(&Y)
+ButtonNo=否(&N)
+ButtonBrowse=浏览(&B)...
+ButtonWizardBrowse=浏览(&R)...
+ButtonNewFolder=新建文件夹(&M)
+BrowseDialogTitle=选择安装文件夹
+BrowseDialogLabel=选择文件夹后，点击“确定”。
+NewFolderName=新建文件夹
+WizardSelectDir=选择安装位置
+SelectDirDesc=将[name]安装到哪个文件夹？
+SelectDirLabel3=安装文件夹
+SelectDirBrowseLabel=可直接修改路径，或点击“浏览”选择文件夹。升级时建议沿用原目录，更换位置不会移动原有文件。
+#ifdef FullInstallMB
+DiskSpaceGBLabel=完整安装的程序文件约占 {#FullInstallMB} MB，升级时会复用未更改的文件。
+DiskSpaceMBLabel=完整安装的程序文件约占 {#FullInstallMB} MB，升级时会复用未更改的文件。
+#else
+DiskSpaceGBLabel=请选择有足够可用空间的安装位置。
+DiskSpaceMBLabel=请选择有足够可用空间的安装位置。
+#endif
+InvalidDrive=所选驱动器不存在或无法访问，请选择其他位置。
+InvalidPath=请输入完整路径，例如 D:\应用\可页。
+InvalidDirName=文件夹名称无效，请选择其他位置。
+BadDirName32=文件夹名称不能包含以下字符%n%n%1
+DirNameTooLong=路径过长，请选择层级较少的文件夹。
+DirExistsTitle=文件夹已存在
+DirExists=以下文件夹已存在。%n%n%1%n%n是否安装到这个文件夹？
+DirDoesntExistTitle=新建安装文件夹
+DirDoesntExist=以下文件夹尚不存在。%n%n%1%n%n是否创建这个文件夹？
+ErrorCreatingDir=无法创建安装文件夹“%1”
+WizardSelectTasks=选择附加选项
+SelectTasksDesc=按需选择 Agent 和桌面快捷方式。
+WizardReady=准备安装
+ReadyMemoDir=安装位置
+ReadyMemoTasks=附加选项
+ReadyLabel1=即将安装 [name]。
+ReadyLabel2a=点击“安装”开始安装，或点击“上一步”修改安装位置和其他选项。
+ReadyLabel2b=点击“安装”开始安装。
+WizardPreparing=准备安装
+PreparingDesc=正在准备安装 [name]。
+WizardInstalling=正在安装
+InstallingLabel=正在安装 [name]，请稍候。
+StatusCreateDirs=正在创建文件夹…
+StatusExtractFiles=正在解压文件…
+StatusCreateIcons=正在创建快捷方式…
+StatusCreateRegistryEntries=正在登记打开方式…
+StatusSavingUninstall=正在保存卸载信息…
+FinishedHeadingLabel=[name] 安装完成
+ClickFinish=点击“完成”退出安装程序。
+ClickNext=点击“下一步”继续，或点击“取消”退出安装。
+ExitSetupTitle=退出安装
+ExitSetupMessage=安装尚未完成，确定退出吗？
 WelcomeLabel1=安装可页
-WelcomeLabel2=安装程序将检查运行环境，按需联网补装，然后安装可页。请先关闭正在运行的可页。
+WelcomeLabel2=请先关闭正在运行的可页。下一步可选择安装位置。安装程序会检查运行环境，并按需联网补装。
 SelectTasksLabel2=选择需要接入的 Agent。配置生效后，在可页中生成配对提示词并粘贴到目标聊天。
 FinishedLabel=可页已安装。请在所选 Agent 中重新加载工具；若未显示，可正常退出并重新打开该 Agent。WorkBuddy 首次接入请在自定义连接器中信任 classpage。

@@ -9,6 +9,19 @@ from urllib.parse import urlsplit
 
 
 class DesktopLifetime(unittest.TestCase):
+    def test_install_location_is_selectable_on_first_install_and_upgrade(self):
+        source = Path(__file__).resolve().parents[1]
+        script = (source / "desktop/setup/studio.iss").read_text("utf-8-sig")
+        settings = dict(row.split("=", 1) for row in
+                        script.split("[Setup]", 1)[1].split("[Tasks]", 1)[0].splitlines()
+                        if "=" in row and not row.lstrip().startswith(";"))
+        self.assertEqual(settings["DisableDirPage"], "no")
+        self.assertEqual(settings["UsePreviousAppDir"], "yes")
+        self.assertEqual(settings["DefaultDirName"], r"{userdesktop}\可页")
+        self.assertIn('Filename: "{app}\\Keye.exe"', script)
+        self.assertIn('Name: "{app}\\转换文件"', script)
+        self.assertIn(r'ValueData: """{app}\Keye.exe"" ""%1"""', script)
+
     def test_about_uses_the_installer_version(self):
         import re
         source = Path(__file__).resolve().parents[1]

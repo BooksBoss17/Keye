@@ -54,7 +54,11 @@ foreach ($name in 'LICENSE','NOTICE','THIRD_PARTY_NOTICES.md') {
         throw "Distribution notice does not match source: $name"
     }
 }
-$entries = foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -File) {
+# The wizard can be opened over an existing install and then pointed at a new folder.
+# Size the whole payload, independent of the per-file upgrade checks.
+$payloadFiles = Get-ChildItem -LiteralPath $payload -Recurse -File
+$payloadMB = [Math]::Ceiling(($payloadFiles | Measure-Object -Property Length -Sum).Sum / 1MB)
+$entries = foreach ($file in $payloadFiles) {
     $relative = $file.FullName.Substring($payload.Length + 1)
     if ($relative -match '["'']') {throw "Unsupported payload file name: $relative"}
     $directory = Split-Path $relative -Parent
@@ -63,5 +67,5 @@ $entries = foreach ($file in Get-ChildItem -LiteralPath $payload -Recurse -File)
     'Source: "' + $file.FullName + '"; DestDir: "' + $dest + '"; Flags: ignoreversion; Check: NeedsFile(''' + $relative + ''',''' + $digest + ''')'
 }
 [IO.File]::WriteAllLines((Join-Path $stage 'files.iss'), [string[]]$entries, [Text.UTF8Encoding]::new($true))
-& $Compiler /Qp "/DBuildRoot=$stage" (Join-Path $PSScriptRoot 'studio.iss')
+& $Compiler /Qp "/DBuildRoot=$stage" "/DFullInstallMB=$payloadMB" (Join-Path $PSScriptRoot 'studio.iss')
 if ($LASTEXITCODE -ne 0) {throw 'Inno Setup compilation failed'}
