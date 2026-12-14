@@ -2966,43 +2966,214 @@ function checkpointRequest(op,extra={}) {
   return api("/api/document-history",{key:docId,op,...extra});
 }
 const historyDate=new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
-$("fileChanges").documentHistory=async (list,message,active)=>{
-  if (!S) return;
-  const id=docId,h=await checkpointRequest("list");
-  if (!active() || docId!==id) return;
-  $("fileChangesTitle").textContent = $("fileChangesTitle").title = "文件变动 · " + S.deck.title;
-  const stamp=JSON.stringify([id,h.versions,h.revision,h.dirty,h.events[0]?.seq]);
-  if(list.dataset.stamp===stamp)return;
-  list.dataset.stamp=stamp;
-  list.replaceChildren();
-  for (const v of h.versions) {
-    const row=nodes("li"), restore=button("回滚",async()=>{
-      if (!confirm("恢复到 "+historyDate.format(v.saved_ms)+" 的版本？当前已保存版本会保留在历史中。"))return;
-      try {
-        if (!await finishEdits())throw Error("请先处理未保存的修改");
-        const restored=await checkpointRequest("restore",{base:h.revision,savedRevision:h.savedRevision,target:v.revision});
-        selected=[];region=null;
-        await refresh(true);
-        if(S.revision!==restored.revision)throw Error("恢复后有新的协作修改，请检查后保存");
-        if (!await saveCurrent()) throw Error("已恢复到编辑器，请保存或另存为");
-        $("fileChanges").hidePopover();toast("已回滚并保存");
-      }catch(e){toast(e.message);}
-    },"outline");
-    restore.disabled=h.dirty || v.revision===h.savedRevision;
-    row.append(nodes("span",v.major?"大版本":"普通版本"),nodes("time",historyDate.format(v.saved_ms)),
-      nodes("strong","版本 "+v.revision+(v.revision===h.savedRevision?" · 当前已保存":"")),restore);
-    list.append(row);
+let reviewing=false, restoring=false;
+$("versionHistory").onclick=openVersionHistory;
+
+async function showDocumentHistory() {
+  if (!S || reviewing || leaving || restoring) return;
+  reviewing=true;
+  try {
+    const id=docId;
+    if (!await finishEdits()) throw Error("请先处理未保存的修改");
+    if (docId!==id || leaving || document.querySelector("dialog[open]")) return;
+    await reviewVersions(id);
+  } catch (e) { toast(e.message); }
+  finally { reviewing=false; }
+}
+
+async function reviewVersions(id) {
+  const panel=nodes("dialog");
+  panel.id="fileChanges";
+  panel.setAttribute("aria-labelledby","versionHeading");
+  panel.innerHTML=`<header><h2 id="versionHeading">历史版本</h2><span class="version-name"></span>
+    <button type="button" aria-label="关闭历史版本" data-act="close">×</button></header>
+    <div class="version-main">
+      <div class="version-preview">
+        <div class="version-caption"><strong></strong><span>只读预览</span></div>
+        <div class="version-holder" inert></div>
+        <div class="version-pages">
+          <button data-act="prev" aria-label="上一页">‹</button>
+          <input aria-label="预览页码" inputmode="numeric" size="3" maxlength="5" />
+          <span></span>
+          <button data-act="next" aria-label="下一页">›</button>
+          <button data-act="boards" hidden>查看黑板</button>
+        </div>
+      </div>
+      <ol aria-label="已保存的版本"></ol>
+    </div>
+    <footer><p role="status"></p><button data-act="back" class="outline">回到原版</button>
+      <button data-act="save" class="primary" disabled>保存</button></footer>`;
+  const find=selector=>panel.querySelector(selector), act=name=>find('[data-act="'+name+'"]');
+  const holder=find(".version-holder"),list=find("ol"),message=find("p"),page=find("input");
+  const save=act("save"),back=act("back"),close=act("close"),boards=act("boards");
+  find(".version-name").textContent=find(".version-name").title=S.deck.title;
+  let history,version,snapshot,canvas,size,loading=0;
+  let index=0,board=-1;
+  const length=()=>board<0?snapshot.order.length:snapshot.boards.length;
+  function fit() { if (canvas) Classpage.fit(canvas,holder,size); }
+  const observer=new ResizeObserver(fit);
+  function draw() {
+    if (!snapshot) return;
+    const sheet=board<0?null:snapshot.boards[board];
+    size=sheet?.width?sheet:snapshot;
+    const slide=sheet?boardSheet(sheet):snapshot.slides[snapshot.order[index]];
+    canvas=nodes("div");
+    Classpage.mount(canvas,size,slide,source);
+    holder.replaceChildren(canvas);
+    fit();
+    const pos=board<0?index:board;
+    page.value=pos+1;
+    find(".version-pages span").textContent="/ "+length();
+    act("prev").disabled=pos===0;
+    act("next").disabled=pos===length()-1;
+    boards.hidden=!snapshot.boards?.length;
+    boards.textContent=sheet?"查看幻灯片":"查看黑板";
+    const heading=find(".version-caption strong");
+    heading.textContent=heading.title=sheet?"黑板 "+(pos+1):slide.title||"第 "+(pos+1)+" 页";
   }
-  message.textContent=h.dirty?"有未保存的修改，请先保存后回滚。":h.versions.length?"":"保存修改并退出后，可在这里回滚。";
-  for (const e of h.events) {
-    const row=nodes("li");row.append(nodes("span",e.action),nodes("time",historyDate.format(e.stamp)));
-    if(e.detail)row.append(nodes("small",e.detail));
-    list.append(row);
+  function jump(pos) {
+    if (!snapshot) return;
+    const next=Math.max(0,Math.min(length()-1,pos));
+    if(board<0) index=next; else board=next;
+    draw();
   }
-  for (const event of h.changes) {
-    const row=nodes("li");row.append(nodes("span","修订 "+event.revision),nodes("small",event.actor));list.append(row);
+  page.onchange=()=>jump(/^\d+$/.test(page.value)?Number(page.value)-1:board<0?index:board);
+  page.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();page.blur();}};
+  act("prev").onclick=()=>jump((board<0?index:board)-1);
+  act("next").onclick=()=>jump((board<0?index:board)+1);
+  boards.onclick=()=>{board=board<0?0:-1;draw();};
+
+  function request(v) {
+    return {base:history.revision,savedRevision:history.savedRevision,target:v.revision};
   }
-};
+  const current=v=>v.revision===history.savedRevision;
+  const name=v=>(v.major?"大版本":"小版本")+" "+v.revision;
+  async function select(v) {
+    const ticket=++loading;
+    const previous=snapshot?.order[index]||pageId;
+    snapshot=version=canvas=null;
+    save.disabled=true;
+    panel.classList.add("loading");
+    holder.replaceChildren();
+    message.textContent="正在读取版本…";
+    for (const row of list.querySelectorAll("button")) {
+      row.setAttribute("aria-pressed",String(Number(row.dataset.revision)===v.revision));
+    }
+    try {
+      const deck=current(v) && !history.dirty && S.revision===history.revision ?
+        S.deck : (await checkpointRequest("preview",request(v))).deck;
+      if (!panel.open || ticket!==loading || docId!==id) return;
+      snapshot=deck;
+      board=-1;
+      index=Math.max(0,deck.order.indexOf(previous));
+      draw();
+      panel.classList.remove("loading");
+      version=v;
+      save.disabled=history.dirty || current(v);
+      message.textContent=history.dirty?"有未保存的修改。请回到原版保存后再回档。":
+        current(v)?(history.versions.length>1?"选择其他版本即可预览。":"修改并保存后，可在这里查看旧版本。"):
+        "正在预览"+name(v)+"，原版未改变。";
+    } catch (e) { if (ticket===loading) message.textContent=e.message; }
+  }
+
+  async function apply() {
+    if (restoring || !version || save.disabled || docId!==id || document.querySelector(".version-confirm[open]")) return;
+    const target=version;
+    const confirmBox=nodes("dialog","","version-confirm");
+    confirmBox.setAttribute("aria-labelledby","confirmRestore");
+    confirmBox.innerHTML=`<h2 id="confirmRestore"></h2><p></p>
+      <form method="dialog"><button class="outline" value="cancel" autofocus>取消</button>
+      <button class="primary" value="restore">确认回档</button></form>`;
+    confirmBox.querySelector("h2").textContent="将"+name(target)+"设为当前版本并保存？";
+    const pages=snapshot.order.length,boardCount=snapshot.boards?.length||0;
+    confirmBox.querySelector("p").textContent="整份文稿将恢复为 "+pages+" 页幻灯片、"+boardCount+
+      " 块黑板。回档前的原版会保留为大版本，可在历史版本中找回。";
+    document.body.append(confirmBox);
+    confirmBox.onkeydown=e=>{if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="s")e.preventDefault();};
+    confirmBox.showModal();
+    const accepted=await new Promise(resolve=>confirmBox.onclose=()=>resolve(confirmBox.returnValue==="restore"));
+    confirmBox.remove();
+    if (!accepted || !panel.open || target!==version || docId!==id) return;
+    restoring=true;
+    save.disabled=back.disabled=close.disabled=true;
+    find(".version-main").inert=true;
+    message.textContent="正在保存…";
+    let committed=false;
+    try {
+      if (S.revision!==history.revision) throw Error("文稿已变化，请重新打开历史版本");
+      const copy=!desktop && await browserCopyBinding(id);
+      if (copy) {
+        const file=await copy.handle.getFile();
+        if (file.lastModified!==copy.modified || file.size!==copy.size) throw Error("副本文件已在外部修改，请先检查原文件");
+        if (await copy.handle.requestPermission({mode:"readwrite"})!=="granted") throw Error("未获得文件写入权限");
+      }
+      const result=await checkpointRequest(copy?"restore":"commit",request(target));
+      if (result.unchanged) {panel.close();toast("所选版本与当前内容相同");return;}
+      committed=true;
+      selected=[];region=null;step=0;
+      switchRail(false);
+      recentPages.clear();
+      pageId=snapshot.order[index];
+      await refresh(true);
+      if (docId!==id || S.revision!==result.revision) throw Error("回档后有新的协作修改，请检查当前内容");
+      startHistory(S);
+      globalThis.KeyeDeckFonts?.activate(S.deck,source);
+      if (board>=0 && S.deck.boards?.[board]) {boardIndex=board;switchRail(true);}
+      if (copy && !await saveCurrent()) throw Error("编辑器已回档，副本未保存。请重试保存或另存为。");
+      panel.close();
+      toast("已回档并保存，可在历史版本中找回回档前的原版");
+    } catch (error) {
+      if (committed) { panel.close();toast(error.message); }
+      else {
+        message.textContent=error.message;
+        save.disabled=false;
+      }
+    } finally {
+      restoring=false;
+      back.disabled=close.disabled=false;
+      find(".version-main").inert=false;
+    }
+  }
+
+  close.onclick=back.onclick=()=>panel.close();
+  panel.oncancel=e=>{if(restoring)e.preventDefault();};
+  save.onclick=apply;
+  panel.onkeydown=e=>{
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="s") {
+      e.preventDefault();
+      if(!e.repeat && !e.shiftKey)save.click();
+    } else if(e.target!==page && ["ArrowLeft","ArrowRight","PageDown","PageUp"].includes(e.key)){
+      e.preventDefault();
+      if (snapshot && !restoring) act(["ArrowLeft","PageUp"].includes(e.key)?"prev":"next").click();
+    }
+  };
+  panel.classList.add("loading");
+  document.body.append(panel);
+  panel.showModal();
+  observer.observe(holder);
+  panel.onclose=()=>{++loading;observer.disconnect();panel.remove();};
+  message.textContent="正在读取历史版本…";
+  try {
+    history=await checkpointRequest("timeline");
+    if (!panel.open || id!==docId) return;
+    if (history.revision!==S.revision) throw Error("文稿已变化，请重新打开历史版本");
+    for (const v of history.versions) {
+      const row=nodes("li"),pick=nodes("button");
+      pick.dataset.revision=v.revision;
+      pick.append(nodes("strong",name(v)));
+      const tag=current(v)?"当前版本":v.beforeRestore?"回档前":v.revision===0?"初始版本":"";
+      if (tag) pick.append(nodes("span",tag));
+      if (v.saved_ms) pick.append(nodes("time",historyDate.format(v.saved_ms)));
+      pick.onclick=()=>select(v);
+      row.append(pick);
+      list.append(row);
+    }
+    const saved=history.versions.find(current);
+    if (saved) await select(saved);
+    else message.textContent="未找到当前存档，请检查原文件。";
+  } catch(e) { message.textContent=e.message; }
+}
+
 function exitChoice() {
   const dialog=nodes("dialog","","exit-choice");
   dialog.setAttribute("aria-labelledby","exitChoiceTitle");
@@ -3020,6 +3191,7 @@ function exitChoice() {
 }
 let leaving=null;
 function requestLeave() {
+  if (restoring) return Promise.resolve(false);
   if (!leaving) leaving=leaveDocument().catch(e=>{toast(e.message);return false;}).finally(()=>{leaving=null;});
   return leaving;
 }
@@ -3220,7 +3392,7 @@ $("resetEditorLayout").onclick = async e => {
 };
 $("prefHistory").onclick=()=>{
   if(prefsDocument!==docId)return;
-  prefsDialog.close();$("fileChanges").showPopover();
+  prefsDialog.close();openVersionHistory();
 };
 $("prefConnection").onclick=()=>{
   prefsDialog.close();SessionDock.dialog().catch(e=>toast(e.message));
@@ -3242,7 +3414,7 @@ const desktop =
   new URLSearchParams(location.search).has("desktop") && window.chrome?.webview;
 if (!desktop) {
   addEventListener("beforeunload",e=>{
-    if(S?.unsaved || sending || failedWrites.has(docId)){e.preventDefault();e.returnValue="";}
+    if(restoring || S?.unsaved || sending || failedWrites.has(docId)){e.preventDefault();e.returnValue="";}
   });
   addEventListener("pagehide",()=>{
     if(docId)navigator.sendBeacon("/api/document-history",JSON.stringify({key:docId,op:"archive-saved"}));
@@ -3447,6 +3619,7 @@ async function start() {
   const requested = query.get("deck");
   try {
     await openDeck(requested);
+    if (query.get("history")==="1") openVersionHistory();
   } catch (error) {
     const body = openDialog("无法打开幻灯片");
     body.append(nodes("p",error.message), button("返回主页", () => location.replace(workspaceURL()), "primary"));

@@ -114,13 +114,13 @@ const SettingsScreen = (() => {
     return ()=>update(false);
   }
   function retention(root) {
-    root.innerHTML = `<h3>版本回滚 <button type="button" class="rollback-help" aria-label="版本回滚说明" aria-describedby="prefVersionHelp">?</button><span id="prefVersionHelp" class="rollback-tip">退出时保留最近一次保存的版本。静置达到设定时长后，该版本成为大版本，下一段重新计数。每份文件独立保留历史。</span></h3>
+    root.innerHTML = `<h3>版本保留 <button type="button" class="rollback-help" aria-label="版本保留说明" aria-describedby="prefVersionHelp">?</button><span id="prefVersionHelp" class="rollback-tip">保存不同内容时保留小版本。静置达到设定时长后，最后保存的版本成为大版本，之前的小版本会清理。初始版本和回档前的原版会保留。</span></h3>
       <form class="prefs-card">
-        <label class="prefs-row">每段保留普通版本数<input id="prefVersionCount" name="count" type="number" required min="1" max="100" step="1"></label>
+        <label class="prefs-row">每段保留小版本数<input id="prefVersionCount" name="count" type="number" required min="1" max="100" step="1"></label>
         <label class="prefs-row">成为大版本的静置时间（小时）<input id="prefMajorHours" name="hours" type="number" required min="0.01" max="8760" step="any"></label>
         <div class="prefs-row"><button class="prefs-action primary" id="prefVersionApply" type="submit">应用到所有幻灯片</button></div>
       </form>
-      <p class="prefs-note">规则适用于本机库中已有和新建的幻灯片。各文件下次保存或检查历史时整理普通版本，已保留的大版本继续保留。</p>
+      <p class="prefs-note">规则适用于本机库中已有和新建的幻灯片。大版本长期保留。可在历史版本中预览，确认回档后才会替换当前内容。</p>
       <p role="status"></p>`;
     const form=root.querySelector("form"), count=form.elements.namedItem("count"), hours=form.elements.namedItem("hours"), status=root.querySelector("[role=status]");
     let generation=0, loaded=false, previous=null;

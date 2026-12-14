@@ -114,14 +114,14 @@ class Store:
                     CASE NEW.actor WHEN '新建' THEN '新建' WHEN '复制副本' THEN '复制副本'
                                    WHEN '内置示例' THEN '添加示例' ELSE '加入幻灯片库' END);
             END;
-            CREATE TRIGGER IF NOT EXISTS file_changes_edit AFTER UPDATE OF revision ON decks
+            DROP TRIGGER IF EXISTS file_changes_edit;
+            CREATE TRIGGER IF NOT EXISTS file_changes_rename AFTER UPDATE OF revision ON decks
                 WHEN NEW.revision!=OLD.revision BEGIN
                 INSERT INTO file_changes(title,action,detail)
-                SELECT json_extract(v.body,'$.title'),
-                    CASE WHEN json_extract(v.body,'$.title')!=json_extract(p.body,'$.title') THEN '重命名' ELSE '保存修改' END,
-                    CASE WHEN json_extract(v.body,'$.title')!=json_extract(p.body,'$.title') THEN json_extract(p.body,'$.title') ELSE '' END
+                SELECT json_extract(v.body,'$.title'),'重命名',json_extract(p.body,'$.title')
                 FROM versions v JOIN versions p ON p.deck=v.deck
-                WHERE v.deck=NEW.id AND v.revision=NEW.revision AND p.revision=OLD.revision AND v.body!=p.body;
+                WHERE v.deck=NEW.id AND v.revision=NEW.revision AND p.revision=OLD.revision
+                  AND json_extract(v.body,'$.title')!=json_extract(p.body,'$.title');
             END;
             CREATE TABLE IF NOT EXISTS disk_locations(deck TEXT PRIMARY KEY, path TEXT NOT NULL, label TEXT NOT NULL);
             CREATE TRIGGER IF NOT EXISTS disk_location_deleted AFTER DELETE ON decks BEGIN
@@ -412,6 +412,9 @@ class Store:
 
     @staticmethod
     def log_change(db, key, action, detail=""):
+        # Saves are represented exclusively by document checkpoints.
+        if action=="保存文件":
+            return
         event=db.execute("""INSERT INTO file_changes(title,action,detail)
             SELECT json_extract(v.body,'$.title'),?,? FROM decks d JOIN versions v
             ON v.deck=d.id AND v.revision=d.revision WHERE d.id=?""",(action,detail,key))

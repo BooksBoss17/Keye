@@ -540,7 +540,7 @@ internal sealed class StudioWindow : Form
                         else File.Move(temp,dest);
                     } finally { if (File.Exists(temp)) File.Delete(temp); }
                     try { await RecordOutput("/api/home/saved-output",presentationKey,dest,false); }
-                    catch (Exception ex) { Program.Alert("截图已保存，写入文件变动记录失败：" + ex.Message); }
+                    catch (Exception ex) { Program.Alert("截图已保存，写入本机记录失败：" + ex.Message); }
                 }
             }
         }

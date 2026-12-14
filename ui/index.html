@@ -141,8 +141,8 @@
         ><span id="saved" class="saved" role="status"></span>
       </div>
       <div class="quick-group end">
-        <button class="quick" popovertarget="fileChanges" aria-label="文件变动" title="文件变动（Ctrl+J）">
-          <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.5 7M3 4v6h6M12 7v6l3 2"/></svg><span>文件变动</span>
+        <button class="quick" id="versionHistory" aria-haspopup="dialog" aria-label="历史版本" title="历史版本（Ctrl+J）">
+          <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.5 7M3 4v6h6M12 7v6l3 2"/></svg><span>历史版本</span>
         </button>
         <button id="settings" class="quick" aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="editorSettings" disabled>
           <svg class="ui-icon" aria-hidden="true">
@@ -524,7 +524,7 @@
       </section>
       <section data-page="versions" data-title="保存与版本" data-scope="所有幻灯片文件">
         <div id="libraryRetention"></div>
-        <h3>当前文件历史</h3><div class="prefs-card"><div class="prefs-row"><span id="versionDeck"></span><button class="prefs-action" id="prefHistory">查看当前文件历史</button></div></div>
+        <h3>历史版本</h3><div class="prefs-card"><div class="prefs-row"><span id="versionDeck"></span><button class="prefs-action" id="prefHistory">查看历史版本</button></div></div>
       </section>
       <section data-page="agent" data-title="协作与模型">
         <p class="prefs-file" id="modelDeck"></p><h3>连接状态</h3>

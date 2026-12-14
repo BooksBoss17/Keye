@@ -1,62 +1,38 @@
 "use strict";
 
-// The desktop host forwards its download-history entry point to this same panel.
-(() => {
-  const panel = document.createElement("section");
-  panel.id = "fileChanges";
-  panel.popover = "auto";
-  panel.setAttribute("aria-labelledby","fileChangesTitle");
-  panel.innerHTML = '<header><h2 id="fileChangesTitle">文件变动</h2><button aria-label="关闭文件变动" popovertarget="fileChanges" popovertargetaction="hide">×</button></header><ol></ol><p role="status"></p>';
-  document.body.append(panel);
-  const list = panel.querySelector("ol"), message = panel.querySelector("p");
-  let timer, generation = 0, latest = -1;
-  const date = new Intl.DateTimeFormat("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
-  function label(tag,text) {
-    const node = document.createElement(tag);
-    node.textContent = text;
-    return node;
-  }
-  async function refresh(id) {
-    try {
-      if (panel.documentHistory) {
-        await panel.documentHistory(list,message,()=>id===generation);
-        return;
-      }
-      const entries = await api("/api/file-changes");
-      if (id !== generation) return;
-      message.textContent = entries.length ? "" : "暂无文件变动";
-      if ((entries[0]?.seq ?? 0) !== latest) {
-        latest = entries[0]?.seq ?? 0;
-        list.replaceChildren(...entries.map(entry => {
-          const row = document.createElement("li");
-          row.append(label("span",entry.action),label("time",date.format(entry.stamp)),label("strong",entry.title));
-          if (entry.detail) row.append(label("small",(entry.action === "重命名" ? "原名：" : "") + entry.detail));
-          return row;
-        }));
-      }
-    } catch (error) {
-      if (id === generation) message.textContent = "暂时无法读取文件变动：" + error.message;
-    } finally {
-      if (id === generation && panel.matches(":popover-open")) timer=setTimeout(()=>refresh(id),2000);
+// Ctrl+J, the toolbar and the desktop host share one history entry point.
+async function openVersionHistory() {
+  if (document.querySelector("dialog[open], #presentation:not([hidden])")) return;
+  if (typeof showDocumentHistory === "function") return showDocumentHistory();
+  const picker=document.createElement("dialog");
+  picker.id="historyPicker";
+  picker.setAttribute("aria-labelledby","pickerHeading");
+  picker.innerHTML='<header><h2 id="pickerHeading">历史版本</h2><button type="button" aria-label="关闭">×</button></header><p role="status">正在读取幻灯片…</p><nav></nav>';
+  picker.querySelector("button").onclick=()=>picker.close();
+  picker.onclose=()=>picker.remove();
+  document.body.append(picker);
+  picker.showModal();
+  const message=picker.querySelector("p");
+  try {
+    const list=await api("/api/home");
+    message.textContent=list.length?"选择要查看的幻灯片":"还没有幻灯片";
+    for (const item of list) {
+      const link=document.createElement("a"),url=workspaceURL(item.id);
+      url.searchParams.set("history","1");
+      link.href=url;
+      link.textContent=item.title;
+      picker.querySelector("nav").append(link);
     }
+  } catch (error) { message.textContent=error.message; }
+}
+window.chrome?.webview?.addEventListener("message", e => { if (e.data === "open-file-changes") openVersionHistory(); });
+window.addEventListener("keydown", e => {
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+    e.preventDefault();
+    e.stopPropagation();
+    openVersionHistory();
   }
-  panel.addEventListener("toggle", event => {
-    clearTimeout(timer);
-    generation++;
-    if (event.newState === "open") refresh(generation);
-  });
-  function show() {
-    if (!document.querySelector("dialog[open]") && !document.querySelector("#presentation:not([hidden])")) panel.showPopover();
-  }
-  window.chrome?.webview?.addEventListener("message", e => { if (e.data === "open-file-changes") show(); });
-  window.addEventListener("keydown", e => {
-    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
-      e.preventDefault();
-      e.stopPropagation();
-      show();
-    }
-  },true);
-})();
+},true);
 
 async function api(url, body, extra = {}) {
   const opt = { ...extra };

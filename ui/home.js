@@ -869,7 +869,7 @@ get("homeLayout").onchange=async e=>{
   catch(err){select.value=select.value==="list"?"grid":"list";get("layoutStatus").textContent=err.message;}
   finally{select.disabled=false;}
 };
-get("libraryFileChanges").onclick=()=>{get("librarySettings").close();get("fileChanges").showPopover();};
+get("libraryFileChanges").onclick=()=>{get("librarySettings").close();openVersionHistory();};
 workspaceLogin().then(async () => {
   const [preference, home,layout] = await Promise.all([api("/api/home/sort"),api("/api/home"),api("/api/home/preferences",{})]);
   changeView(layout.list);

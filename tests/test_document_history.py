@@ -136,3 +136,93 @@ class HistoryTest(unittest.TestCase):
         rows={r["id"]:r for r in cache_files(self.store,self.key)}
         self.assertEqual(rows[self.key]["bytes"],0);self.assertGreater(rows[other]["bytes"],0)
         self.assertTrue(cache_write(self.store,(self.key,"p1","a"*64),dict(op="set",revision=1,key="k",value="v"))["conflict"])
+
+    def test_named_saves_only_and_read_only_preview(self):
+        self.edit("未保存过程")
+        v=self.edit("第一次保存")
+        save_working_file(self.store,self.key,v)
+        original=self.edit("第二次保存")
+        save_working_file(self.store,self.key,original)
+        save_working_file(self.store,self.key,original)
+        def dump():
+            with self.store.db() as db:
+                return list(db.iterdump())
+        before=dump()
+        h=action(self.store,self.key,"timeline")
+        self.assertEqual([r["revision"] for r in h["versions"]],[3,2,0])
+        self.assertFalse({"events","changes"} & h.keys())
+        self.assertFalse(any(r["action"] in ("保存文件","保存修改") for r in self.store.file_changes()))
+        args=dict(base=original,savedRevision=original)
+        view=action(self.store,self.key,"preview",target=v,**args)
+        self.assertEqual(view["deck"]["slides"]["p1"]["notes"],"第一次保存")
+        for target in [1,True,"2",-1,99]:
+            with self.assertRaises(ValueError):
+                action(self.store,self.key,"preview",target=target,**args)
+        self.assertEqual(before,dump())
+
+    def test_recover_original_after_retention_and_reopen(self):
+        v=self.save_close("原稿")
+        original=self.save_close("最终稿")
+        self.close("commit",target=v)
+        self.assertFalse(self.store.state(self.key)["unsaved"])
+        library_settings(self.store,dict(count=1,hours=1))
+        self.clock+=3600000
+        self.save_close("再次保存")
+        self.save_close("下一稿")
+        self.store=Store(self.store.path)
+        h=action(self.store,self.key,"timeline")
+        self.assertEqual([r["revision"] for r in h["versions"] if r["beforeRestore"] and r["major"]],[original])
+        self.close("commit",target=original)
+        state=self.store.state(self.key)
+        self.assertEqual(state["deck"]["slides"]["p1"]["notes"],"最终稿")
+        self.assertFalse(state["unsaved"] or state["canUndo"])
+
+    def test_legacy_initial_only_and_concurrent_guard(self):
+        self.edit("未存档")
+        rev=self.save_close("当前")
+        with self.store.db() as db:
+            db.execute("DELETE FROM document_checkpoints WHERE deck=?",(self.key,))
+        self.assertEqual([v["revision"] for v in action(self.store,self.key,"timeline")["versions"]],[rev,0])
+        self.edit("另一窗口")
+        with self.assertRaises(Conflict):
+            action(self.store,self.key,"commit",base=rev,savedRevision=rev,target=0)
+        with self.assertRaises(Conflict):self.close("commit",target=0)
+        self.assertEqual(self.store.state(self.key)["deck"]["slides"]["p1"]["notes"],"另一窗口")
+        self.close("discard")
+        self.close("commit",target=0)
+        self.assertEqual(self.store.state(self.key)["deck"]["slides"]["p1"]["notes"],"")
+        self.close("commit",target=rev)
+        self.assertEqual(self.store.state(self.key)["deck"]["slides"]["p1"]["notes"],"当前")
+
+    def test_file_conflict_does_not_commit_or_pin(self):
+        path=self.store.path.parent/"验收.htmlppt"
+        self.key=save_working_file(self.store,self.key,0,path)["id"]
+        self.store.state(self.key,opened=True)
+        self.save_close("当前原稿")
+        path.write_bytes(b"external edit")
+        before=self.store.state(self.key)
+        history=action(self.store,self.key,"timeline")
+        with self.assertRaises(Conflict):self.close("commit",target=0)
+        self.assertEqual(path.read_bytes(),b"external edit")
+        self.assertEqual(before,self.store.state(self.key))
+        self.assertEqual(history,action(self.store,self.key,"timeline"))
+
+    def test_file_restored_and_saved_once(self):
+        from portable import PackageReader
+        import json
+        path=self.store.path.parent/"历史.htmlppt"
+        self.key=save_working_file(self.store,self.key,0,path)["id"]
+        self.store.state(self.key,opened=True)
+        first=self.save_close("初稿")
+        second=self.save_close("确认稿")
+        with self.assertRaises(Conflict):
+            action(self.store,self.key,"commit",base=first,savedRevision=first,target=0)
+        for base,target,expected in [(second,first,"初稿"),(second+1,second,"确认稿")]:
+            result=action(self.store,self.key,"commit",base=base,savedRevision=base,target=target)
+            self.assertEqual(result["revision"],base+1)
+            with self.assertRaises(Conflict):
+                action(self.store,self.key,"commit",base=base,savedRevision=base,target=target)
+            parser=PackageReader()
+            parser.feed(path.read_text(encoding="utf8"))
+            self.assertEqual(json.loads("".join(parser.text))["deck"]["slides"]["p1"]["notes"],expected)
+            self.assertFalse(self.store.state(self.key)["unsaved"])
