@@ -115,6 +115,10 @@ internal sealed class ConnectionGuide : Form
             bool primary=button==next;
             button.FlatStyle=FlatStyle.Flat;
             button.BackColor=primary?accent:Color.White;
+            if(primary)button.EnabledChanged+=delegate{
+                button.BackColor=button.Enabled?accent:Color.FromArgb(235,241,251);
+                button.FlatAppearance.BorderColor=button.Enabled?accent:Color.FromArgb(206,218,237);
+            };
             button.ForeColor=primary?Color.White:ForeColor;
             button.FlatAppearance.BorderColor=primary?accent:Color.FromArgb(186,202,220);
             button.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(25,79,174):Color.FromArgb(238,245,255);
@@ -209,12 +213,18 @@ internal sealed class ConnectionGuide : Form
             var visible=new Dictionary<string,List<Rectangle>>();
             var wanted=new HashSet<string>{name,serviceName,"添加 MCP","我的 MCP","MCP 服务管理","信任",
                 "Connectors","Allow once","Reload","Reload servers","重新加载服务器","连接器","允许一次","studio_session_pair","MCP"};
-            wanted.UnionWith(new[]{"MCP Hub","暂无 MCP 服务器","返回 MCP 列表"});
+            wanted.UnionWith(new[]{"MCP Hub","暂无 MCP 服务器","返回 MCP 列表","配置保存成功","保存",
+                "MCP servers","Side panel","Reconnect","重新连接","侧边栏"});
             if(name=="Codex MCP")wanted.UnionWith(new[]{"MCP 服务器","MCP servers","MCP Servers","设置","Settings"});
             var order=new List<string>();
             var trust=new List<Rectangle>();
             for(int i=0;i<items.Length;i++){
                 var el=items.GetElement(i);string label=(el.CachedName??"").Trim();
+                if(name=="Connectors"){
+                    if(label=="Classpage")label="classpage";
+                    if(label=="Config changed Reload")label="Reload";
+                    if(System.Text.RegularExpressions.Regex.IsMatch(label,@"^Connectors \d+ connected$"))label="Connectors";
+                }
                 if(label.StartsWith("我的 MCP(") || label.StartsWith("我的 MCP（"))label="我的 MCP";
                 if(label=="mcp__classpage__studio_session_pair" || label=="classpage__studio_session_pair")label="studio_session_pair";
                 if(el.CachedIsOffscreen!=0 || label.Length==0)continue;
@@ -235,15 +245,23 @@ internal sealed class ConnectionGuide : Form
             }
             if(name=="Connectors" || name=="Allow once"){
                 if(name=="Allow once" && !visible.ContainsKey("studio_session_pair"))return Rectangle.Empty;
-                var actions=visible.ContainsKey("studio_session_pair")
-                    ?new[]{"Allow once","允许一次","studio_session_pair"}
-                    :new[]{"Reload servers","重新加载服务器","Reload","Connectors","连接器"};
+                bool pairing=visible.ContainsKey("studio_session_pair");
+                bool ownConnector=visible.ContainsKey("classpage") && visible.ContainsKey("MCP servers");
+                if(ownConnector && name=="Connectors" && !visible.ContainsKey("Reload servers") &&
+                        !visible.ContainsKey("重新加载服务器"))return Rectangle.Empty; // Already on service details.
+                var actions=pairing ?new[]{"Allow once","允许一次","studio_session_pair"}:
+                    new[]{"Reload servers","重新加载服务器","Reload","classpage","Connectors","连接器","Side panel","侧边栏"};
                 name=actions.FirstOrDefault(visible.ContainsKey);
                 if(name==null)return Rectangle.Empty;
             }
             editor=visible.ContainsKey("返回 MCP 列表");
             manager=editor || (visible.ContainsKey("添加 MCP") && (visible.ContainsKey("我的 MCP") || visible.ContainsKey("MCP 服务管理") || visible.ContainsKey("MCP Hub") || visible.ContainsKey("暂无 MCP 服务器")));
-            if(editor)return Rectangle.Empty;
+            if(editor){
+                var button=visible.ContainsKey("配置保存成功")?"返回 MCP 列表":"保存";
+                List<Rectangle> choices;
+                return visible.TryGetValue(button,out choices) && choices.Count==1 ?
+                    Rectangle.Inflate(choices[0],4,3):Rectangle.Empty;
+            }
             listed=manager && serviceName.Length>0 && visible.ContainsKey(serviceName);
             if(manager){
                 if(!listed){
@@ -302,7 +320,10 @@ internal sealed class ConnectionGuide : Form
             if(GetForegroundWindow()!=window || guide.steps[index].target!=target){outline.Hide();return;}
             if(host=="workbuddy" && !registering && service.Length>0 && manager){
                 trustPending=pending;
-                if(listed && !sawService && index==0)MoveStep(1);
+                if(listed && index==0){
+                    if(!sawService)MoveStep(1);
+                    else if(heading.Text!=guide.steps[0].title)MoveStep(0);
+                }
                 if(!listed && index==1)MoveStep(-1);
                 sawService=listed;
                 next.Enabled=listed && (index==0 || !pending);
@@ -311,7 +332,8 @@ internal sealed class ConnectionGuide : Form
                     body.Text=editor?"确认配置中已有 "+service+"。按 Ctrl + End，在末尾加一个空格，点「保存」，再点「返回 MCP 列表」。没有这一项时请取消，回到可页重新登记。"
                         :"还没看到 "+service+"？点右上角「添加 MCP」检查已有配置，无需再添加一份。也可以先保存工作，完全退出再重开 WorkBuddy。";
                 }
-                status.Text=pending?"请先在 WorkBuddy 确认信任。":listed?"已找到 "+service+"，请确认服务已启用。":"已登记，等待 WorkBuddy 载入服务。";
+                if(editor)status.Text="保存成功后请点左上角「返回 MCP 列表」。";
+                else status.Text=pending?"请先在 WorkBuddy 确认信任。":listed?"已找到 "+service+"，请确认服务已启用。":"已登记，等待 WorkBuddy 载入服务。";
             }else if(host=="workbuddy" && !registering && service.Length>0){
                 if(index==0 && heading.Text!=guide.steps[0].title)MoveStep(0);
                 next.Enabled=index==0 || !trustPending;

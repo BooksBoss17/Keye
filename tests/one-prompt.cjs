@@ -54,6 +54,10 @@ async function api(route,body){
      if(typeof v!=="string"||!v.includes("-host:"))return;
      const [op,host,request]=v.split(":");
      const send=result=>queueMicrotask(()=>webview.dispatchEvent(new MessageEvent("message",{data:{type:"host-configured",request,result}})));
+     if(op==="copy-pairing-host"){
+       qa.clips++;qa.native=(qa.native||0)+1;qa.clip=v.split(":").slice(3).join(":");
+       return send("copied");
+     }
      if(op==="inspect-host")return send(JSON.stringify({state:qa.registered[host]?"managed":"absent"}));
      qa.ops.push(op+":"+host);
      if(op==="configure-host"){
@@ -65,7 +69,7 @@ async function api(route,body){
        else send(qa.ready?"ready":"cancelled");
      }
    };
-   Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{qa.clips++;qa.clip=text}}});
+   Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{if(qa.unfocused)throw Error("Document is not focused");qa.clips++;qa.clip=text}}});
  });
  p.on("request",r=>{if(r.url().endsWith("/api/session/issue"))report.pairings.push(r.postDataJSON().target)});
  try{
@@ -80,7 +84,12 @@ async function api(route,body){
    await open();assert.equal(await p.evaluate(()=>qa.clips),0);assert.equal(report.pairings.length,0);
    report.checks.push("cancel, retry and late return issue no code");
    for(const [key,steps,reload] of [["workbuddy",3],["workbuddy",3],["claude",4],["claude",4],["codex",4],["codex",5,true],["dsh",5]]){
-     await choose(key);await p.evaluate(r=>qa.reload=!!r,reload);await go();
+     await choose(key);
+     await p.evaluate(({key,reload})=>{qa.reload=!!reload;qa.unfocused=key==="claude"||key==="workbuddy"},{key,reload});
+     const button=await action("登记并复制配对提示词").elementHandle();
+     await p.evaluate(()=>window.dispatchEvent(new Event("focus")));
+     assert(await button.evaluate(b=>b.isConnected),"focus must keep the button under the pointer");
+     await go();
      const box=p.getByLabel("连接指令",{exact:true});await box.waitFor();
      const prompt=await box.inputValue();
      assert.equal(await count(),steps);
@@ -94,6 +103,8 @@ async function api(route,body){
      report.checks.push(key+(reload?" reload":"")+" prepared, issued once, pending");
      await action("取消配对").click();await sheet.getByText(/配对已取消/).waitFor();
    }
+   assert.equal(await p.evaluate(()=>qa.native),4);
+   report.checks.push("four native clipboard fallbacks and focus without dropping controls");
    assert.equal(report.pairings.length,7);assert.deepEqual(report.errors,[]);
    report.pass=true;console.log(report.checks);
  }finally{fs.writeFileSync(path.join(out,"report.json"),JSON.stringify(report,null,2));await browser.close()}

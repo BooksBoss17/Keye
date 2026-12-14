@@ -535,6 +535,8 @@ def disconnect_host(host):
         return 0
     with closing(sqlite3.connect(dbfile,timeout=5)) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        # The activity and inbox code consumes named fields, as in Store.db().
+        db.row_factory=sqlite3.Row
         count=session_link.revoke_host(db,label)
         configure(host,True,delivery=True)
         return count

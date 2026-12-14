@@ -141,7 +141,7 @@ async function openHtmlFile(file) {
 // Only the trusted desktop bridge may update a local Agent profile.
 const KeyeHosts=(()=>{
   const names={codex:"Codex",workbuddy:"WorkBuddy",dsh:"DeepSeek Harness",claude:"Claude Code"};
-  function request(host,operation="configure"){
+  function request(host,operation="configure",prompt=""){
     const native=window.chrome?.webview;
     if(!native)throw Error("请在可页桌面版中配置");
     const id=crypto.randomUUID().replaceAll("-","");
@@ -153,8 +153,8 @@ const KeyeHosts=(()=>{
       const receive=({data})=>{
         if(data?.type==="host-configured" && data.request===id)finish(data.error,data.result);
       };
-      const timer=setTimeout(()=>finish("尚未收到结果，请刷新核对登记状态"),operation==="prepare"?9*60*1000:60000);
-      native.addEventListener("message",receive);native.postMessage(operation+"-host:"+host+":"+id);
+      const timer=setTimeout(()=>finish("尚未收到结果，请刷新核对登记状态"),operation==="prepare"?9*60*1000:operation==="copy-pairing"?3000:60000);
+      native.addEventListener("message",receive);native.postMessage(operation+"-host:"+host+":"+id+(operation==="copy-pairing"?":"+prompt:""));
     });
   }
   async function inspect(host,label,removable){
@@ -165,6 +165,7 @@ const KeyeHosts=(()=>{
         external:"由外部管理",conflict:"同名配置，请在客户端核对"};
       label.textContent=names[host]+" · "+states[data.state]+(data.delivery?" · 含通知插件":"");
       if(data.managed)removable();
+      return data;
     }catch(e){label.textContent=names[host]+" · 无法读取登记状态";}
   }
   async function disconnect(host){

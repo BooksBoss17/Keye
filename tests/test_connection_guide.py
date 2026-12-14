@@ -60,6 +60,40 @@ class ProfileWriteTests(unittest.TestCase):
 
 
 class DeliveryCleanupTests(unittest.TestCase):
+    def test_disconnect_after_agent_reply_cancels_only_target(self):
+        from store import Store
+        from deck import uid, blank
+        import session_link as sl
+        import agent_inbox
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            store=Store(root/"studio.sqlite")
+            deck=store.create(blank("连接回归"))
+            room=uid()
+            other_room=uid()
+            other=sl.issue(store,deck,other_room,target="Codex")
+            own=sl.issue(store,deck,room,target="WorkBuddy")
+            pair=sl.pair(store,own["code"],"WorkBuddy","验证")
+            def send(text):
+                return agent_inbox.submit(store,dict(deck=deck,room=room,channel="session:"+pair["link"],
+                    message=text,context=dict(slide="p1",selection=[]),request=uid(),base=0))["id"]
+            first=send("回执")
+            token=pair["credential"]
+            self.assertEqual(sl.receive(store,token,0)["feedbackId"],first)
+            sl.ack(store,token,first)
+            sl.reply(store,token,first,"收到")
+            second=send("等候")
+            with patch.dict(os.environ,CLASSPAGE_STUDIO_HOME=temp), \
+                    patch.object(setup,"inspect_host",return_value={"managed":True}), \
+                    patch.object(setup,"configure") as configure:
+                self.assertEqual(setup.disconnect_host("workbuddy"),1)
+                configure.assert_called_once_with("workbuddy",True,delivery=True)
+            self.assertIsNone(sl.status(store,deck,room)["link"])
+            self.assertEqual(sl.status(store,deck,other_room)["link"]["id"],other["link"])
+            with store.db() as db:
+                self.assertEqual(db.execute("SELECT reply FROM session_messages WHERE id=?",(first,)).fetchone()[0],"收到")
+                self.assertEqual(db.execute("SELECT state FROM session_messages WHERE id=?",(second,)).fetchone()[0],"cancelled")
+
     def test_workbuddy_registration_precedes_guide(self):
         with tempfile.TemporaryDirectory() as temp:
             home=Path(temp)

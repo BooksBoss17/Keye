@@ -323,6 +323,26 @@ internal sealed class StudioWindow : Form
         try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
         if (!player) {
             if(msg=="workbuddy-delivery-focus") { backend.AllowWindowDelivery(); return; }
+            // WebView2 can lose focus while the user is confirming a guide in another process.
+            // Only accept the editor's bounded, one-use pairing prompt. Never read the clipboard.
+            if(msg.StartsWith("copy-pairing-host:",StringComparison.Ordinal) && msg.Length<=16384) {
+                var pairingCopy=Regex.Match(msg,@"\Acopy-pairing-host:(dsh|workbuddy|codex|claude):([0-9a-f]{32}):([^\x00]+)\z");
+                if(!pairingCopy.Success)return;
+                var hostKey=pairingCopy.Groups[1].Value;
+                var label=hostKey=="dsh"?"DeepSeek Harness":hostKey=="workbuddy"?"WorkBuddy":hostKey=="claude"?"Claude Code":"Codex";
+                var text=pairingCopy.Groups[3].Value;
+                string problem="未能复制，请手动选择连接指令。";
+                if(text.StartsWith("只把这份幻灯片绑定到当前 "+label+" 聊天。",StringComparison.Ordinal)
+                        && Regex.IsMatch(text,@"studio_session_pair[^\r\n]*code=CP-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}，host=")) {
+                    try {Clipboard.SetText(text,TextDataFormat.UnicodeText);problem=null;}
+                    catch(System.Runtime.InteropServices.ExternalException){}
+                    catch(System.Threading.ThreadStateException){}
+                }
+                if(!IsDisposed && !web.IsDisposed)
+                    web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(
+                        new {type="host-configured",request=pairingCopy.Groups[2].Value,error=problem,result=problem==null?"copied":""}));
+                return;
+            }
             var guide=Regex.Match(msg,"^connection-guide:(workbuddy|codex|dsh|claude)$");
             if(guide.Success){
                 try{ConnectionGuide.Launch(guide.Groups[1].Value);}catch(Exception ex){Program.Alert(ex.Message);}

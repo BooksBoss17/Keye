@@ -220,13 +220,28 @@ function transport(){
     assert(!text.includes("继续连接可页"));
     assert(text.includes("不要要求我再发消息"));
     assert.ok(text.includes("classpage") && !/education[-_]knowledge[-_]base/.test(text));
+    if(host==="claude"){
+      const pairCode=text.match(/CP-[A-F0-9-]{14}/)[0];
+      const result=await a.tool("session_pair",{code:pairCode,host:name,label:"首次接收"});
+      assert.equal(result.waitSeconds,45);
+      await ui.getByText("Claude Code · 准备接收首条留言",{exact:true}).first().waitFor({state:"attached"});
+      assert.equal(await ui.evaluate(()=>SessionDock.manualSend()),false);
+      const pending=a.tool("session_receive",{credential:result.credential,timeout:4});
+      await ui.waitForFunction(()=>document.querySelector("#chatDelivery").textContent.includes("在线接收"));
+      assert.equal((await pending).status,"timeout");
+      await ui.waitForFunction(()=>SessionDock.manualSend());
+      ui.once("dialog",d=>d.accept());
+      await ui.getByRole("button",{name:"断开绑定",exact:true}).click();
+      await ui.getByRole("combobox",{name:"Agent 软件"}).waitFor();
+      continue;
+    }
     if(host==="codex")assert.ok(text.includes("mcp__classpage__studio_session_pair") && text.includes("请立即打开可页新手引导"));
     await ui.getByRole("button",{name:"取消配对",exact:true}).click();
     await ui.getByText("配对已取消，旧提示词已失效。",{exact:true}).waitFor();
     assert.equal(await selected.inputValue(),host);
   }
   await a.tool("session_receive",{credential:ca.credential,timeout:0},true);
-  assert.deepEqual(errors,[]);fs.writeFileSync(path.join(outDir,"protocol.json"),JSON.stringify({two_real_stdio_clients:true,same_deck_two_windows:true,copy_pair:true,waiting_does_not_block_ping:true,one_time:true,no_cross_delivery:true,selection:received.context.selection,region:reg.context.region,flipped_and_edited_before_receive:true,original_text_preserved:true,acknowledged:true,atomic_edit_and_reply:true,idempotent:true,pending_wait_cancelled:true,revoked:true,errors},null,2));
+  assert.deepEqual(errors,[]);fs.writeFileSync(path.join(outDir,"protocol.json"),JSON.stringify({two_real_stdio_clients:true,claude_preparing_listening_timeout:true,same_deck_two_windows:true,copy_pair:true,waiting_does_not_block_ping:true,one_time:true,no_cross_delivery:true,selection:received.context.selection,region:reg.context.region,flipped_and_edited_before_receive:true,original_text_preserved:true,acknowledged:true,atomic_edit_and_reply:true,idempotent:true,pending_wait_cancelled:true,revoked:true,errors},null,2));
   console.log("Passed real stdio pairing, two simultaneous rooms, click/rectangle, acknowledgement, reply and revocation.");
  }finally{a.close();b.close();await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

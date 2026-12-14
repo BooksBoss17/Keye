@@ -14,9 +14,31 @@ const SessionDock = (() => {
   function post(action, extra = {}) {
     return api("/api/session/"+action, {deck,room,...extra});
   }
+  // The pair result precedes the first receive. Allow queuing in that short
+  // window without asking the user for a second prompt or claiming a listener.
+  let firstReceive=null;
+  function trackFirstReceive(next) {
+    if(firstReceive && (next?.id!==firstReceive.id || next.state!=="bound" || next.delivery?.mode!=="manual")){
+      clearTimeout(firstReceive.timer);
+      firstReceive=null;
+    }
+    if(link?.state!=="pairing" || next?.state!=="bound" || next.id!==link.id ||
+       next.host!=="Claude Code" || next.private || next.delivery?.mode!=="manual")return;
+    const pending={id:next.id};
+    firstReceive=pending;
+    pending.timer=setTimeout(()=>{
+      if(firstReceive!==pending)return;
+      firstReceive=null;
+      if(link?.id!==pending.id || deck!==docId)return;
+      renderDock(true);
+      AgentActivity.deliveryChanged();
+      if(dialogDeck===deck && $("dialog").open && $("sessionSheet"))paintDialog();
+    },45000);
+  }
   function update(value, id) {
     if (deck !== id) return;
     const changed = !ready || value.marker !== marker;
+    trackFirstReceive(value.link);
     const newlyBound=(!ready || !link?.wakeEnabled || link?.id!==value.link?.id) && value.link?.host==="WorkBuddy" && value.link.wakeEnabled && !value.link.private;
     if (link?.state==="bound" && !value.link && !explicitDisconnect) moved=true;
     if(link?.state==="pairing" && !value.link && code?.link===link.id){
@@ -48,6 +70,7 @@ const SessionDock = (() => {
     if(id===deck && room && ready){await refresh();return;}
     lease(true);
     ReplyReader.close();
+    trackFirstReceive(null);
     deck=id;marker="";link=null;history=[];code=null;ready=false;moved=false;
     room=null;
     try {
@@ -88,9 +111,11 @@ const SessionDock = (() => {
       const time=new Date(status.until*1000).toLocaleTimeString("zh-CN",{hour12:false});
       return make("在线","on","原聊天正在等待留言。每次等待最多 "+duration+"，在客户端结束回合也会停止接收。","在线接收至 "+time);
     }
+    if(firstReceive?.id===link.id)
+      return make("准备中","idle","可以直接发送首条留言。原聊天开始接收后会自动领取，如有工具权限提示请在 Claude 中确认。","准备接收首条留言");
     if(status.mode==="waiting" && status.reason==="checking")
       return make("核验中","idle","正在检查原聊天是否可自动通知。");
-    if(status.mode==="waiting" && history.some(x=>x.link===link.id && ["received","offered"].includes(x.state)))
+    if((status.mode==="waiting" || host==="Claude Code") && history.some(x=>x.link===link.id && ["received","offered"].includes(x.state)))
       return make("处理中","idle","正在处理原留言。后续消息可以排队，等原聊天再次领取。");
     if(status.mode==="waiting" && status.reason==="resuming")
       return make("待接收","idle","上一条答复已保存，等待原聊天接收下一条。此时发送的留言会留在队列。","等待继续接收");
@@ -178,13 +203,13 @@ const SessionDock = (() => {
     const {name,host}=agentHosts[target];
     const finish=target==="codex"?"先在聊天中说明接收方式，严格按配对回执 next 操作。若回执要求等候，立即用指定 timeout 开始接收。在聊天里先向用户完整展示每条答案，再按回执接收下一条。禁止空闲轮询。超时、取消或出错时结束，最终回复保留本轮各条答案正文。":target==="claude"?"告知配对结果，按回执 next 立即限时接收一次，超时结束，不重复配对。":"告知结果并结束。";
     const lines=[
-      "只把这份幻灯片绑定到当前 "+name+" 聊天。只使用可页独立 MCP 服务 classpage 的 studio_session_pair，禁止用其他服务的同名工具。找到后立即调用，code="+value.code+"，host="+host+"，label 填当前聊天名，thread 只填已知的真实值。",
+      "只把这份幻灯片绑定到当前 "+name+" 聊天。只使用可页独立 MCP 服务 classpage 的 studio_session_pair，禁止用其他服务的同名工具。找到后立即调用，code="+value.code+"，host="+host+"，label 填当前聊天名，thread 仅填当前上下文直接提供的真实值，否则留空。禁止为获取会话 ID 执行命令、读文件或查询历史。",
       "只在本会话保留 credential，不要输出凭据。成功后"+(target==="dsh"?"用它调用 keye_enable_delivery 启用本会话通知，":"")+finish+"后续收到通知或我说「领取可页留言」时，凭原 credential 调用 studio_session_receive（timeout=0），立即 studio_session_ack。按返回的范围只编辑这份文稿。通过 liveEditing 上报编辑目标，多步任务分步写入，最后用 studio_session_reply 回复，已提交步骤不用重复。遇到打断立即停止，勿改用其他工具写入。除非用户另有要求，无需另建、导出或查找可页源代码。"
     ];
     lines.push(fullReply+"用户只问建议时不要改稿。");
-    if(target==="workbuddy")lines.push("若工具延迟加载，用 ToolSearch 查找 classpage 下的 studio_session_pair。每次工具授权等我本人核对确认，不重复发起。如能取得本聊天的真实会话 UUID，请将它填入 thread，便于按回合停止。无法确定时留空，不要猜测。");
+    if(target==="workbuddy")lines.push("若工具延迟加载，用 ToolSearch 查找 classpage 下的 studio_session_pair。每次工具授权等我本人核对确认，不重复发起。不要查找 UUID，直接配对。若只看到延迟工具，按客户端的工具调用机制执行。");
     if(target==="dsh")lines.push("Harness 刚启动时工具可能还在载入。若尚未看到配对工具，先等待约 2 秒，在同一轮用 list_mcp_resources（server=classpage）触发工具刷新，再查找配对工具，最多两次。资源列表为空不代表没有工具。未配对前不要启用通知。");
-    if(target==="claude")lines.push("仅限本机 Code。配对、接收、确认、回复可能分别请求权限，由我逐次确认，等待授权即可继续原任务。手动重载在 Connectors → Reload → Reload servers。");
+    if(target==="claude")lines.push("仅限本机 Code。配对、接收、确认、回复可能分别请求权限，由我逐次确认，等待授权即可继续原任务。新会话直接配对。已有聊天在右侧栏 Connectors 看见 Config changed 时，先 Reload → Reload servers → Done，再检查 Classpage。");
     if(target==="codex")lines.push("请在本会话使用工具搜索，查找 mcp__classpage__studio_session_pair。thread 只填当前真实线程 UUID。成功后不要再登记、重载或打开引导。");
     if(guideExe){
       const setup=guideExe.replace(/[^\\/]+$/,"setup\\agents.py");
@@ -199,11 +224,22 @@ const SessionDock = (() => {
     lines.push("无法打开窗口时，提示我到可页「连接模型 → 新手引导」，或打开 "+new URL("/agent-guide.html#"+target,location.origin).href);
     return lines.join("\n");
   }
+  async function copyPrompt(text,target,valid) {
+    try {await navigator.clipboard.writeText(text);}
+    catch(error) {
+      if(!canConfigure || !target || !valid())throw error;
+      if(await KeyeHosts.request(target,"copy-pairing",text)!=="copied")throw error;
+    }
+  }
   function copyBox(body, text, name) {
     const box=nodes("textarea");box.readOnly=true;box.value=text;box.rows=4;box.setAttribute("aria-label",name);
     const note=nodes("span","","copy-result");note.setAttribute("role","status");
     const copy=button("复制"+name,async()=>{
-      try { await navigator.clipboard.writeText(text);note.textContent="已复制"+name; }
+      try {
+        if(name==="连接指令")await copyPrompt(text,issuedHost,()=>box.isConnected && $("dialog").open);
+        else await navigator.clipboard.writeText(text);
+        note.textContent="已复制"+name;
+      }
       catch { box.focus();box.select();note.textContent=document.execCommand("copy")?"已复制"+name:"已选中文字，可按 Ctrl+C 复制"; }
     },"outline");
     body.append(box,copy,note);
@@ -215,8 +251,10 @@ const SessionDock = (() => {
   function interruptPreferenceChanged() {
     if ((!link || link.private) && $("sessionSheet") && $("dialog").open) paintDialog();
   }
+  // Refresh the status in place: replacing the dialog during focus drops the first click.
+  let refreshRegistration=null;
   window.addEventListener("focus",()=>{
-    if(!busy && canConfigure && tab==="agent" && dialogDeck===deck && $("dialog")?.open)paintDialog();
+    if(!busy && canConfigure && tab==="agent" && dialogDeck===deck && $("dialog")?.open)refreshRegistration?.();
   });
   async function dialog(initialTab="agent") {
     const id=deck;
@@ -305,6 +343,7 @@ const SessionDock = (() => {
           if(!["managed","external"].includes(registered.state))
             throw Error("尚未登记成功，请检查本机 MCP 配置。");
           if(!current())return;
+          refreshRegistration?.();
           if(localStorage.getItem(key)){
             tip.textContent="请先按引导检查客户端。确认后会自动复制提示词，退出不会生成新配对码。";
             const prepared=await KeyeHosts.request(target,"prepare");
@@ -322,7 +361,7 @@ const SessionDock = (() => {
       if(!current())return;
       code=issued;issuedHost=target;
       let copied=false;
-      try{await navigator.clipboard.writeText(pairingText(code,config,target));copied=true;}catch{}
+      try{await copyPrompt(pairingText(code,config,target),target,current);copied=true;}catch{}
       if(!current())return;
       setupMessage=(copied?"已复制。":"已生成，可手动复制。")+(target==="claude"?"发到本机 Code 会话。配对及收发留言可能分别请求授权，逐次核对 classpage 和操作后选 Allow once（允许一次）。":"发到目标聊天一次即可。")+" 看到「已绑定」即为成功。";
       await refresh();paintDialog();
@@ -336,6 +375,7 @@ const SessionDock = (() => {
     const body=$("sessionSheet");
     if (!body || dialogDeck!==deck || tab!=="agent")return;
     body.replaceChildren();
+    refreshRegistration=null;
     let privateMode = false;
     if(link?.state==="bound") {
       body.append(nodes("h3","已绑定 · "+link.host+(link.label?" · "+link.label:"")),
@@ -463,19 +503,25 @@ const SessionDock = (() => {
     if(canConfigure && selected){
       const label=nodes("p","正在读取服务登记…","minor");
       body.append(label);
-      KeyeHosts.inspect(selected,label,()=>{
-        const remove=action("断开 MCP",async()=>{
-          explicitDisconnect=true;
-          try{
-            const result=await KeyeHosts.disconnect(selected);
-            if(issuedHost===selected)code=null;
-            candidates=(await post("status",{include_recoverable:true})).recoverable||[];
-            await refresh();setupMessage=result;paintDialog();toast(result);
-          }catch(e){toast(e.message);}
-          finally{explicitDisconnect=false;}
+      let remove;
+      refreshRegistration=async()=>{
+        const state=await KeyeHosts.inspect(selected,label,()=>{
+          if(remove?.isConnected)return;
+          remove=action("断开 MCP",async()=>{
+            explicitDisconnect=true;
+            try{
+              const result=await KeyeHosts.disconnect(selected);
+              if(issuedHost===selected)code=null;
+              candidates=(await post("status",{include_recoverable:true})).recoverable||[];
+              await refresh();setupMessage=result;paintDialog();toast(result);
+            }catch(e){toast(e.message);}
+            finally{explicitDisconnect=false;}
+          });
+          label.after(remove);
         });
-        label.after(remove);
-      });
+        if(state && !state.managed)remove?.remove();
+      };
+      refreshRegistration();
     }
     const info=nodes("details");info.append(nodes("summary","查看本机 MCP 配置"));
     if(candidates.length){
