@@ -28,6 +28,26 @@ class HomeGuideTests(unittest.TestCase):
         subprocess.run([sys.executable, "-B", "-X", "utf8", str(SOURCE / "studio.py"),
                         "--home", str(self.home), "init-home"], check=True, timeout=30)
 
+    def test_guide_matches_current_connection_flow(self):
+        deck = guide_package()["deck"]
+        pages = deck["slides"]
+        for n in (2, 3, 4, 5, 6, 7, 9, 10, 11):
+            page = pages["p" + str(n)]
+            scene = page["elements"]["scene"]
+            self.assertEqual([step["action"] for step in page["steps"]], scene["actions"])
+            self.assertEqual(len(scene["parameters"]), len(scene["actions"]) + 1)
+            for label in scene["actions"]:
+                self.assertIn(label, scene["html"])
+        for n, words in ((2, ["仅在可页内对话", "开启专用会话"]),
+                         (3, ["复制连接提示词", "核对编号", "去写留言"]),
+                         (4, ["可页内置 Agent", "测试连接"]),
+                         (5, ["自动通知", "保存并复制"]), (7, ["文本框"])):
+            page = pages["p" + str(n)]
+            text = page["elements"]["scene"]["html"] + page["elements"]["tip"]["text"]
+            for word in words:
+                self.assertIn(word, text)
+        self.assertNotIn("登记并复制配对提示词", pages["p3"]["elements"]["scene"]["html"])
+
     def test_installer_and_editable_copy(self):
         self.install()
         self.assertTrue(self.path.is_file())
