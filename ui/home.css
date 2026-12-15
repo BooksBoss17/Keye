@@ -722,6 +722,24 @@ dialog input {
 .prefs [data-page=library]:has(#conversionSettings:not([hidden])) .prefs-row { padding-block:9px; }
 .prefs [data-page=library] h3 { margin-top:14px; }
 .prefs [data-page=library] .prefs-page-heading { margin-bottom:14px; }
+#advancedMcp { margin-top:12px; }
+#advancedMcp > summary { width:fit-content; max-width:100%; cursor:pointer; }
+#advancedMcp > summary::marker { color:var(--keye-ink); }
+#advancedMcp > summary:is(:hover,:focus-visible) {
+  color:var(--keye-accent);
+}
+#advancedMcp > .prefs-note { margin:8px 0 10px; }
+#hostConfig {
+  display:grid; grid-template-columns:minmax(0,1fr); row-gap:8px; overflow-wrap:anywhere;
+}
+#hostConfig textarea {
+  box-sizing:border-box; min-width:0; padding:8px 10px; resize:vertical;
+  border:1px solid var(--keye-field-line); border-radius:6px;
+  background:var(--keye-paper); color:var(--keye-ink);
+  font:12px/1.5 Consolas, "Microsoft YaHei UI", monospace;
+}
+#hostConfig button { justify-self:start; max-width:100%; }
+#hostConfig button + textarea { margin-top:8px; }
 #notice { overflow-wrap:anywhere; }
 
 .dialog-actions .confirm:not(:disabled):hover { background: var(--keye-accent-hover); }

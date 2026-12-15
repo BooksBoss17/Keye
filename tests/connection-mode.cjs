@@ -168,11 +168,48 @@ async function api(route,body){
   assert.equal((await setting()).allowAgentInterrupt,true);
   await checkDefault(false);
   const advanced=other.locator("#advancedMcp");
-  await advanced.locator("summary").click();
+  const heading=advanced.locator("summary");
+  async function checkAdvancedHover(){
+    await other.mouse.move(1,1);
+    await heading.scrollIntoViewIfNeeded();
+    const style=()=>heading.evaluate(e=>{
+      const s=getComputedStyle(e);
+      return {color:s.color,line:s.textDecorationLine,background:s.backgroundColor};
+    });
+    const normal=await style(),rect=await heading.boundingBox(),area=await advanced.boundingBox();
+    assert(await advanced.evaluate(e=>[e,e.querySelector("summary")].every(el=>{
+      const s=getComputedStyle(el);
+      return s.borderTopWidth==="0px" && s.backgroundColor==="rgba(0, 0, 0, 0)";
+    })));
+    assert(rect.width<area.width-20);
+    const open=await advanced.evaluate(e=>e.open);
+    await other.mouse.click(area.x+area.width-12,rect.y+rect.height/2);
+    assert.equal(await advanced.evaluate(e=>e.open),open);
+    assert.deepEqual(await style(),normal);
+    await heading.hover();
+    const hovered=await style();
+    assert.notEqual(hovered.color,normal.color);
+    assert.equal(normal.line,"none");
+    assert.equal(hovered.line,"none");
+    assert.equal(hovered.background,normal.background);
+    assert.deepEqual(await heading.boundingBox(),rect);
+    await other.mouse.move(1,1);
+    assert.deepEqual(await style(),normal);
+  }
+  await checkAdvancedHover();
+  await heading.click();
   const config=await advanced.getByLabel("JSON 配置").inputValue();
   assert(JSON.parse(config).mcpServers.classpage.command);
   assert((await advanced.getByLabel("Codex TOML 配置").inputValue()).includes("[mcp_servers.classpage]"));
-  await advanced.locator("summary").click();
+  await checkAdvancedHover();
+  const gaps=await advanced.locator("#hostConfig").evaluate(el=>{
+    const boxes=[...el.children].map(node=>node.getBoundingClientRect());
+    return boxes.slice(1).map((b,i)=>b.top-boxes[i].bottom);
+  });
+  assert.equal(gaps.length,3);
+  assert(gaps[0]>=8 && gaps[2]>=8 && gaps[1]>Math.max(gaps[0],gaps[2]));
+  await heading.click();
+  report.checks.push("advanced MCP text-only hover and configuration spacing");
   await other.close();
   assert.equal((await setting()).allowAgentInterrupt,true);
   report.checks.push("editor off, local override, home on, live preferences without overwriting settings");

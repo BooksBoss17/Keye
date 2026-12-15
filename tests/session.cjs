@@ -219,18 +219,49 @@ function transport(){
     assert.ok(text.includes("host="+name+"，") && text.includes("studio_session_pair") && text.includes("/agent-guide.html#"+host));
     assert.equal(text.includes("keye_enable_delivery"),host==="dsh");
     assert(!text.includes("继续连接可页"));
-    assert(text.includes("不要要求我再发消息"));
+    if(host==="claude"){
+      assert.match(text,/先自查.*运行环境/);
+      assert(text.includes("沿用原提示词")&&text.includes("原码重试一次"));
+    }else assert(text.includes("不要要求我再发消息"));
     assert.ok(text.includes("classpage") && !/education[-_]knowledge[-_]base/.test(text));
     if(host==="claude"){
       const pairCode=text.match(/CP-[A-F0-9-]{14}/)[0];
       const result=await a.tool("session_pair",{code:pairCode,host:name,label:"首次接收"});
       assert.equal(result.waitSeconds,45);
-      await ui.getByText("Claude Code · 准备接收首条留言",{exact:true}).first().waitFor({state:"attached"});
+      assert(!result.monitor.command.includes(result.credential));
+      assert.match(result.monitor.command,/claude_watch\.py/);
+      await ui.getByText("Claude Code · 正在开启自动接收",{exact:true}).first().waitFor({state:"attached"});
       assert.equal(await ui.evaluate(()=>SessionDock.manualSend()),false);
       const pending=a.tool("session_receive",{credential:result.credential,timeout:4});
       await ui.waitForFunction(()=>document.querySelector("#chatDelivery").textContent.includes("在线接收"));
       assert.equal((await pending).status,"timeout");
       await ui.waitForFunction(()=>SessionDock.manualSend());
+      const restore=ui.getByRole("button",{name:"复制自动接收提示",exact:true});
+      await restore.click();
+      const resume=await ui.evaluate(()=>navigator.clipboard.readText());
+      assert(resume.includes("Monitor") && resume.includes("KEYE_MESSAGE") && !resume.includes(result.credential));
+      assert(!resume.includes(pairCode));
+      const offer=await a.tool("session_receive",{credential:result.credential,timeout:0});
+      assert.deepEqual(offer.monitor,result.monitor);
+      const token=offer.monitor.command.split(" ").at(-1);
+      assert.match(token,/^[a-f0-9]{64}$/);
+      const watcher=spawn(process.env.CLASSPAGE_TEST_PYTHON || "python",["-I","-B","-X","utf8",
+        path.join(path.dirname(process.env.CLASSPAGE_TEST_SCRIPT || script),"claude_watch.py"),
+        path.join(home,"studio.sqlite"),result.link,token],{windowsHide:true});
+      const closed=new Promise(resolve=>watcher.once("exit",resolve));
+      try{
+        await ui.waitForFunction(()=>document.querySelector("#chatDelivery").firstElementChild.textContent==="Claude Code · 自动接收");
+        assert.equal(await ui.evaluate(()=>SessionDock.manualSend()),false);
+        assert.equal(await restore.count(),0);
+        await ui.locator("#sessionSheet").screenshot({path:path.join(outDir,"claude-auto.png")});
+        await ui.locator("#sessionSheet summary").filter({hasText:"接收设置"}).click();
+        await ui.getByRole("button",{name:"停止自动接收",exact:true}).click();
+        await restore.waitFor();
+        await ui.waitForFunction(()=>SessionDock.manualSend());
+      }finally{
+        if(watcher.exitCode===null)watcher.kill();
+        await closed;
+      }
       ui.once("dialog",d=>d.accept());
       await ui.getByRole("button",{name:"断开绑定",exact:true}).click();
       await ui.getByRole("combobox",{name:"Agent 软件"}).waitFor();

@@ -83,9 +83,15 @@ async function api(route,body){
    await close();await p.evaluate(()=>{qa.resume();qa.pause=false;qa.ready=true});
    await open();assert.equal(await p.evaluate(()=>qa.clips),0);assert.equal(report.pairings.length,0);
    report.checks.push("cancel, retry and late return issue no code");
-   for(const [key,steps,reload] of [["workbuddy",3],["workbuddy",3],["claude",4],["claude",4],["codex",4],["codex",5,true],["dsh",5]]){
+   for(const [key,steps,reload] of [["workbuddy",3],["workbuddy",3],["claude",3],["claude",3],["codex",3],["codex",4,true],["dsh",4]]){
      await choose(key);
      await p.evaluate(({key,reload})=>{qa.reload=!!reload;qa.unfocused=key==="claude"||key==="workbuddy"},{key,reload});
+     if(key==="claude"){
+       const before=await sheet.innerText();
+       assert.doesNotMatch(before,/This computer|问候|先发|你好|Connectors|本机 Code/i);
+       assert.match(before,/输入框.*粘贴.*发送/);
+       await shot("claude-choose");
+     }
      const button=await action("复制连接提示词").elementHandle();
      await p.evaluate(()=>window.dispatchEvent(new Event("focus")));
      assert(await button.evaluate(b=>b.isConnected),"focus must keep the button under the pointer");
@@ -95,11 +101,23 @@ async function api(route,body){
      assert.equal(await count(),steps);
      assert(prompt.includes("studio_session_pair")&&!prompt.includes("继续连接可页"));
      if(key==="dsh")assert(prompt.includes("list_mcp_resources")&&prompt.includes("server=classpage"));
-     if(key==="claude")assert(prompt.includes("逐次确认"));
+     if(key==="claude"){
+       assert.match(prompt,/^只把这份幻灯片绑定到当前 Claude Code 聊天。先自查/);
+       for(const key of ["Monitor","KEYE_MESSAGE","KEYE_RENEW"])assert(prompt.includes(key),key);
+       assert(!prompt.includes("只等一次"));
+       assert.match(prompt,/studio_session_pair[^\r\n]*code=CP-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}，host=Claude Code/);
+       for(const text of ["逐次确认","远程","运行环境","ToolSearch","mcp__classpage__studio_session_pair","原码重试一次","本轮最多打开一次引导"])assert(prompt.includes(text),text);
+       assert(!/先发问候|This computer|不要要求我再发消息|若找不到 classpage，先刷新工具列表/.test(prompt));
+       const card=await sheet.locator(".receipt-card").innerText();
+       assert.match(card,/已复制.*底部输入框.*Ctrl\+V.*粘贴.*Enter.*发送/);
+       assert.doesNotMatch(card,/问候|先发|不要发|已绑定|This computer|本机 Code/);
+       await shot("claude-paste");
+     }
      if(key==="workbuddy")assert(prompt.includes("ToolSearch") && prompt.includes("本轮最多打开一次引导"));
      assert(await p.evaluate(v=>qa.clip===v,prompt));
      assert.equal(await p.evaluate(()=>qa.clips),report.pairings.length);
-     assert(await sheet.getByText(/等待 .+ 聊天配对/).isVisible());
+     if(key==="claude")assert(await sheet.getByText("在 Claude Code 里粘贴并发送",{exact:true}).isVisible());
+     else assert(await sheet.getByText(/等待 .+ 聊天配对/).isVisible());
      assert.equal(await action("复制连接提示词").count(),0);
      assert.equal(await box.isVisible(),false);
      assert.equal(await sheet.getByRole("combobox").count(),0);
@@ -122,14 +140,23 @@ async function api(route,body){
    await action("取消配对").click();
    report.checks.push("stable prompt re-copy");
    await p.setViewportSize({width:1100,height:730});
-   await p.evaluate(()=>{qa.reload=false;qa.loaded=false;});
+   await p.evaluate(()=>{
+     qa.reload=false;qa.loaded=false;
+     localStorage.setItem("keye.guide.pending.claude","1");
+   });
    await choose("claude");await go();await action("取消配对").waitFor();
-   assert.equal(await count(),6,"registered but unloaded requires guidance");
+   assert.equal(await count(),4,"Claude checks tools in the receiving chat");
+   assert.equal(await p.evaluate(()=>localStorage.getItem("keye.guide.pending.claude")),null);
    await action("取消配对").click();await action("复制连接提示词").waitFor();
    await p.evaluate(()=>qa.loaded=true);await go();await action("取消配对").waitFor();
-   assert.equal(await count(),6,"skip redundant guide for a live service");
+   assert.equal(await count(),4,"skip redundant guide for a live service");
    await action("取消配对").click();await action("复制连接提示词").waitFor();
-   report.checks.push("registered vs loaded");
+   assert.equal(await p.evaluate(()=>qa.ops.includes("prepare-host:claude")),false);
+   report.checks.push("Claude: fresh, previous setup flag, loaded and unloaded all copy directly");
+   await p.evaluate(()=>{qa.loaded=false});await choose("workbuddy");await go();
+   await action("取消配对").waitFor();assert.equal(await count(),5,"unloaded WorkBuddy still requires guidance");
+   await action("取消配对").click();await choose("claude");
+   report.checks.push("unloaded WorkBuddy still checks connector trust");
    await p.evaluate(()=>qa.conflict=true);
    const total=report.pairings.length;
    await go();await sheet.getByText(/同名服务/).waitFor();

@@ -35,7 +35,7 @@ internal sealed class ConnectionGuide : Form
     readonly Button register=new Button(), previous=new Button(), next=new Button();
     readonly Timer timer=new Timer {Interval=800};
     readonly Outline outline=new Outline();
-    int index; bool querying, registering, sawService;
+    int index; bool querying, registering, connectorsOpened, showingManagerHelp;
     string service="";
     static readonly Color accent=Color.FromArgb(36,99,206);
     static readonly string root=AppDomain.CurrentDomain.BaseDirectory;
@@ -114,7 +114,10 @@ internal sealed class ConnectionGuide : Form
         grid.Controls.Add(instruction,0,3);grid.Controls.Add(register,0,4);grid.Controls.Add(status,0,5);
         var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
         var close=new Button{Text="退出引导",AutoSize=true};close.Click+=delegate{Close();};CancelButton=close;
-        previous.Text="上一步";previous.Click+=delegate{MoveStep(-1);};
+        previous.Text="上一步";previous.Click+=delegate{
+            if(host=="workbuddy")connectorsOpened=false;
+            MoveStep(-1);
+        };
         next.Click+=delegate{
             if(index+1<guide.steps.Length){MoveStep(1);return;}
             if(registering || service.Length==0 || (host=="workbuddy" && (trustPending || needsRefresh)))return;
@@ -125,16 +128,9 @@ internal sealed class ConnectionGuide : Form
             button.Margin=new Padding(px(2),0,px(2),0);
             button.AutoSize=false;
             button.Height=px(29);
-            bool primary=button==next;
             button.FlatStyle=FlatStyle.Flat;
-            button.BackColor=primary?accent:Color.White;
-            if(primary)button.EnabledChanged+=delegate{
-                button.BackColor=button.Enabled?accent:Color.FromArgb(235,241,251);
-                button.FlatAppearance.BorderColor=button.Enabled?accent:Color.FromArgb(206,218,237);
-            };
-            button.ForeColor=primary?Color.White:ForeColor;
-            button.FlatAppearance.BorderColor=primary?accent:Color.FromArgb(186,202,220);
-            button.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(25,79,174):Color.FromArgb(238,245,255);
+            StyleAction(button);
+            button.EnabledChanged+=delegate{StyleAction(button);};
         }
         register.Width=px(208);register.Height=px(30);
         previous.Width=px(72);close.Width=px(84);next.Width=px(100);
@@ -147,6 +143,15 @@ internal sealed class ConnectionGuide : Form
         };
         timer.Tick+=async delegate {await Highlight();};
         FormClosed+=delegate{timer.Dispose();outline.Dispose();};
+    }
+    bool OpeningConnectors {get{return host=="workbuddy" && !connectorsOpened;}}
+    void StyleAction(Button button){
+        bool primary=button==(OpeningConnectors?register:next);
+        button.BackColor=!primary?Color.White:button.Enabled?accent:Color.FromArgb(235,241,251);
+        button.ForeColor=primary?Color.White:ForeColor;
+        button.FlatAppearance.BorderColor=!primary?Color.FromArgb(186,202,220):
+            button.Enabled?accent:Color.FromArgb(206,218,237);
+        button.FlatAppearance.MouseOverBackColor=primary?Color.FromArgb(25,79,174):Color.FromArgb(238,245,255);
     }
     void MoveStep(int delta){
         index+=delta;var step=guide.steps[index];
@@ -171,22 +176,52 @@ internal sealed class ConnectionGuide : Form
                 status.Text="已登记可页服务 classpage。";
             }
         }
-        if(host=="claude" && service.Length==0){
-            heading.Text="先登记可页服务";
-            body.Text="点击「登记可页 MCP」。登记后再检查本机 Code 聊天。";
+        if(host=="claude"){
+            if(service.Length==0){
+                heading.Text="先登记可页服务";
+                body.Text="点击「登记可页 MCP」，将可页工具添加到 Claude Code。";
+                instruction.Text=mode=="wait"?"登记后回到原聊天，按提示继续配对。":"登记后回到可页复制连接提示词。";
+            }else if(mode=="wait"){
+                if(index==0){
+                    heading.Text="在原聊天里加载可页工具";
+                    body.Text="在 Claude Code 的会话菜单或侧栏打开 Connectors。若显示 Config changed，点 Reload → Reload servers → Done。确认 Classpage 已连接。";
+                }
+                instruction.Text=index==0?"确认已加载后点「下一步」。":"点「继续配对」后，AI 会在原聊天里重试。";
+            }else if(mode=="manual"){
+                instruction.Text=index==0?"若已发送，请在原聊天查看 AI 的检查结果。":"配对成功后，回可页核对聊天编号。";
+            }else if(index==0)heading.Text="选择要连接的聊天";
         }
         if(host=="workbuddy"){
+            showingManagerHelp=false;
             register.Visible=index==0;
             register.Text=service.Length>0?"打开连接器":"登记并打开 WorkBuddy";
-            next.Enabled=service.Length>0 && !registering && (index==0 || !trustPending);
+            next.Enabled=connectorsOpened && service.Length>0 && !registering && !trustPending && !needsRefresh;
             if(index==0){
-                next.Text=mode=="manual"?"已看到服务":"已核对配置";
-                if(service.Length==0)body.Text="请先登记本机可页服务。登记完成后再到 WorkBuddy 的「自定义连接器」中确认。";
-                status.Text=service.Length>0?"已登记 "+service:"尚未确认登记";
+                if(service.Length==0)body.Text="请先登记本机可页服务，再按提示打开 WorkBuddy。";
+                if(OpeningConnectors){
+                    instruction.Text=service.Length>0?"先点本窗口下方的「打开连接器」。":"点击下方按钮，登记后会打开连接器。";
+                }else{
+                    heading.Text="在 WorkBuddy 核对工具";
+                    body.Text="点「自定义连接器」，找到 "+service+"。若出现「信任」，请先核对命令指向可页安装目录。";
+                    instruction.Text="若引导没有自动前进，请在看到工具已启用后点「已确认启用」。";
+                    next.Text="已确认启用";
+                }
+            }else if(mode=="prepare"){
+                heading.Text="最后一步，复制提示词";
+                instruction.Text="点右下角「复制提示词」，再到要连接的 WorkBuddy 任务中粘贴并发送一次。";
+                status.Text="发送后，回到可页核对聊天编号。";
             }
+            StyleAction(register);StyleAction(next);
+            if(OpeningConnectors && register.Enabled)ActiveControl=register;
+            if(index>0 && next.Enabled)ActiveControl=next;
         }
     }
+    void BeginConnectors(){
+        connectorsOpened=true;
+        MoveStep(0);
+    }
     void OpenConnectors(){
+        BeginConnectors();
         status.Text="未跳转？发现 → 插件 → 我的 → 添加 → 自定义连接器";
         try{Process.Start(new ProcessStartInfo("workbuddy://connectors"){UseShellExecute=true});}
         catch(Exception){status.Text="请打开 WorkBuddy → 发现 → 插件 → 我的 → 添加 → 自定义连接器。";}
@@ -215,7 +250,14 @@ internal sealed class ConnectionGuide : Form
                 if(service.Length>0 && host!="workbuddy")status.Text="已登记 classpage，尚未配对。";
             }
         }catch(Exception){if(!IsDisposed && index==origin)status.Text="未能登记，请在主页设置的「协作与模型」中核对。";}
-        finally{registering=false;if(!IsDisposed){register.Enabled=true;next.Enabled=service.Length>0 && !trustPending;}}
+        finally{
+            registering=false;
+            if(!IsDisposed){
+                register.Enabled=true;
+                next.Enabled=!OpeningConnectors && service.Length>0 && !trustPending && !needsRefresh;
+                if(OpeningConnectors)ActiveControl=register;
+            }
+        }
     }
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [StructLayout(LayoutKind.Sequential)]
@@ -247,7 +289,7 @@ internal sealed class ConnectionGuide : Form
                 "Connectors","Allow once","Reload","Reload servers","重新加载服务器","连接器","允许一次","studio_session_pair","MCP"};
             wanted.UnionWith(new[]{"MCP Hub","暂无 MCP 服务器","返回 MCP 列表","配置保存成功","保存",
                 "MCP servers","Side panel","Reconnect","重新连接","侧边栏"});
-            if(name=="Connectors")wanted.UnionWith(new[]{"New session","新会话","New chat","This computer","新建会话","Changes","Terminal","Config changed","Done","完成","Connected"});
+            if(name=="Connectors")wanted.UnionWith(new[]{"New session","新会话","New chat","新建会话","Changes","Terminal","Config changed","Done","完成","Connected"});
             if(name=="Codex MCP")wanted.UnionWith(new[]{"MCP 服务器","MCP servers","MCP Servers","设置","Settings"});
             bool saveEnabled=false;
             var braces=new List<Rectangle>();var editors=new List<Rectangle>();
@@ -303,7 +345,7 @@ internal sealed class ConnectionGuide : Form
                 !visible.ContainsKey("Reload servers") && !visible.ContainsKey("重新加载服务器") &&
                 (visible.ContainsKey("New session") || visible.ContainsKey("新会话") || visible.ContainsKey("New chat") ||
                  visible.ContainsKey("新建会话") || (visible.ContainsKey("Changes") && visible.ContainsKey("Terminal")))){
-                hint="新会话无需查找 Connectors";return Rectangle.Empty;
+                hint="新会话请先返回发送提示词的聊天。";return Rectangle.Empty;
             }
             bool ownConnector=visible.ContainsKey("classpage") && visible.ContainsKey("MCP servers");
             if(ownConnector && !pairing && (visible.ContainsKey("Reconnect")||visible.ContainsKey("重新连接"))){
@@ -360,9 +402,11 @@ internal sealed class ConnectionGuide : Form
                 var add=visible["添加 MCP"].OrderBy(r=>r.Top).First();
                 return Rectangle.Inflate(add,4,3);
             }
-            name=serviceName;
             var labels=visible[serviceName];
-            if(labels.Any(r=>!r.IntersectsWith(labels[0])))return Rectangle.Empty;
+            if(labels.Count==0 || labels.Any(r=>!r.IntersectsWith(labels[0]))){
+                listed=false;
+                return Rectangle.Empty;
+            }
             var matches=trust.Where(b=>b.Left>=labels[0].Right && b.Top>=labels[0].Top &&
                 b.Top-labels[0].Bottom<=labels[0].Height*4).ToList();
             pending=matches.Count>0;
@@ -372,6 +416,8 @@ internal sealed class ConnectionGuide : Form
             if(refreshFirst && !pending){
                 return Rectangle.Inflate(visible["添加 MCP"].OrderBy(r=>r.Top).First(),4,3);
             }
+            // The service name is evidence for the row, never a mouse target.
+            return Rectangle.Empty;
         }
         if(!visible.ContainsKey(name) || (name=="信任" && !listed))return Rectangle.Empty;
         var candidates=visible[name].AsEnumerable();
@@ -398,10 +444,48 @@ internal sealed class ConnectionGuide : Form
         if(i>=0 && order[i]=="工具")i--;
         return i>=0 && order[i]==serviceName;
     }
+    void UpdateWorkBuddy(bool listed,bool editor,bool pending,bool verify,string hint){
+        if(OpeningConnectors)return;
+        if(editor && !editorStamp.HasValue)editorStamp=WorkBuddyStamp();
+        if(editorStamp.HasValue){
+            var stamp=WorkBuddyStamp();
+            if(stamp.HasValue && stamp.Value!=editorStamp.Value)checkedConfig=true;
+        }
+        if(pending)sawTrust=true;
+        trustPending=pending;
+        needsRefresh=verify && !pending && !checkedConfig;
+        if(listed && !pending && !needsRefresh){
+            // The next action is inside the guide. Remove the previous spotlight
+            // even if the trust prompt disappeared without changing pages.
+            outline.Hide();
+            if(index==0)MoveStep(1);
+            return;
+        }
+        if(index!=0)MoveStep(-index);
+        showingManagerHelp=true;
+        next.Enabled=false;
+        if(pending){
+            heading.Text="在 WorkBuddy 核对信任请求";
+            body.Text="请核对 "+service+" 的命令指向可页安装目录，确认无误后，只在这一行点击「信任」。";
+            instruction.Text="等工具显示已启用，再回到这个引导窗口。";
+            status.Text="等待你在 WorkBuddy 中确认。";
+            return;
+        }
+        heading.Text=editor?"重新保存已有配置":"刷新 WorkBuddy 列表";
+        body.Text=editor?"确认配置中已有 "+service+"。点最末行的 } 后面，按一次 Enter 换行。点亮起的「保存」，再点「返回 MCP 列表」。没有此项时请取消并重新登记。"
+            :needsRefresh?"刚登记的服务可能还没加载。即使显示 14/14，也请点「添加 MCP」查看原配置，确认包含 classpage 后在最后一个 } 后按 Enter 换行，保存再返回列表。"
+            :"还没看到 "+service+"？点右上角「添加 MCP」检查已有配置，无需再添加一份。也可以先保存工作，完全退出再重开 WorkBuddy。";
+        instruction.Text="刷新后回到服务列表，查看工具是否已启用。";
+        status.Text=editor?(hint.Length>0?hint:"保存后点左上角「返回 MCP 列表」。"):
+            needsRefresh?"请刷新本次登记，旧工具数可能仍在显示。":"已登记，等待 WorkBuddy 载入服务。";
+    }
     async Task Highlight(){
         string target=guide.steps[index].target;IntPtr window=GetForegroundWindow();int pid;
         GetWindowThreadProcessId(window,out pid);
-        if(String.IsNullOrEmpty(target) || window==IntPtr.Zero || window==Handle || service.Length==0 || registering){outline.Hide();return;}
+        // The first manual Claude page explains where to paste. Only highlight
+        // connector controls during an explicit retry from the receiving chat.
+        if(host=="claude" && index==0 && mode!="wait"){outline.Hide();return;}
+        if(OpeningConnectors || String.IsNullOrEmpty(target) || window==IntPtr.Zero || window==Handle || service.Length==0 || registering){outline.Hide();return;}
         try{using(var process=Process.GetProcessById(pid)){
             string wanted=host=="workbuddy"?"WorkBuddy-app":host=="claude"?"claude":host=="codex"?"Codex":"DeepSeek Harness";
             if(!String.Equals(process.ProcessName,wanted,StringComparison.OrdinalIgnoreCase)){outline.Hide();return;}
@@ -414,41 +498,14 @@ internal sealed class ConnectionGuide : Form
             bool saved=checkedConfig;
             var bounds=await Task.Run(()=>Target(window,target,service,out manager,out listed,out editor,out pending,out hint,saved,verify));
             if(IsDisposed)return;
-            if(GetForegroundWindow()!=window || guide.steps[index].target!=target){outline.Hide();return;}
+            if(OpeningConnectors || GetForegroundWindow()!=window || guide.steps[index].target!=target){outline.Hide();return;}
             if(host=="claude" && index==0 && service.Length>0){
-                status.Text=hint=="新会话无需查找 Connectors"?"空白会话可直接点「下一步」，无需先发问候。":
-                    hint.Length>0?hint:"已登记，确认选好本机 Code 聊天后继续。";
+                status.Text=hint.Length>0?hint:"请核对原聊天中的可页工具。";
             }
-            if(host=="workbuddy" && !registering && service.Length>0 && manager){
-                if(editor && !editorStamp.HasValue)editorStamp=WorkBuddyStamp();
-                if(editorStamp.HasValue){
-                    var stamp=WorkBuddyStamp();
-                    if(stamp.HasValue && stamp.Value!=editorStamp.Value)checkedConfig=true;
-                }
-                if(pending)sawTrust=true;
-                trustPending=pending;
-                needsRefresh=verify && !pending && !checkedConfig;
-                if(needsRefresh)listed=false;
-                if(listed && index==0){
-                    if(!sawService)MoveStep(1);
-                    else if(heading.Text!=guide.steps[0].title)MoveStep(0);
-                }
-                if(!listed && index==1)MoveStep(-1);
-                sawService=listed;
-                next.Enabled=listed && (index==0 || !pending);
-                if(!listed){
-                    heading.Text=editor?"重新保存已有配置":"刷新 WorkBuddy 列表";
-                    body.Text=editor?"确认配置中已有 "+service+"。点最末行的 } 后面，按一次 Enter 换行。点亮起的「保存」，再点「返回 MCP 列表」。没有此项时请取消并重新登记。"
-                        :needsRefresh?"刚登记的服务可能还没加载。即使显示 14/14，也请点「添加 MCP」查看原配置，确认包含 classpage 后在最后一个 } 后按 Enter 换行，保存再返回列表。"
-                        :"还没看到 "+service+"？点右上角「添加 MCP」检查已有配置，无需再添加一份。也可以先保存工作，完全退出再重开 WorkBuddy。";
-                }
-                if(editor)status.Text=hint.Length>0?hint:"保存后点左上角「返回 MCP 列表」。";
-                else if(needsRefresh)status.Text="请刷新本次登记，旧工具数可能仍在显示。";
-                else status.Text=pending?"请先在 WorkBuddy 确认信任。":listed?"已找到 "+service+"，请确认服务已启用。":"已登记，等待 WorkBuddy 载入服务。";
-            }else if(host=="workbuddy" && !registering && service.Length>0){
-                if(index==0 && heading.Text!=guide.steps[0].title)MoveStep(0);
-                if(index==0 && needsRefresh)status.Text="请在服务列表刷新配置后再继续。";
-                next.Enabled=!needsRefresh && (index==0 || !trustPending);
+            if(host=="workbuddy" && !registering && service.Length>0){
+                if(manager)UpdateWorkBuddy(listed,editor,pending,verify,hint);
+                else if(showingManagerHelp && !trustPending && !needsRefresh)MoveStep(0);
+                if(index>0){outline.Hide();return;}
             }
             if(bounds.IsEmpty){outline.Hide();return;}
             if(Bounds.IntersectsWith(bounds)) {

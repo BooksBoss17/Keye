@@ -117,6 +117,9 @@ const SessionDock = (() => {
       if(last?.state==="cancelled")return make("已取消","idle","上一条留言已取消。","仅在可页 · 已取消");
       return make("专用","idle","答复仅显示在可页，未绑定客户端聊天。",last?"仅在可页 · 等待回复":"仅在可页 · 待发送");
     }
+    if(host==="Claude Code" && status.mode==="monitor"){
+      return make("自动","on","直接在可页发送即可。请保持原聊天打开，收到消息后这里会显示进度。","自动接收");
+    }
     if(status.mode==="notify"){
       const problem=history.find(x=>x.link===link.id && x.state==="queued" && ["unavailable","uncertain"].includes(x.wake));
       if(problem)return make("需领取","attention","未确认提醒是否送达。请检查原聊天，避免重复发送。","提醒待确认");
@@ -127,13 +130,17 @@ const SessionDock = (() => {
       return make("在线","on","原聊天正在等待留言。每次等待最多 "+duration+"，在客户端结束回合也会停止接收。","在线接收至 "+time);
     }
     if(firstReceive?.id===link.id)
-      return make("准备中","idle","可以直接发送首条留言。原聊天开始接收后会自动领取，如有工具权限提示请在 Claude 中确认。","准备接收首条留言");
+      return make("准备中","idle","可以先写留言。若 Claude Code 请求启动可页的 Monitor，请核对并允许。","正在开启自动接收");
     if(status.mode==="waiting" && status.reason==="checking")
       return make("核验中","idle","正在检查原聊天是否可自动通知。");
     if((status.mode==="waiting" || host==="Claude Code") && history.some(x=>x.link===link.id && ["received","offered"].includes(x.state)))
       return make("处理中","idle","正在处理原留言。后续消息可以排队，等原聊天再次领取。");
     if(status.mode==="waiting" && status.reason==="resuming")
       return make("待接收","idle","上一条答复已保存，等待原聊天接收下一条。此时发送的留言会留在队列。","等待继续接收");
+    if(host==="Claude Code"){
+      if(status.reason==="delayed")return make("需领取","attention","留言还在等待接收。先查看原聊天是否在等你确认权限，不用重发。","请检查原聊天");
+      return make("需领取","attention","把下方提示发到原聊天一次，允许可页的新留言通知。看到「自动接收」后即可在这里连续发送。","自动接收未开启");
+    }
     const codex=host==="Codex";
     return make("需领取","attention",codex ?
       (link.wakeEnabled ? "原通知地址已变化。请在原聊天手动领取，或停用唤醒后重新验证。" :
@@ -183,7 +190,17 @@ const SessionDock = (() => {
   function manualSend(){
     return deck===docId && !(workerModel && workerDeck===deck) && needsPrompt(link?.id);
   }
+  const watchSteps="按回执的 monitor 和 monitorHelp 或 next，在当前聊天用 Monitor 启动一次可页新留言通知。"+
+    "只用这条绑定返回的参数，凭据只用于 classpage 工具。保持 Monitor，结束本轮。收到该任务对应编号的 KEYE_MESSAGE 时，使用原 credential 调用 studio_session_receive（timeout=0）。"+
+    "只在收到 KEYE_RENEW 时按原参数续开一次。停止、断开或拒绝授权后不要重开，不要更改权限或空闲轮询。";
   function continuationText(resume=false){
+    if(link.host==="Claude Code"){
+      const start=link.delivery?.reason==="delayed" ? "通知已启动，不要再开 Monitor。" :
+        "无论返回 message 还是 timeout，若有 monitor，"+watchSteps;
+      return "继续本聊天已配对的可页 #"+link.id.slice(0,6).toUpperCase()+"。用对应的原 credential 调用 classpage 的 studio_session_receive（timeout=0）。"+
+        start+"仅对 message 调用 studio_session_ack 确认，处理后用 studio_session_reply 完整回写。"+fullReply+
+        "没有 monitor 时查看是否已在自动接收，旧服务可在 Connectors 中重载 classpage。不要输出凭据或重新配对。";
+    }
     const codex=link.host==="Codex"&&!link.wakeEnabled && (resume || link.delivery?.mode==="waiting");
     return "请在这个已绑定的原聊天中使用原 credential 调用 classpage 的 studio_session_receive（timeout="+
       (codex?45:0)+"）。"+(codex?"若当前工具说明的上限为 600 秒，改用 timeout=600。":"")+
@@ -201,13 +218,14 @@ const SessionDock = (() => {
     }
     if(target!==deck || current!==room || id!==link?.id)return;
     try {
+      if(link.host==="Claude Code" && link.delivery?.reason==="paused")await post("listen",{link:id,enabled:true});
       if(resume && link.host==="Codex" && !link.wakeEnabled)await post("listen",{link:id,enabled:true});
       toast("已复制，请粘贴到绑定的原聊天。无需重发留言");
     } catch { toast("接收状态已变化，请在「连接模型」重新确认"); }
   }
   function addReceiptAction(root) {
-    const id=link.id, label=link.host==="Codex" && !link.wakeEnabled?"复制接收指令":"复制领取提示";
-    const note=nodes("small","需到绑定的原聊天领取","needs-receiver");
+    const id=link.id, label=link.host==="Claude Code" && link.delivery?.reason!=="delayed" ? "复制自动接收提示" : link.host==="Codex" && !link.wakeEnabled?"复制接收指令":"复制领取提示";
+    const note=nodes("small",link.host==="Claude Code" ? "粘贴到原聊天发送一次，已保存的留言不用重发" : "需到绑定的原聊天领取","needs-receiver");
     const control=button(label,()=>copyReceipt(id,true),"copy-claim");
     control.type="button";
     root.append(note,control);
@@ -238,23 +256,30 @@ const SessionDock = (() => {
   };
   function pairingText(value, config, target) {
     const {name,host}=agentHosts[target];
-    const finish=target==="codex"?"先在聊天中说明接收方式，严格按配对回执 next 操作。若回执要求等候，立即用指定 timeout 开始接收。在聊天里先向用户完整展示每条答案，再按回执接收下一条。禁止空闲轮询。超时、取消或出错时结束，最终回复保留本轮各条答案正文。":target==="claude"?"告知配对结果，按回执 next 立即限时接收一次，超时结束，不重复配对。":"告知结果并结束。";
+    const finish=target==="codex"?"先在聊天中说明接收方式，严格按配对回执 next 操作。若回执要求等候，立即用指定 timeout 开始接收。在聊天里先向用户完整展示每条答案，再按回执接收下一条。禁止空闲轮询。超时、取消或出错时结束，最终回复保留本轮各条答案正文。":target==="claude"?"告知配对结果。"+watchSteps+"若没有 Monitor，请按回执限时接收，不重复配对。":"告知结果并结束。";
+    const claude=target==="claude";
+    const selfCheck=claude ?
+      "先自查当前聊天的运行环境和可用工具。只依据会话提供的信息判断，明确为远程环境时停止配对，提示我在运行可页的电脑上打开 Claude Code。"+
+      "检查当前聊天是否有 mcp__classpage__studio_session_pair。工具可能延迟加载，可用 ToolSearch 查找。缺少工具时不要直接判定为远程环境。":"";
     const lines=[
-      "只把这份幻灯片绑定到当前 "+name+" 聊天。只使用可页独立 MCP 服务 classpage 的 studio_session_pair，禁止用其他服务的同名工具。找到后立即调用，code="+value.code+"，host="+host+"，label 填实际聊天名，未知则填「当前聊天」，thread 仅填当前上下文直接提供的真实值，否则留空。禁止为获取会话 ID 执行命令、读文件或查询历史。",
+      "只把这份幻灯片绑定到当前 "+name+" 聊天。"+selfCheck+"只使用可页独立 MCP 服务 classpage 的 studio_session_pair，禁止用其他服务的同名工具。"+(claude?"自查通过后调用":"找到后立即调用")+"，code="+value.code+"，host="+host+"，label 填实际聊天名，未知则填「当前聊天」，thread 仅填当前上下文直接提供的真实值，否则留空。禁止为获取会话 ID 执行命令、读文件或查询历史。",
       "只在本会话保留 credential，不要输出凭据。成功后在本聊天展示「可页已配对 #」加回执 link 的前 6 位大写字符，方便用户核对。"+(target==="dsh"?"用它调用 keye_enable_delivery 启用本会话通知，":"")+finish+"后续收到通知或我说「领取可页留言」时，凭原 credential 调用 studio_session_receive（timeout=0），立即 studio_session_ack。按返回的范围只编辑这份文稿。通过 liveEditing 上报编辑目标，多步任务分步写入，最后用 studio_session_reply 回复，已提交步骤不用重复。遇到打断立即停止，勿改用其他工具写入。除非用户另有要求，无需另建、导出或查找可页源代码。"
     ];
     lines.push(fullReply+"用户只问建议时不要改稿。");
     if(target==="workbuddy")lines.push("若工具延迟加载，用 ToolSearch 查找 classpage 下的 studio_session_pair。每次工具授权等我本人核对确认，不重复发起。不要查找 UUID，直接配对。若只看到延迟工具，按客户端的工具调用机制执行。");
     if(target==="dsh")lines.push("Harness 刚启动时工具可能还在载入。若尚未看到配对工具，先等待约 2 秒，在同一轮用 list_mcp_resources（server=classpage）触发工具刷新，再查找配对工具，最多两次。资源列表为空不代表没有工具。未配对前不要启用通知。");
-    if(target==="claude")lines.push("仅限本机 Code。配对、接收、确认、回复可能分别请求权限，由我逐次确认，等待授权即可继续原任务。空白新会话直接用这条指令配对，不需要先发问候。已有聊天在右侧栏 Connectors 看见 Config changed 时，先 Reload → Reload servers → Done，再检查 Classpage。");
+    if(claude)lines.push("配对、接收、确认、回复可能分别请求权限，由我逐次确认。若出现授权卡，等待我确认后继续当前操作。只有收到配对成功回执才能报告已连接。");
     if(target==="codex")lines.push("请在本会话使用工具搜索，查找 mcp__classpage__studio_session_pair。thread 只填当前真实线程 UUID。成功后不要再登记、重载或打开引导。");
-    if(guideExe){
+    if(claude && canConfigure){
+      lines.push("可页已核对本机登记。若未发现配对工具，先刷新工具列表并再次查找。仍找不到时说明需要重载可页工具，按下方引导处理，沿用原提示词。");
+    }else if(guideExe){
       const setup=guideExe.replace(/[^\\/]+$/,"setup\\agents.py");
       lines.push("若找不到 classpage，先刷新工具列表。仍没有时，只运行下列可页自带的登记命令一次，再用客户端支持的方式重载工具并重试。已登记则跳过登记。不要手写配置或另建服务。"+
         JSON.stringify({program:config.mcpServers.classpage.command,args:["-B","-X","utf8",setup,"connect",target]}));
     }else lines.push("缺工具时，通过客户端支持的 MCP 管理入口复用或添加本机服务，保留其他配置，刷新后重试。"+JSON.stringify(config));
+    if(claude && !canConfigure)lines.push("仅在确认是运行可页的电脑后才能处理本机配置。若工具缺失且无法核对环境，请先说明原因并停止，保留原配对码，沿用原提示词。");
     lines.push("不要代点授权、放宽权限、重启软件或绕过 MCP。码失效时请我重新复制。");
-    lines.push("若重试仍缺工具，或需要我"+({codex:"在 Codex 重新载入 MCP 或确认工具权限",workbuddy:"在 WorkBuddy 信任该服务",claude:"在 Connectors 重载服务或确认工具权限",dsh:"手动重载 Harness"}[target])+"，请立即打开可页新手引导，说明卡在哪一步，保持本轮任务，等待用户确认后刷新工具，仍在当前聊天用原码重试一次。不要要求我再发消息。本轮最多打开一次引导，不要循环。若出现客户端授权卡，等我确认即可，不重复调用。成功时不要打开。我要求重新打开引导时也用此入口。");
+    lines.push("若重试仍缺工具，或需要我"+({codex:"在 Codex 重新载入 MCP 或确认工具权限",workbuddy:"在 WorkBuddy 信任该服务",claude:"在 Claude Code 中重载可页工具",dsh:"手动重载 Harness"}[target])+"，请立即打开可页新手引导，说明卡在哪一步，保持本轮任务，等待用户确认后刷新工具，仍在当前聊天用原码重试一次。"+(claude?"":"不要要求我再发消息。")+"本轮最多打开一次引导，不要循环。若出现客户端授权卡，等我确认即可，不重复调用。成功时不要打开。我要求重新打开引导时也用此入口。");
     if(guideExe)lines.push("引导入口，用支持等待的命令同步运行（Windows 用 Start-Process -Wait -PassThru，最长 8 分钟），仅退出码 0 允许重试。非零表示取消或超时，请停止。"+JSON.stringify({program:guideExe,args:["--guide-wait",target]})+"。仅在无法启动时打开帮助页，未收到配对回执不能报告成功。"+JSON.stringify({
       method:"POST",url:new URL("/api/onboarding/"+target,location.origin).href,body:{ticket:guideTickets[target]}
     })+"。");
@@ -378,14 +403,16 @@ const SessionDock = (() => {
     const local=code?.link===link.id && issuedHost;
     const card=nodes("div","","receipt-card");
     const expires=new Date(link.expires*1000).toLocaleTimeString("zh-CN",{hour12:false});
-    const destination=issuedHost==="claude" ? "Claude 的本机 Code 聊天" :
-      issuedHost==="workbuddy" ? "WorkBuddy 任务" : name+" 聊天";
-    const next="切换到 "+destination+"，按 Ctrl+V 粘贴并发送一次。";
+    const claude=local && issuedHost==="claude";
+    const destination=issuedHost==="workbuddy" ? "WorkBuddy 任务" : name+" 聊天";
+    const next=claude ? "点击要连接的聊天底部输入框，按 Ctrl+V 粘贴，再按 Enter 发送一次。" :
+      "切换到 "+destination+"，按 Ctrl+V 粘贴并发送一次。";
     const instruction=nodes("p",local ? (copyFailed ? "复制失败。请按 Ctrl+C 复制下方选中的提示词。" : "已复制。")+next :
       "请在原聊天发送之前复制的提示词。若找不到提示词，请先取消配对，再重新复制。");
     card.setAttribute("role","status");
-    card.append(nodes("strong","等待 "+name+" 聊天配对"),instruction,
-      nodes("small","有效至 "+expires+"。已发送请等候，确认后会显示聊天编号。"));
+    const title=claude ? "在 Claude Code 里粘贴并发送" : "等待 "+name+" 聊天配对";
+    const status=claude ? "如需授权，请在 Claude Code 确认可页通知。看到「自动接收」即可连续发送。" : "已发送请等候，确认后会显示聊天编号。";
+    card.append(nodes("strong",title),instruction,nodes("small","有效至 "+expires+"。"+status));
     body.append(card);
     if(local){
       const prompt=code.text;
@@ -434,11 +461,13 @@ const SessionDock = (() => {
   }
   function pairingControls(body) {
     const client=agentHosts[software].name;
-    const intro=nodes("p","复制后，到 "+client+" 的聊天里粘贴并发送一次。","pair-intro");
+    const intro=nodes("p",software==="claude" ?
+      "复制后，在 Claude Code 的聊天输入框里粘贴并发送一次。" :
+      "复制后，到 "+client+" 的聊天里粘贴并发送一次。","pair-intro");
     body.append(intro);
     const help={
       workbuddy:"首次使用请按引导确认信任。发送留言时，可页会切换到已核验的任务，在空白输入框中发提醒。",
-      claude:"选「This computer」下的 Code 聊天。新聊天可直接粘贴，无需先发「你好」。",
+      claude:"首次连接可能需要允许 Monitor 运行可页的本地通知程序。请保持这条聊天打开。",
       codex:"请发到具体聊天，选择项目不会自动关联聊天。",
       dsh:"可以使用已有聊天，也可以新建一条。确认后会尝试自动通知。"
     };
@@ -462,16 +491,19 @@ const SessionDock = (() => {
           if(!current())return;
           if(initial.state==="conflict")throw Error("客户端中已有其他同名服务。请到主页设置核对，未覆盖现有配置。");
           const fresh=!["managed","external"].includes(initial.state);
-          const needsCheck=["workbuddy","claude"].includes(target);
+          const needsCheck=target==="workbuddy";
           const result=await KeyeHosts.request(target);
-          if((needsCheck && fresh) || result==="reload")localStorage.setItem(key,"1");
+          // Only the receiving Claude Code chat can check its tool list. Discard
+          // unfinished pre-copy walkthroughs left by older desktop versions.
+          if(target==="claude")localStorage.removeItem(key);
+          else if((needsCheck && fresh) || result==="reload")localStorage.setItem(key,"1");
           if(!current())return;
           const reg=JSON.parse(await KeyeHosts.request(target,"inspect"));
           if(!current())return;
           if(!["managed","external"].includes(reg.state))throw Error("可页服务未登记成功，请检查客户端配置后重试。");
           if(needsCheck && reg.state==="managed" && reg.toolsLoaded===false)localStorage.setItem(key,"1");
           if(reg.toolsLoaded && result!=="reload")localStorage.removeItem(key);
-          if(localStorage.getItem(key)){
+          if(target!=="claude" && localStorage.getItem(key)){
             tip.textContent="请按引导检查 "+client+"，最后点「复制提示词」。";
             const prepared=await KeyeHosts.request(target,"prepare");
             if(!current())return;
@@ -502,7 +534,8 @@ const SessionDock = (() => {
       } finally {fields.forEach(el=>el.disabled=false);}
     };
     body.append(tip,action("复制连接提示词",issuePrompt,"primary"),retry);
-    if(canConfigure)body.append(nodes("small","首次复制时会给所选软件添加可页工具。如有引导，请先完成确认。","pair-footnote"));
+    if(canConfigure)body.append(nodes("small","首次复制时会给所选软件添加可页工具。"+
+      (software==="claude"?"":"如有引导，请先完成确认。"),"pair-footnote"));
   }
   function privateChatHelp(host) {
     const wrap=nodes("span","","private-help");
@@ -574,13 +607,18 @@ const SessionDock = (() => {
         const last=history.find(x=>x.link===link.id);
         const manual=needsPrompt(link.id);
         const queued=manual && history.some(x=>x.link===link.id && x.state==="queued");
-        const detail=manual && !queued && !link.wakeEnabled ?
+        const detail=manual && link.host!=="Claude Code" && !queued && !link.wakeEnabled ?
           "写好留言后点「保存并复制」，再把复制的提示发到原聊天。收到回复后，可在右侧查看。" : info.detail;
         card.append(nodes("strong",info.title),nodes("p",detail,"minor"));
         if(last)card.append(nodes("small","最近留言 · "+(labels[last.state]||"等待确认")));
         if(manual){
-          addReceiptAction(queued || link.wakeEnabled ? card : continuation);
+          addReceiptAction(queued || link.wakeEnabled || link.host==="Claude Code" ? card : continuation);
           copyBox(continuation,continuationText(),"接续提示词");
+        }
+        if(link.host==="Claude Code" && link.delivery?.mode==="monitor"){
+          continuation.append(action("停止自动接收",async()=>{
+            await post("listen",{link:link.id,enabled:false});await refresh();
+          }),nodes("p","保留配对和留言。再次启用时，需把接收提示发到原聊天一次。","minor"));
         }
         if(link.host==="Codex" && !link.wakeEnabled){
           if(link.delivery?.mode==="listening"){

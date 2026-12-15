@@ -2,6 +2,7 @@
 import agent_activity
 import agent_stops
 import chat_delivery
+import claude_watch
 import hashlib
 import json
 import math
@@ -152,7 +153,7 @@ def pair(store, code, host, label="", thread=""):
         auto=bool(chat_delivery.get(db,row["id"]))
         check(not row["host"] or row["host"]==host,"配对软件不一致，请在可页所选的客户端使用本指令")
         if host=="Claude Code":
-            # No wake channel here. A bounded, first-turn receive is not a permanent listener.
+            # Only a running Monitor can promote this initial fallback to 'watch'.
             db.execute("INSERT INTO chat_delivery(link,policy) VALUES(?,'once')",(row["id"],))
         if auto:
             db.execute("UPDATE chat_delivery SET deadline=? WHERE link=?", (time.time()+15,row["id"]))
@@ -160,8 +161,10 @@ def pair(store, code, host, label="", thread=""):
                    wake_endpoint=CASE WHEN ?='WorkBuddy' THEN wake_endpoint ELSE '' END,version=version+1 WHERE id=?""",
                    (digest(token), host, label.strip(), thread.strip(),host,row["id"]))
     notified=auto and chat_delivery.negotiate(store,row["id"],thread.strip(),digest(code.strip().upper()))
+    claude=host=="Claude Code"
+    monitor=claude_watch.offer(store,row["id"],token) if claude else None
     return {"link": row["id"], "deck": row["deck"], "credential": token,
-            **chat_delivery.pair_result(auto,notified,once=host=="Claude Code")}
+            **chat_delivery.pair_result(auto,notified,claude=claude,monitor=monitor)}
 
 
 def disconnect(store, deck, room, link, pending_only=False):
@@ -355,6 +358,16 @@ def receive(store, credential, timeout=20, stop=None):
     wait=chat_delivery.Wait(store,timeout,stop)
     try:
         result=_receive(store,credential,timeout,stop,wait)
+        # An existing pairing can opt into Monitor without replacing the
+        # credential, losing a queued question or issuing a new pairing code.
+        if timeout==0 and result.get("status") in ("timeout","message"):
+            with store.db() as db:
+                binding=authorize(db,credential)
+                if binding["host"]=="Claude Code" and not binding["wake_endpoint"]:
+                    row=chat_delivery.get(db,binding["id"])
+                    if row and row["policy"] in ("once","watch") and not claude_watch.active(row,time.time()):
+                        result["monitor"]=claude_watch.offer(store,binding["id"],credential)
+                        result["monitorHelp"]=chat_delivery.MONITOR
         if wait.key and result.get("status") in ("timeout","cancelled"):
             result["next"]=chat_delivery.TIMEOUT_NOTE
         return result

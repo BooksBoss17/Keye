@@ -5,6 +5,8 @@ lease. It can expire or be withdrawn without revoking the chat credential.
 """
 import time
 
+import claude_watch
+
 from deck import Conflict, check, uid
 
 SCHEMA = """
@@ -149,6 +151,8 @@ def describe(db, binding):
     row=get(db,binding["id"])
     if not row:
         return {"mode":"manual"}
+    if row["policy"]=="watch":
+        return claude_watch.status(row)
     if live(row):
         return {"mode":"listening","until":row["deadline"],"seconds":row["max_wait"]}
     if row["policy"]=="once":
@@ -170,6 +174,15 @@ def set_policy(store,deck,room,link,enabled):
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         binding=session_link.require_owner(db,deck,room,link)
+        if binding["host"]=="Claude Code" and binding["state"]=="bound" and not binding["wake_endpoint"]:
+            if enabled:
+                db.execute("""UPDATE chat_delivery SET policy='once',reason='ready'
+                           WHERE link=? AND policy='paused'""",(link,))
+            else:
+                db.execute("""UPDATE chat_delivery SET policy='paused',reason='paused',expected='',
+                           waiter='',deadline=0,refreshed=0 WHERE link=?""",(link,))
+            session_link.touch(db,link)
+            return {}
         check(binding["host"]=="Codex" and binding["state"]=="bound" and not binding["wake_endpoint"],
               "请先确认当前 Codex 原聊天的通知方式")
         old=get(db,link)
@@ -192,12 +205,21 @@ def wait_instructions(seconds):
             "若结束时有多条答复，在最终回复按提问顺序保留各条正文，不要仅报告完成。")
 
 
-def pair_result(auto,notify,*,once=False):
-    if once:
-        return {"delivery":"receive","waitSeconds":STANDARD,
-                "next":"仅在本聊天保管凭据。告知用户配对成功，现在可以在可页发送第一条留言。"
-                f"本轮立即调用一次 studio_session_receive（timeout={STANDARD}）。有留言则确认并回复，超时就结束，不轮询。"
-                "这次等候结束后需要手动领取，配对仍有效。"+DISPLAY}
+MONITOR = (
+    "仅在本聊天保管 credential。请用本聊天的 Monitor 工具启动返回的 monitor 参数（可用 ToolSearch 查找）。"
+    "原样使用 command、timeout_ms、description，不添加凭据或留言。按客户端正常授权，不用前台命令、后台 Bash 或轮询替代。"
+    "开始后告知用户，结束本轮并保留 Monitor。此后本任务输出 KEYE_MESSAGE 及对应编号时，"
+    "按最初配对约定用该编号的 credential 调用 studio_session_receive（timeout=0）。"
+    "只有收到 message 才确认并回复，其他状态结束。仅收到该任务的 KEYE_RENEW 时用同一参数续开一次。"
+    "工具不可用、被拒绝、断开或用户叫停时不重启，也不更改权限。"
+)
+
+
+def pair_result(auto,notify,*,claude=False,monitor=None):
+    if claude:
+        return {"delivery":"receive","waitSeconds":STANDARD,"monitor":monitor,
+                "next":MONITOR+" 启动成功后只等事件，勿另开接收。仅在缺少 Monitor 时，告知用户只能限时接收，"
+                f"并调用 studio_session_receive（timeout={STANDARD}），超时即结束。"+DISPLAY}
     if notify:
         return {"delivery":"notify","next":"原聊天通知通道已核对。保管凭据，告知用户后结束本轮，收到通知再领取。"+DISPLAY}
     if auto:
@@ -219,8 +241,12 @@ def reply_hint(db,binding,queued):
             db.execute("""UPDATE chat_delivery SET reason='resuming',deadline=?,max_wait=?
                       WHERE link=? AND policy='auto' AND waiter=''""",
                        (time.time()+10,MAX_WAIT,binding["id"]))
-        elif queued and (not row or row["policy"]=="once"):
+        elif row and row["policy"]=="watch" and claude_watch.active(row,time.time()):
+            following="保留原 Monitor，展示答复后结束本轮。后续留言由原 Monitor 提醒，不再主动取件。"
+        elif queued and (not row or row["policy"] in ("once","watch")):
             following="有排队消息。展示答复后使用原凭据调用 studio_session_receive（timeout=0）。"
+        elif row and row["policy"]=="once" and binding["host"]=="Claude Code":
+            following=wait_instructions(STANDARD)
     if not following and queued and binding["wake_endpoint"]:
         following="展示答复后结束本轮，等待下一次通知。"
     return DISPLAY+following
