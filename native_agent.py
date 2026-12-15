@@ -1,4 +1,4 @@
-"""Private, pinned ACP worker. One process and draft per request; Keye owns the queue and durable context."""
+"""Private ACP worker. DSH owns the durable conversation, Keye owns the authorized draft and queue."""
 from contextlib import contextmanager
 import ctypes
 import json
@@ -40,12 +40,18 @@ def environment(home,turn):
                NO_COLOR='1',KEYE_GATEWAY=turn.model_key)
     return env
 
-def profile(path,port):
+def profile(path,port,window=None,output=None,retries=1):
     url=f'http://127.0.0.1:{port}/v1'
-    provider=dict(displayName='Keye',apiKeyEnv="KEYE_GATEWAY",api="openai-completions",baseURL=url,
-                  models=[dict(id="keye",name="Keye",contextWindow=131072)])
+    capacity=window or 131072
+    reserve=min(output or 32000,max(1,capacity//2))
+    headroom=max(1,min(65536,capacity//8))
+    provider=dict(retryPolicy=dict(mode="normal",maxRetries=retries),defaultInput=["text","image"],defaultMaxTokens=reserve,displayName='Keye',apiKeyEnv="KEYE_GATEWAY",api="openai-completions",baseURL=url,
+                  models=[dict(id="keye",name="Keye",input=["text","image"],contextWindow=capacity,maxTokens=reserve)])
     rows=[dict(id=n,disabled=True) for n in OMIT.split()]
-    rows.extend([dict(id="llm-deepseek",config=dict(baseURL=url,thinking="disabled")),
+    rows.extend([dict(id=n,disabled=True) for n in ("working-directory-context","upstream-skills")])
+    rows.extend([dict(id="compaction-basic",config=dict(headroomTokens=headroom,maxTokens=min(8192,headroom))),
+                 dict(id="system-prompt",config=dict(personaPrefix="You assist with the current Keye slide deck.")),
+                 dict(id="llm-deepseek",config=dict(baseURL=url,thinking="disabled")),
                  dict(id="llm-pi-ai",config=dict(providers={"keye":provider})),
                  dict(id="acp",config=dict(provider="keye",model="keye"))])
     path.write_text(compact(rows),encoding="utf8")
@@ -71,10 +77,15 @@ def own_job(proc):
 @contextmanager
 def launch(turn,home,port):
     path=home/"profile.yml"
-    profile(path,port)
+    import native_loop
+    import reasoning
+    from model_profiles import retry_count
+    profile(path,port,turn.window,reasoning.output_limit(turn.config),retry_count(turn.config))
     runtime_dir=runtime()
     cmd=[runtime_dir/"node.exe",runtime_dir/CLI,"--profile","acp","--patch",path]
-    proc=subprocess.Popen(cmd,cwd=home,env=environment(home,turn),stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+    env=environment(home,turn)
+    env.update(KEYE_HOST_PORT=str(port),KEYE_HOST_KEY=turn.host_key,KEYE_SKILLS=compact(native_loop.SKILLS))
+    proc=subprocess.Popen(cmd,cwd=home,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL,creationflags=FLAGS)
     close=lambda:None
     try:
@@ -96,7 +107,7 @@ class Driver:
         self.proc,self.turn=proc,turn
         self.results=queue.Queue(maxsize=128)
         self.counter=0
-        self.deadline=time.monotonic()+300
+        self.deadline=time.monotonic()+900
         def consume():
             try:
                 for line in proc.stdout:
@@ -122,6 +133,8 @@ class Driver:
             if time.monotonic()>until:raise NativeError("内置 Agent 等待超时，草稿未提交。")
             try:msg=self.results.get(timeout=.12)
             except queue.Empty:continue
+            # A gateway failure can arrive while the ACP queue is blocked.
+            if self.turn.failure:raise self.turn.failure
             if msg is None:raise NativeError("内置 Agent 意外退出，请重新连接。")
             if "method"in msg:
                 if "id"in msg:
@@ -130,47 +143,51 @@ class Driver:
                     else:self.send(dict(id=msg["id"],error=dict(code=-32601,message="Unavailable")))
                 continue
             if msg.get("id")!=self.counter or "error"in msg:
-                raise NativeError(f"内置 Agent 无法完成 {method}，草稿未提交。")
+                if self.turn.failure:raise self.turn.failure
+                if getattr(self.turn,"pressure_error",None):raise self.turn.pressure_error
+                if method=="session/prompt":
+                    if self.turn.rounds==0 and "image" in str(msg.get("error","")).lower():
+                        raise NativeError("内置 Agent 无法读取会话图片，请检查图片格式及安装包中的图片组件。")
+                    raise NativeError(f"内置 Agent 会话中断（第 {self.turn.rounds} 轮）。请重试或拆分任务。")
+                raise NativeError("内置 Agent 连接失败，请重新连接。")
             return msg.get("result",{})
 
     def run(self,home,port):
         state=self.call("initialize",dict(protocolVersion=1,clientCapabilities={},clientInfo=dict(name="keye",version="1.18.0")))
         if state.get("protocolVersion")!=1:raise NativeError("内置 Agent 协议不兼容。")
-        cwd=home/'work';cwd.mkdir()
+        import native_loop
+        saved=getattr(self.turn,"session_store",None)
+        cwd=saved.work if saved and not saved.private else home/'work'
+        cwd.mkdir(parents=True,exist_ok=True)
         server=dict(name="keye",command=sys.executable,args=["-I","-B","-X","utf8",str(HERE/"native_mcp.py")],
                     env=[dict(name="KEYE_SESSION_PORT",value=str(port)),dict(name="KEYE_SESSION_KEY",value=self.turn.tool_key)])
-        session=self.call("session/new",dict(cwd=str(cwd),mcpServers=[server]))["sessionId"]
+        params=dict(cwd=str(cwd.resolve()),mcpServers=[server])
+        session=saved.restore(home) if saved else None
+        if session:
+            self.call("session/resume",dict(params,sessionId=session))
+            saved.resumed=True
+        else:
+            session=self.call("session/new",params)["sessionId"]
         try:
-            result=self.call("session/prompt",dict(sessionId=session,prompt=[dict(type="text",text="Process the current authorized Keye task.")]),300)
+            result=self.call("session/prompt",dict(sessionId=session,prompt=native_loop.acp_prompt(self.turn)),900)
             if result.get("stopReason")!='end_turn' or not self.turn.final or self.turn.pending:
+                if getattr(self.turn,"pressure_error",None):raise self.turn.pressure_error
                 raise NativeError("内置 Agent 未完成本次操作，草稿未提交。")
         except Exception:
             try:self.send(dict(method="session/cancel",params=dict(sessionId=session)))
             except OSError:pass
             raise
-        self.call("session/close",dict(sessionId=session),10)
+        self.call("session/close",dict(sessionId=session),20)
+        if saved:saved.collect(home,session)
 
 def execute(turn):
+    import native_loop
+    native_loop.bind(turn)
     with tempfile.TemporaryDirectory(prefix="keye-agent-") as folder:
         home=Path(folder)
         with Service(turn)as port,launch(turn,home,port)as proc:
             Driver(proc,turn).run(home,port)
     return turn.final
-
-def memory(store,key,task,ctx):
-    # Do not pull unrelated external chats or cancelled/unsent messages into the prompt.
-    if not ctx.get("apiProfile"):return []
-    with store.db()as db:
-        rows=db.execute("""SELECT message,reply,context FROM feedback WHERE deck=? AND state='resolved'
-         AND rowid<(SELECT rowid FROM feedback WHERE deck=? AND id=?)
-         AND json_extract(context,'$.apiProfile')=? ORDER BY rowid DESC LIMIT 12""",
-         (key,key,task,ctx["apiProfile"])).fetchall()
-    result=[]
-    for row in reversed(rows):
-        before=json.loads(row["context"])
-        if all(before.get(k)==ctx.get(k)for k in ("slide","selection","region","scope","adaptive","profileRevision")):
-            result.extend([dict(role="user",content=row['message'][:1200]),dict(role='assistant',content=row['reply'][:1800])])
-    return result[-8:]
 
 def process(store,key,feedback,config,identity,stop):
     import agent_worker,model_profiles
@@ -215,18 +232,42 @@ def process(store,key,feedback,config,identity,stop):
         return model_profiles.image_part("image/png",image)
     from re import search
     advisory=bool(search(r"(?:不要|不用|无需|不许|请勿|禁止)(?:直接|实际|帮我)?(?:修改|改动|改稿|编辑|写入)|只(?:需|要)?(?:给(?:出)?建议|分析|回答|读不写)",feedback["message"]))
-    draft=Draft(deck,ctx,config.get('readOnly',False) or advisory,preview if config.get("vision") else None)
+    draft=Draft(deck,ctx,readonly=advisory,preview=preview)
     meta=dict(slide=ctx['slide'],selection=ctx.get("selection",[]),region=ctx.get("region"),
               scope="选区" if draft.limited else "整稿" if draft.deck_scope else "当前页",
               canvas=[deck['width'],deck['height']],request=feedback['message'])
     if draft.limited:meta['selection']=sorted(draft.allowed)
-    if not config.get('vision') and ctx.get("imageAttachments"):
-        raise NativeError("该模型未验证图片输入，请使用支持图片的配置。")
-    images=agent_worker.visual_parts(store,deck['slides'][ctx['slide']],ctx) if config.get("vision") else []
+    items=list(ctx.get("documentAttachments") or [])
+    images=agent_worker.visual_parts(store,deck['slides'][ctx['slide']],ctx)
     from authoring import SCOPE_GUIDES,ADAPTIVE_GUIDE
     meta["guidance"]=ADAPTIVE_GUIDE if ctx.get("adaptive") else SCOPE_GUIDES[ctx.get("scope","page")]
-    turn=Turn(config,draft,meta,images,memory(store,key,task,ctx),active,progress)
-    reply=execute(turn)
+    from native_attachments import prepare
+    with prepare(store,items or None,active,progress) as files:
+        if files:
+            meta["attachments"],parts=draft.attach(files)
+            images=parts+images
+        from native_session import Session
+        saved=Session(store,key,ctx,identity,draft,bool(items or ctx.get("imageAttachments")))
+        recovery=None
+        if search(r"^/continue(?:\s*【附件 [^】]+】)*$",feedback["message"].strip()):
+            try:recovery=saved.resume_draft(draft)
+            except ValueError as exc:raise NativeError("没有该范围内可恢复的已验证草稿。") from exc
+            meta.update(request=recovery["request"],resume=dict(batches=recovery["batches"],
+                        pages=draft.call("list_slides",{}),instruction="已恢复暂存草稿。先核对页面，继续未完成部分，勿重复操作。"))
+        turn=Turn(config,draft,meta,images,[],active,progress)
+        turn.session_store=saved
+        if recovery:
+            turn.batches=recovery["batches"]
+            turn.more=recovery["more"]
+        try:reply=execute(turn)
+        except NativeError as exc:
+            if saved.checkpointed:
+                note="请重新添加相同附件并发送 /continue 继续。" if saved.upload else "可发送 /continue 继续。"
+                raise NativeError(str(exc)+" 已暂存通过检查的草稿，"+note) from None
+            raise
+        finally:
+            if config.get("_loop"):
+                config["_loop"].public.update(question=None,phase=None,plan=[])
     active()
     agent_activity.preview(store,key,task,draft.edits)
     active()
@@ -242,7 +283,11 @@ def process(store,key,feedback,config,identity,stop):
         command=dict(op="edit" if draft.edits else "reply",actor="agent",feedbackId=task,request=uid(),base=latest,reply=reply)
         if draft.edits:command["edits"]=draft.edits
         result=store.transact(key,command,connection=db,authored=True)
-        stats=dict(rounds=turn.rounds,edits=len(draft.edits),tokens=turn.usage,
+        saved.write(db)
+        stats=dict(resumed=saved.resumed,recoveredDraft=bool(recovery),summaries=getattr(turn,"summaries",0),
+                   rounds=turn.rounds,edits=len(draft.edits),tokens=turn.usage,
+                   batches=getattr(turn,"batches",0),recoveries=getattr(turn,"recoveries",0),
+                   attachments=len(items)+len(ctx.get("imageAttachments",[])),
                    previews=sum(1 for n,ok in turn.observed if ok and n=="preview_slide"),
                    tools=[n for n,ok in turn.observed if ok])
         db.execute("UPDATE feedback SET context=json_set(context,'$.nativeResult',json(?)) WHERE deck=? AND id=?",

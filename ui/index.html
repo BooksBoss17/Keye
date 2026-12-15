@@ -418,9 +418,9 @@
                   </label>
                 </div>
                 <span id="feedbackContext" class="minor"></span>
-                <label id="effortPicker" hidden>
-                  <span>思考强度</span><select id="messageEffort" aria-label="思考强度"></select>
-                </label>
+                <div id="effortPicker" hidden>
+                  <span class="effort-heading">思考强度</span><select id="messageEffort" aria-label="思考强度"></select>
+                </div>
               </div>
               <textarea
                 id="message"
@@ -434,6 +434,12 @@
               <div class="composer-actions">
                 <input id="feedbackFiles" type="file" multiple hidden />
                 <button id="addFeedbackFiles" type="button" title="添加文件路径" aria-label="添加文件路径">＋ 文件</button>
+                <button id="contextMeter" type="button" hidden aria-label="上下文窗口" aria-describedby="contextTip">
+                  <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+                    <circle cx="10" cy="10" r="8"></circle>
+                    <circle class="used" cx="10" cy="10" r="8" pathLength="100" transform="rotate(-90 10 10)"></circle>
+                  </svg>
+                </button>
                 <button id="connectAgent" class="connection" type="button">连接模型</button>
                 <button id="interruptFeedback" type="button" hidden title="打断当前任务并优先发送这条消息，保留其他排队消息" aria-label="打断并发送">
                   <svg class="ui-icon" viewBox="0 0 18 18" aria-hidden="true">
@@ -494,7 +500,9 @@
           <button id="inspectorClose" aria-label="关闭编辑工具">×</button>
         </div>
         <section class="history" id="chatPane" aria-labelledby="chatTab">
+          <details id="nativePlan" hidden><summary></summary><ol></ol></details>
           <div id="feedbackLog" role="log" aria-label="对话" aria-live="polite" tabindex="0"></div>
+          <form id="nativeQuestion" hidden aria-label="回答内置 Agent" autocomplete="off"></form>
           <button id="latestReply" hidden aria-label="跳到最新消息" title="跳到最新消息">
             <svg class="ui-icon" aria-hidden="true"><use href="#i-down"/></svg>
           </button>
@@ -626,6 +634,15 @@
     <script src="/text-editor.js"></script>
     <script src="/agent-inbox.js"></script>
     <script src="/agent-activity.js"></script>
+    <div id="nativeCommands" popover="manual" aria-label="内置 Agent 会话命令">
+      <button type="button" data-command="/compact"><b>/compact</b><span>压缩较早的对话，保留任务摘要</span></button>
+      <button type="button" data-command="/continue"><b>/continue</b><span>继续已暂存的草稿，原附件需重新添加</span></button>
+    </div>
+    <div id="contextTip" role="tooltip" hidden>
+      <div class="context-label"></div>
+      <div class="context-ratio"></div>
+      <div class="context-count"></div>
+    </div>
     <script src="/editor.js"></script>
   </body>
 </html>

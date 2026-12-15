@@ -58,9 +58,9 @@ WorkBuddy 首次信任后等到工具数出现。Claude Code 收到粘贴发送�
 
 可页内置 Agent 以 DeepSeek Harness 核心及其部分插件为原型。配置 API 后即可使用，无需另装 DeepSeek Harness 桌面客户端。
 
-点击「连接模型 → 连接 API → 配置 API」，选「可页内置 Agent」。保存并测试连接后，选择该配置即可开始。支持只读问答、按需读页、草稿预览、修改、排队、打断和追问。每次任务可能调用多次模型。详见[使用说明](../README.md)。
+点击「连接模型 → 连接 API → 配置 API」，选「可页内置 Agent」。保存并测试连接后，选择该配置即可开始。支持按需读页、草稿预览、修改、排队、打断和追问。每次任务可能调用多次模型。详见[使用说明](../README.md)。
 
-安装包包含 Node.js 24.22.3 和基于 DeepSeek Harness 0.3.0-rc.1 的 ACP 运行时。构建时使用仓库内带许可的固定脚本包，按 `desktop/setup/native_packages.json` 中的版本和校验值 从 Node.js 与 npm 官方源取得 3 个 Windows x64 平台文件。构建缓存可复用，已安装的软件不需要另装 Node.js 或 DeepSeek Harness。调用远程模型仍需要访问相应 API。
+安装包包含 Node.js 24.22.3、基于 DeepSeek Harness 0.3.0-rc.1 的 ACP 运行时和五个 MIT 许可插件。适配代码见 desktop/setup/keye_acp.mjs。构建脚本从 Node.js 与 npm 官方地址下载所需平台文件和图像组件，按 native_packages.json 逐一核对 SHA-256。附件阅读运行库见 attachment_packages.json。已安装的运行组件可离线加载，模型调用需要联网。
 
 ## 1.17.1 关于可页
 

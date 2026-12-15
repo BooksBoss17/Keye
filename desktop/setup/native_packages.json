@@ -30,5 +30,88 @@
   ],
   "files": 1722,
   "resources": "dsh-acp-runtime.zip",
-  "resources_sha256": "13ee14c0f2691f5495f0da7a0103ecf52e054fb165d127543d6c715744086d5c"
+  "resources_sha256": "13ee14c0f2691f5495f0da7a0103ecf52e054fb165d127543d6c715744086d5c",
+  "imaging": [
+    {
+      "file": "sharp-0.35.5.tgz",
+      "url": "https://registry.npmjs.org/sharp/-/sharp-0.35.5.tgz",
+      "archive_sha256": "3b6bbbe6b308f5c383938ca4a31926cd5d79c4651ed8c5fda16a97da2014a9ac",
+      "path": "node_modules/sharp/",
+      "files": {
+        "LICENSE": "73ba74dfaa520b49a401b5d21459a8523a146f3b7518a833eea5efa85130bf68",
+        "README.md": "89772961fcf195b976573874555f2902bfe04a3e57be61af261ac65ce9348735",
+        "dist/channel.cjs": "7445567e8001f4be3126374e4c17e282777ed14c718acca875c91bec69a2d7a1",
+        "dist/channel.mjs": "6067b0ba5ebcc9682a01d0b450a12b54849a95c8ed017f8485bddb5fd0b9db91",
+        "dist/colour.cjs": "da760186e75d4fd8b6da0a617ecf122deec2fa6d95fdcc194bbee0cb1c5e4605",
+        "dist/colour.mjs": "760e7fa8161432a9cc97f0a3d9f3e0b757e66089c967e6b36f3131c9fdafa1b5",
+        "dist/composite.cjs": "6e0837309d25c2b642d42b557f3e1292c2b057af09746647a3a6d54de772a157",
+        "dist/composite.mjs": "16eadc26ba57417e90e4bb73aff1116b56ad26766088793ab0b7c4bbdd2bc9fc",
+        "dist/constructor.cjs": "6b8978e0f1614d83a219cbbd455e3eed7922bc4212a5b3b99c5d37c3af3b3226",
+        "dist/constructor.mjs": "8be8da679d2a028d0f53b02ce52f07f295134a297caf3068944cd8d0b57ab3d1",
+        "dist/index.cjs": "d69f275bc49fcd2a6188b26b35c986d4db32a1b008653fef88adb4598688232a",
+        "dist/index.mjs": "0e8f955c68a1b0bccf0ba5343c924dbfa6a46a76a0d491ec27fe6b328311363e",
+        "dist/input.cjs": "e5eb5c891c0893098dbe8bc0358a2f2c7e800581018923a7956732fe1a5ddf8f",
+        "dist/input.mjs": "4b0a51e678f9022cec06a1ffb34e17ea3498cfb707492b54de87541ccac54125",
+        "dist/is.cjs": "46fa32e93964d8a31d6e851dc3bb7f3ec36935f9e8323b59603ff6cd84a7faa7",
+        "dist/is.mjs": "96a3b1b82d389b7b57569332fed93e46cf9b5aa79f2babb82cbb15fe1581a409",
+        "dist/libvips.cjs": "3419f6cb4303feaf4a76abe122ce1caf5dc755f9f17fa013afd5561827b61062",
+        "dist/libvips.mjs": "d9984601b0aafe44c393b29ce4b0712b1c40890c3d740d4fda49842a4ea5873d",
+        "dist/operation.cjs": "11eb4921f37e4e06c0b349f55e186852cdd094203cc3c5651681801eea5d80f8",
+        "dist/operation.mjs": "a3b14c3a13305dbe8fde48a263d13b0a104dcb97afc65fe5f55b8e556d054be1",
+        "dist/output.cjs": "4c2878241a264095b661fb321accf86fa9be033bfe541d5a70ac2f8d80150893",
+        "dist/output.mjs": "d1be82aace2d7f96bfc29e6e76538521fc8dfe6d4e90f7eda71a8f4c2a1597ba",
+        "dist/resize.cjs": "e03dce87aaee233fecf191ec3c713a9f856e13d0d9ccd7b0a7dbf35b65e36538",
+        "dist/resize.mjs": "e3d26f31cf391e28f3f96e708ccb96745cf016e18f8ef4486c837e5efcb3c922",
+        "dist/sharp.cjs": "76120d3971051fcc469c0bfa36e7b23d3c388b6a2f5785bf1491bbdb90ff0176",
+        "dist/sharp.mjs": "d0c3ce3837636a140e8363850823e3b8dc2b000928303664cc9fc1aa2ba326ee",
+        "dist/utility.cjs": "0f7a14858dfa8ebd01b2c6c2272297f7a34c4af3d84f0c0b926146c49a2655b1",
+        "dist/utility.mjs": "761566e165bc1fc90bc6dd67a3b560c1a63e6cfe98009b726d35288606d629b9",
+        "package.json": "ad4a2535d72eb638053a38867b1abf43c328cd1c1dbae5cf4172d498365a8b97"
+      }
+    },
+    {
+      "file": "colour-1.1.0.tgz",
+      "url": "https://registry.npmjs.org/@img/colour/-/colour-1.1.0.tgz",
+      "archive_sha256": "6c2df3ac33d4b8647191ad8942a579e6004be00c25846677eab85f04702d85b1",
+      "path": "node_modules/@img/colour/",
+      "files": {
+        "LICENSE.md": "e2eaa4603c14cb26f301e88648c12a853fa3f0f5da6d4b0972958c666e7f2ab8",
+        "README.md": "be7edf3bc6467f761168cef3bb2b9b3def2532c98a86249848376ea00338ad1d",
+        "color.cjs": "f7c3efcf482624007f2019fffee3e1dec56b8cb893faa9a420b2832805888dce",
+        "index.cjs": "e6e93e7fb209420a20fdf2ec676e9c67413be8d5ace99eec64f9468480f0368d",
+        "package.json": "bc38c5097693ed53b91c32f35fb0a52569736c7854ba2eb6d080f3252071f75c"
+      }
+    },
+    {
+      "file": "sharp-win32-x64-0.35.5.tgz",
+      "url": "https://registry.npmjs.org/@img/sharp-win32-x64/-/sharp-win32-x64-0.35.5.tgz",
+      "archive_sha256": "16a804181ddd258ca6fe7079b2faa0c0356654c9db3d93ab0a80ec5e5161c3d4",
+      "path": "node_modules/@img/sharp-win32-x64/",
+      "files": {
+        "LICENSE": "dc1f5d2d43c5531dfe0acaf4e950ea5dbe3e61e1850cf0e983bda7efc10d6693",
+        "README.md": "3d083ada5ebafe1e6c227daa7b061d4254b61df4a3901c359ffdeac817ce5866",
+        "index.cjs": "6ecbd583f45e914233410fe83a614e4f5ff1a6875a7eb828b03b7258e8ba6944",
+        "lib/libvips-42.dll": "06dab07cc386748513337a31672b1d5269fbc770a14ff403080575665bf0813f",
+        "lib/libvips-cpp-8.18.7.dll": "25001dbd05305a0a29119ab49933622c70b4a20ea12ef1d5d20ca40181db53bf",
+        "lib/sharp-win32-x64-0.35.5.node": "971048779f9c8598df14641dfc03c625885c93f473a788e65ca2deb50d0b083e",
+        "package.json": "697b3d89590e3b988b51764bd22dfd6f4a1b35cd4eb12c664eca7987e8ee6115",
+        "versions.json": "e2611d5d854815a8b33c8a3d2ec649511a9596ccf16844e8eae7cf81e79881c4"
+      }
+    },
+    {
+      "file": "detect-libc-2.1.2.tgz",
+      "url": "https://registry.npmjs.org/detect-libc/-/detect-libc-2.1.2.tgz",
+      "archive_sha256": "270dec0fc06cff86481da8af2dd8f18dee6b602790b14ef0e1c2c18d7da39427",
+      "path": "node_modules/detect-libc/",
+      "files": {
+        "LICENSE": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+        "README.md": "51a97449c443889155bc872522e6de5a91a5fa73edeffa03d749e186bf0eebca",
+        "lib/detect-libc.js": "5de6a1c1abec8bba5ea1261cf819d83a73c92ebe72b879ae48c59ca12320a462",
+        "lib/elf.js": "0e8820f00ee11d179d94894d4f97a6e87c34ab59e5dd4d3a571dfabcecf043af",
+        "lib/filesystem.js": "5c98fb66b559d0b4fa82c7a3e39d9ab6840f022c4c73e6b1a73ac6d16ec13fd7",
+        "lib/process.js": "f37dd0ead9f70b50c6f5529c600e1cdf076e3c3bc8e6b4a0a9820a8d65244628",
+        "package.json": "ee88e5b954fdf3a8480b1d01ef767d68d8ca2c6da269f58c5cf1c5550e9aa2a7"
+      }
+    }
+  ]
 }

@@ -9,11 +9,11 @@ import urllib.request
 from zipfile import ZipFile
 
 
-def prepare(target, cache, abi):
+def prepare(target, cache, abi, manifest='math_packages.json'):
     cache.mkdir(parents=True, exist_ok=True)
-    packages=json.loads(Path(__file__).with_name("math_packages.json").read_text("utf8"))
+    packages=json.loads(Path(__file__).with_name(manifest).read_text("utf8"))
     for name,(url,digest) in packages.items():
-        if name.startswith("lxml-") and f"-{abi}-{abi}-" not in name:
+        if name.startswith(("lxml-", "pillow-")) and f"-{abi}-{abi}-" not in name:
             continue
         path=cache/name
         data=path.read_bytes() if path.is_file() else None
@@ -28,6 +28,8 @@ def prepare(target, cache, abi):
                 if member.is_dir():
                     continue
                 filename=member.filename
+                if name.startswith("pypdfium2-") and filename.startswith("pypdfium2_cli/"):
+                    continue
                 if name=="mathtypejx.zip":
                     relative=filename.split("/",1)[-1]
                     if relative=="LICENSE":
@@ -46,4 +48,5 @@ def prepare(target, cache, abi):
 
 if __name__=="__main__":
     prepare(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3])
+    prepare(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3],"attachment_packages.json")
 

@@ -151,7 +151,7 @@ const ReplyReader = (() => {
   function add(row,item,header,location){
     const question=String(item.message||""),reply=String(item.reply||"");
     const stats=item.context?.nativeResult;
-    const details=stats?" · "+stats.rounds+" 轮调用 · "+stats.previews+" 次预览"+(stats.tokens?" · "+stats.tokens+" tokens":""):"";
+    const details=stats?(stats.attachments?" · 已读取 "+stats.attachments+" 个附件":"")+" · "+stats.rounds+" 轮调用 · "+stats.previews+" 次预览"+(stats.tokens?" · "+stats.tokens+" tokens":""):"";
     const entry={question,reply,answer:reply||question,header:header+details};
     const head=el("div",null,"reader-heading");
     const meta=row.firstElementChild;

@@ -6,6 +6,7 @@ import os
 import secrets
 import struct
 import time
+import random
 import zlib
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -52,20 +53,57 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
 
+class ServiceError(ValueError):
+    """Only a fixed, safe description may leave the transport."""
+
+class ContextExceeded(ServiceError):
+    """An input window overflow, distinct from a truncated completion."""
+
+
+def over_window(error):
+    if error.code not in (400,413,422):return False
+    try:
+        body=json.loads(error.read(65536))
+        info=body.get("error",body)
+        code=str(info.get("code","")).lower()
+        text=str(info.get("message","")).lower()
+        return code in {"context_length_exceeded","context_window_exceeded","prompt_too_long","input_too_long"} or any(
+            token in text for token in ("maximum context length","context window exceeded","prompt is too long","输入长度超过模型"))
+    except (OSError,AttributeError,TypeError,ValueError):return False
+
+
+def retry_count(config):
+    # An existing boolean profile meant exactly one attempt after a failure.
+    return config.get("retries",1 if config.get("retry",True) else 0)
+
+def http_error(code):
+    hint={400:"接口不接受本次参数，请检查模型、输出上限和附件。",
+          401:"请检查 API 密钥。",402:"请检查服务商余额或额度。",
+          403:"请检查密钥权限和模型访问权限。",404:"请核对 API 地址和模型 ID。",
+          413:"请求过大，请减少附件或分批发送。",422:"请核对模型支持的参数。",
+          429:"请求过于频繁或达到额度限制，请稍后再试。"}.get(code,
+          "服务暂时不可用，请稍后重试。" if 500<=code<600 else "请检查接口配置。")
+    return ServiceError(f"模型接口返回 HTTP {code}。"+hint)
+
 def request(config, route, payload=None, timeout=90):
     headers = {"Accept":"application/json"}
     if config["key"]:
         headers["Authorization"] = "Bearer " + config["key"]
+    if route=="/models" and reasoning.vendor(config["endpoint"])=="anthropic":
+        headers["anthropic-version"]="2026-10-21"
     if payload is not None:
         headers["Content-Type"] = "application/json"
     req = Request(config["endpoint"] + route, headers=headers,
                   data=json.dumps(payload).encode() if payload is not None else None)
-    attempts = 2 if config.get("retry", True) else 1
+    attempts = 1 + retry_count(config)
+    until=time.monotonic()+timeout
     for attempt in range(attempts):
         if config.get("_check"):
             config["_check"]()
         try:
-            with build_opener(NoRedirect()).open(req, timeout=timeout) as response:
+            left=until-time.monotonic()
+            if left<=0:raise ServiceError("模型请求超时，请拆分任务后重试。")
+            with build_opener(NoRedirect()).open(req, timeout=left) as response:
                 result = response.read(8*1024*1024 + 1)
             check(len(result) <= 8*1024*1024, "模型响应过大")
             try:
@@ -73,21 +111,38 @@ def request(config, route, payload=None, timeout=90):
             except (ValueError, UnicodeError):
                 raise ValueError("接口没有返回有效的 JSON") from None
         except HTTPError as error:
+            wait=(error.headers or {}).get("Retry-After","")
+            overflow=over_window(error)
             error.close()
-            if attempt + 1 == attempts or error.code not in (429,502,503,504):
-                raise ValueError(f"模型接口返回 HTTP {error.code}，请核对地址、密钥和模型设置") from None
-            time.sleep(0.5)
-        except (URLError, OSError):
-            raise ValueError("模型接口连接失败或超时，请检查服务和地址") from None
+            if overflow:raise ContextExceeded("输入超出模型上下文窗口，请缩小本次范围或减少附件。") from None
+            if attempt+1==attempts or error.code not in (429,500,502,503,504):
+                failure=http_error(error.code)
+                failure.status=error.code
+                failure.wait=int(wait) if wait.isdigit() and len(wait)<9 else 0
+                raise failure from None
+            delay=min(10,0.5*2**attempt*random.uniform(0.9,1.1))
+            if wait.isdigit():delay=max(delay,float(wait))
+            if delay>10 or time.monotonic()+delay>=until:raise http_error(error.code) from None
+            time.sleep(delay)
+        except (URLError, OSError) as error:
+            if isinstance(getattr(error,"reason",error),TimeoutError):
+                raise ServiceError("模型请求超时，请拆分任务或调低思考强度。") from None
+            raise ServiceError("模型接口连接失败，请检查服务和网络。") from None
 
 def chat(config, messages, timeout):
     payload = {"model":config["model"], "messages":messages}
-    if config.get("output"):
-        payload["max_tokens"] = config["output"]
+    output=reasoning.output_limit(config)
+    if output:payload["max_tokens"]=output
     reasoning.apply(payload,config)
     response = request(config, "/chat/completions", payload, timeout)
+    reasoning.record_context(config,response)
     try:
-        answer = response["choices"][0]["message"]["content"]
+        choice=response["choices"][0]
+        if choice.get("finish_reason")=="length":
+            raise ServiceError("模型输出被截断。请减少本次内容、调整最大输出或改用内置 Agent 分步处理。")
+        if choice.get("finish_reason")=="content_filter":
+            raise ServiceError("模型服务未返回内容，请检查请求后再试。")
+        answer = choice["message"]["content"]
     except (KeyError, IndexError, TypeError):
         raise ValueError("接口未返回 Chat Completions 消息") from None
     check(isinstance(answer,str) and answer.strip(), "模型没有返回文本内容")
@@ -112,11 +167,22 @@ def vision_test(config):
     reply = chat(config,[{"role":"user","content":[{"type":"text","text":prompt},image_part("image/png",png)]}],90)
     check("".join(reply.upper().split()).strip("`.\"'") == answer, "识图测试未通过，模型没有正确读出测试图的色序")
 
+def saved_options(row):
+    options=json.loads(row["options"])
+    for key in ("readOnly","bemarkdown","vision"):
+        options.pop(key,None)
+    options.setdefault("retries",retry_count(options))
+    return options
+
+def verified(row):
+    # A previously text-only profile has never passed a vision check.
+    return bool(row and row["verified"] and json.loads(row["options"]).get("vision",True) is True)
+
 def listing(store):
     with store.db() as db:
         rows=db.execute("SELECT id,revision,name,endpoint,model,options,length(secret)>0 AS hasKey,verified FROM model_profiles ORDER BY name COLLATE NOCASE,model,id")
         return [reasoning.normalize(dict(id=r["id"], revision=r["revision"], name=r["name"], endpoint=r["endpoint"], model=r["model"],
-                     hasKey=bool(r["hasKey"]), verified=bool(r["verified"]), **json.loads(r["options"]))) for r in rows]
+                     hasKey=bool(r["hasKey"]), verified=verified(r), **saved_options(r))) for r in rows]
 
 def row_for(db, data):
     row=db.execute("SELECT * FROM model_profiles WHERE id=?", (data.get("id"),)).fetchone()
@@ -134,30 +200,68 @@ def secret_for(row, endpoint, key):
 
 def config_for(row):
     return reasoning.normalize(dict(endpoint=row["endpoint"],model=row["model"],key=protect(row["secret"],decode=True).decode(),
-                **json.loads(row["options"])))
+                **saved_options(row)))
 
 def verified_config(store, identity):
     with store.db() as db:
         row=row_for(db,identity)
-        check(row["verified"], "请先在主页设置中通过该模型的连接测试")
+        check(verified(row), "请先在「配置 API」中重新测试连接，确认模型支持识图。")
         return config_for(row)
 
 def is_verified(store, identity):
     with store.db() as db:
-        return bool(db.execute("SELECT 1 FROM model_profiles WHERE id=? AND revision=? AND verified=1",
-                               (identity["id"],identity["revision"])).fetchone())
+        return verified(db.execute("SELECT verified,options FROM model_profiles WHERE id=? AND revision=?",
+                                   (identity["id"],identity["revision"])).fetchone())
+
+def model_catalog(config,timeout=20):
+    result=request(config,"/models",timeout=timeout)
+    check(isinstance(result,dict) and isinstance(result.get("data"),list),
+          "接口不支持模型目录，请直接填写模型 ID")
+    catalog={}
+    claude=reasoning.vendor(config["endpoint"])=="anthropic"
+    for row in result["data"]:
+        if not isinstance(row,dict) or not isinstance(row.get("id"),str):continue
+        if claude:
+            # Claude's Models API defines max_tokens as an explicit output limit.
+            row={**row,"max_output_tokens":row.get("max_tokens") or row.get("max_output_tokens"),
+                 "context_window":row.get("max_input_tokens") or row.get("context_window")}
+        catalog[row["id"]]=row
+    return catalog
+
+def catalog_settings(data,row,endpoint,model):
+    old={}
+    if row and row["endpoint"]==endpoint and row["model"]==model:
+        old=json.loads(row["options"])
+    settings={}
+    for field in ("catalogWindow","catalogOutput"):
+        value=reasoning.token_count(data.get(field,old.get(field)))
+        if value:settings[field]=value
+    return settings
+
+def refresh_limits(config):
+    # One optional metadata request during verification, never during regular chats.
+    try:
+        item=model_catalog(dict(config,retries=0),timeout=4).get(config["model"])
+    except (ValueError,OSError):
+        return
+    if item:
+        for key,getter in (("catalogOutput",reasoning.catalog_output),("catalogWindow",reasoning.context_window)):
+            value=getter(item)
+            if value:config[key]=value
 
 def change(store, data):
     op=data.get("action")
+    if op=="providers":
+        return reasoning.provider_presets()
     if op=="efforts":
-        return reasoning.options(data.get("endpoint",""),data.get("model",""),data.get("engine","direct"))
+        return reasoning.options(data.get("endpoint",""),data.get("model",""),data.get("engine","direct"),metadata=data)
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         row=row_for(db,data) if data.get("id") else None
-        if op in ("save","discover"):
+        if op in ("save","save_test","discover"):
             endpoint=endpoint_url(data.get("endpoint"))
             secret=secret_for(row,endpoint,data.get("key"))
-            if op=="save":
+            if op in ("save","save_test"):
                 name, model = data.get("name"), data.get("model")
                 check(all(isinstance(v,str) and 0<len(v.strip())<=256 for v in (name,model)), "请填写显示名称和模型 ID")
                 effort=data.get("effort",""); output=data.get("output"); retry=data.get("retry",True)
@@ -165,22 +269,33 @@ def change(store, data):
                       and (output is None or type(output) is int and 1<=output<=2000000), "模型调用参数无效")
                 profile=row["id"] if row else uid()
                 engine=data.get("engine","direct")
-                vision=data.get("vision",True)
-                readonly=data.get("readOnly",False)
-                check(engine in ("native","direct") and type(vision) is bool and type(readonly) is bool,"无效的 Agent 模式")
-                settings=dict(effort=effort,output=output,retry=retry,effortSchema=1)
-                if reasoning.vendor(endpoint)=="custom":
+                check(engine in ("native","direct"),"无效的 Agent 模式")
+                retries=data.get("retries",retry_count(data))
+                check(type(retries) is int and 0<=retries<=reasoning.MAX_RETRIES,"重试次数应为 0 到 5。")
+                recover=data.get("recover",True)
+                check(type(recover) is bool,"无效的截断恢复选项。")
+                catalog=catalog_settings(data,row,endpoint,model.strip())
+                _,maximum=reasoning.model_limits(dict(catalog,endpoint=endpoint,model=model.strip(),
+                                                      customProvider="effortLevels" in data))
+                if maximum and output is not None:
+                    check(output<=maximum,f"该模型最大输出为 {maximum:,} tokens。")
+                settings=dict(effort=effort,output=output,retry=retries>0,retries=retries,recover=recover,effortSchema=1)
+                settings.update(catalog)
+                if reasoning.profile_vendor(endpoint,"effortLevels" in data)=="custom":
                     old=json.loads(row["options"]) if row and row["endpoint"]==endpoint else {}
                     fallback=old.get("effortLevels",list(reasoning.PRESETS))
                     if "effortLevels" not in data and effort=="none" and effort not in fallback:
                         fallback=[*fallback,"none"]
                     settings["effortLevels"]=reasoning.custom_levels(data.get("effortLevels",fallback))
                 reasoning.validate(dict(settings,endpoint=endpoint,model=model.strip(),engine=engine),effort)
-                if engine=="native":settings.update(engine="native",vision=vision,readOnly=readonly)
+                if engine=="native":
+                    settings["engine"]="native"
                 options=json.dumps(settings)
-                db.execute("INSERT OR REPLACE INTO model_profiles VALUES(?,?,?,?,?,?,?,0)",
-                           (profile,uid(),name.strip(),endpoint,model.strip(),secret,options))
-                return {"id":profile}
+                candidate=(profile,uid(),name.strip(),endpoint,model.strip(),secret,options)
+                if op=="save":
+                    db.execute("INSERT OR REPLACE INTO model_profiles VALUES(?,?,?,?,?,?,?,0)",candidate)
+                    return {"id":profile}
+                config=dict(endpoint=endpoint,model=model.strip(),key=protect(secret,decode=True).decode(),**settings)
         elif op=="delete" and row:
             db.execute("DELETE FROM model_profiles WHERE id=?", (row["id"],))
             return {}
@@ -192,9 +307,14 @@ def change(store, data):
         else:
             raise ValueError("未知的模型配置操作")
     if op=="discover":
-        response=request(dict(endpoint=endpoint,key=protect(secret,decode=True).decode()),"/models",timeout=20)
-        check(isinstance(response,dict) and isinstance(response.get("data"),list), "接口不支持模型目录，请直接填写模型 ID")
-        return {"models":sorted({r["id"] for r in response["data"] if isinstance(r,dict) and isinstance(r.get("id"),str)})}
+        catalog=model_catalog(dict(endpoint=endpoint,key=protect(secret,decode=True).decode()))
+        return {"models":sorted(catalog),
+                "windows":{k:v for k,r in catalog.items() if (v:=reasoning.context_window(r))},
+                "outputs":{k:v for k,r in catalog.items() if (v:=reasoning.catalog_output(r))}}
+    # Do not hold a write lock over a network call. A failing draft must
+    # never replace a working configuration or its saved credential.
+    if not config.get("output") and (op=="test" or "catalogOutput" not in data):
+        refresh_limits(config)
     if config.get("engine")=="native":
         from native_gateway import verify_model,NativeError
         import native_agent
@@ -203,9 +323,15 @@ def change(store, data):
             verify_model(config)
         except NativeError as error:
             raise ValueError(str(error)) from None
-    if config.get("vision",True):
-        vision_test(config)
+    vision_test(config)
+    limits={k:config[k] for k in ("catalogWindow","catalogOutput") if k in config}
     with store.db() as db:
-        if not db.execute("UPDATE model_profiles SET verified=1 WHERE id=? AND revision=?", (row["id"],revision)).rowcount:
+        if op=="save_test":
+            db.execute("BEGIN IMMEDIATE")
+            if data.get("id"):row_for(db,data)
+            candidate=(*candidate[:-1],json.dumps({**settings,**limits}))
+            db.execute("INSERT OR REPLACE INTO model_profiles VALUES(?,?,?,?,?,?,?,1)",candidate)
+            return {"id":profile,"verified":True}
+        if not db.execute("UPDATE model_profiles SET verified=1,options=json_patch(json_remove(options,'$.vision','$.bemarkdown','$.readOnly'),?) WHERE id=? AND revision=?", (json.dumps(limits),row["id"],revision)).rowcount:
             raise Conflict("测试期间配置已变更，请重新测试")
     return {"verified":True}

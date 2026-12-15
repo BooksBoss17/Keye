@@ -48,6 +48,84 @@ def fetch(spec, cache):
     return data
 
 
+PLUGIN_HASH = "57b6aecf1f2be745af47ae56e1f88a24550ee64d04971e8c429e25ca36a25760"
+ACP_HASH = "724a2e3858eb7c89be61f83e2f93d746e8174e5a0304f8501f6ba9d815281289"
+
+def install_loop(target):
+    """Complete the scoped ACP runtime with the pinned MIT agent plugins."""
+    setup=Path(__file__).parent
+    plugins=setup/"dsh_plugins"
+    source=(plugins/"manifest.json").read_bytes()
+    if hashlib.sha256(source).hexdigest()!=PLUGIN_HASH:
+        raise ValueError("Unrecognized DSH plugin manifest")
+    libs=target/"node_modules/@deepseek-ai"
+    manifest=target/"PACKAGES.json"
+    inventory=json.loads(manifest.read_bytes())
+    notices=(target/"THIRD_PARTY.txt").read_bytes()
+    for name,digest in json.loads(source).items():
+        data=(plugins/name).read_bytes()
+        if hashlib.sha256(data).hexdigest()!=digest:
+            raise ValueError("DSH module drift: "+name)
+        path=libs/name
+        if path.exists():raise FileExistsError(name)
+        path.parent.mkdir(exist_ok=True,parents=True)
+        path.write_bytes(data)
+        if path.name=="package.json":
+            meta=json.loads(data)
+            inventory["node_modules/"+meta["name"]]=[meta[k] for k in ("name","version","license")]
+            notices+=("\n"+meta["name"]+" "+meta["version"]+"  MIT\n").encode()
+        if path.name=="LICENSE":notices+=data+b"\n"
+    # Keep the ACP SDK, dispatcher, persistence, command and compaction logic upstream.
+    acp=libs/"dsh-acp/lib/index.js"
+    if hashlib.sha256(acp.read_bytes()).hexdigest()!=ACP_HASH:
+        raise ValueError("Unexpected ACP module")
+    content=acp.read_text(encoding="utf8")
+    a="async function composeAgent(agentCtx, options) {"
+    b='if (this.inflight !== void 0) throw invalidParams$1("a prompt is already in flight for this session");'
+    if content.count(a)!=1 or content.count(b)!=1:raise ValueError("ACP integration points changed")
+    content='import {mountKeye,runKeyeCommand,settleKeyeGoal} from "./keye.mjs";\n'+content.replace(a,a+"\n\tawait mountKeye(agentCtx);")
+    content=content.replace(b,b+'\n\t\tif(params.prompt.length===1 && params.prompt[0].type==="text" && params.prompt[0].text==="/compact") return runKeyeCommand(this.ctx,this.agent,"/compact",requestSignal);')
+    point='this.settleAfterQuiescence(inflight);\n\t\t\treturn { stopReason: await completion.promise };'
+    if content.count(point)!=1:raise ValueError("ACP goal handoff changed")
+    content=content.replace(point,'''this.settleAfterQuiescence(inflight);
+            const stopReason=await completion.promise;
+            if(stopReason==="end_turn")await settleKeyeGoal(this.ctx,this.agent,requestSignal);
+            return {stopReason};''')
+    acp.write_bytes(content.encode("utf8"))
+    (acp.parent/"keye.mjs").write_bytes((setup/"keye_acp.mjs").read_bytes())
+    manifest.write_bytes((json.dumps(inventory,ensure_ascii=False,indent=1)+"\n").encode())
+    (target/"THIRD_PARTY.txt").write_bytes(notices+b"\nKeye ACP bindings for scoped skills, questions and manual compaction.\n")
+
+
+def install_imaging(target, cache, packages, write):
+    inventory = json.loads((target / "PACKAGES.json").read_bytes())
+    notices = (target / "THIRD_PARTY.txt").read_bytes()
+    for spec in packages:
+        data = fetch(dict(spec, member="", sha256=spec["archive_sha256"]), cache)
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as package:
+            for name, expected in spec["files"].items():
+                item = package.getmember("package/" + name)
+                if not item.isfile():
+                    raise ValueError("Expected a regular file: " + name)
+                content = package.extractfile(item).read()
+                if digest(content) != expected:
+                    raise ValueError("Imaging component mismatch: " + name)
+                write(spec["path"] + name, content)
+        folder = target / spec["path"]
+        meta = json.loads((folder / "package.json").read_bytes())
+        name = meta["name"]
+        if spec["path"] != "node_modules/" + name + "/":
+            raise ValueError("Unexpected package name")
+        inventory["node_modules/" + name] = [meta[k] for k in ("name", "version", "license")]
+        notices += ("\n" + name + "\n").encode() + next(folder.glob("LICENSE*")).read_bytes()
+        if name == "@img/sharp-win32-x64":
+            notices += b"\n" + (folder / "README.md").read_bytes()
+    if len(inventory) != 239:
+        raise ValueError("Missing Keye runtime packages")
+    (target / "PACKAGES.json").write_bytes((json.dumps(inventory, ensure_ascii=False, indent=1)+"\n").encode())
+    (target / "THIRD_PARTY.txt").write_bytes(notices)
+
+
 def assemble(payload, cache):
     source = Path(__file__).resolve().parent
     manifest = json.loads((source / "native_packages.json").read_bytes())
@@ -78,6 +156,8 @@ def assemble(payload, cache):
         "THIRD_PARTY.txt", "NODE-LICENSE", "node.exe", "node_modules/@deepseek-ai/dsh/lib/bin.js"
     )):
         raise ValueError("Incomplete ACP runtime")
+    install_loop(target)
+    install_imaging(target, cache, manifest["imaging"], write)
 
 
 if __name__ == "__main__":

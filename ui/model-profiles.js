@@ -1,63 +1,174 @@
 "use strict";
+// A single list of wire values backs the slider and its exact-value menu.
+// The empty option means "omit the parameter" and has no position on the scale.
+function effortSlider(menu, label, compact=false) {
+  const root=document.createElement("div");
+  root.className="effort-control";
+  root.innerHTML=`
+    <div class="effort-scale">
+      <div class="effort-track" aria-hidden="true">
+        <div class="effort-fill"></div>
+        <div class="effort-sky"><i></i><i></i></div>
+        <div class="effort-marks"></div>
+      </div>
+      <div class="effort-knob" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 12C9.7 8.8 8 6.8 5.6 6.8a5.2 5.2 0 0 0 0 10.4c4.7 0 8.1-10.4 12.8-10.4a5.2 5.2 0 0 1 0 10.4c-2.4 0-4.1-2-6.4-5.2z"/>
+        </svg>
+      </div>
+      <input type="range" min="0" step="1">
+    </div>
+    <div class="effort-value"><span aria-hidden="true"></span></div>`;
+  const scale=root.querySelector(".effort-scale"), range=scale.querySelector("input");
+  const marks=scale.querySelector(".effort-marks"), value=root.querySelector(".effort-value");
+  range.id=menu.id+"Range";
+  range.setAttribute("aria-label",label);
+  menu.before(root);
+  value.append(menu);
+  menu.setAttribute("aria-label",label+"档位");
+  const percent=(index,count)=>count===1?"50%":100*index/(count-1)+"%";
+  function paint(){
+    const count=marks.childElementCount, index=menu.selectedIndex-1;
+    const title=menu.selectedOptions[0]?.textContent||"模型默认";
+    const full=count>1 && index===count-1;
+    root.classList.toggle("at-limit",full);
+    root.classList.toggle("is-default",index<0);
+    range.value=String(Math.max(0,index));
+    range.setAttribute("aria-valuetext",title);
+    range.title=label+" · "+title;
+    value.firstElementChild.textContent=compact?(title==="模型默认"?"默认":title.split(" · ")[0]):title;
+    menu.title=title+" · 点选档位或恢复模型默认";
+    scale.style.setProperty("--position",percent(Math.max(0,index),count));
+    for(let i=0;i<count;i++)marks.children[i].classList.toggle("lit",i<index);
+  }
+  function refresh(){
+    const count=Math.max(0,menu.options.length-1);
+    root.classList.toggle("no-levels",!count);
+    range.max=String(Math.max(0,count-1));
+    marks.replaceChildren();
+    marks.style.setProperty("--dot",count>16?"2px":count>8?"3px":"4px");
+    marks.style.setProperty("--spacing",60/Math.max(1,count-1)+"%");
+    for(let i=0;i<count;i++){
+      const mark=document.createElement("i");
+      mark.style.left=percent(i,count);
+      marks.append(mark);
+    }
+    paint();
+    sync();
+  }
+  function sync(){
+    range.disabled=menu.disabled||menu.options.length<2;
+  }
+  function choose(index){
+    if(range.disabled || menu.selectedIndex===index+1)return;
+    menu.selectedIndex=index+1;
+    menu.dispatchEvent(new Event("change",{bubbles:true}));
+  }
+  menu.addEventListener("change",paint);
+  range.addEventListener("input",event=>{
+    event.stopPropagation();
+    choose(range.valueAsNumber);
+  });
+  range.addEventListener("change",event=>event.stopPropagation());
+  // A click on the first mark, from "model default", leaves the numeric input at 0.
+  range.addEventListener("click",()=>choose(range.valueAsNumber));
+  range.addEventListener("keydown",e=>{
+    if(!["Home","End","ArrowDown","ArrowLeft","ArrowUp","ArrowRight","PageUp","PageDown"," "].includes(e.key))return;
+    e.stopPropagation();
+    if(e.key===" "||(!menu.value && e.key!=="End")){
+      e.preventDefault();
+      choose(range.valueAsNumber);
+    }else if(range.max==="0" && e.key==="End")choose(0);
+  });
+  return {refresh,sync};
+}
+
 const ModelProfiles = (() => {
   const endpoint = "/api/model-profiles";
-  const presets = new Map([
-    ["deepseek", {name:"DeepSeek",engine:"native", endpoint:"https://api.deepseek.com", model:"deepseek-flash"}],
-    ["qwen", {name:"阿里云百炼（北京）", endpoint:"https://dashscope.aliyuncs.com/compatible-mode/v1", model:"qwen3-vl-plus"}],
-    ["openai", {name:"OpenAI", endpoint:"https://api.openai.com/v1", model:"gpt-4.1-mini"}],
-    ["gemini", {name:"Google Gemini", endpoint:"https://generativelanguage.googleapis.com/v1beta/openai", model:"gemini-3.8-flash"}],
-  ]);
   const list = () => api(endpoint);
   function option(parent, label, value) { parent.append(new Option(label,value)); }
   function readyPicker(select, rows, previous) {
     select.replaceChildren();
     const available = rows.filter(r=>r.verified);
     if (!available.length) option(select,"请先配置 API 并测试模型","");
-    for (const r of available) option(select,(r.engine==="native"?(r.readOnly?"内置 Agent · 只读 · ":"内置 Agent · "):"")+r.name+" · "+r.model,r.id);
+    for (const r of available) option(select,(r.engine==="native"?"内置 Agent · ":"")+r.name+" · "+r.model,r.id);
     if (available.some(r=>r.id===previous)) select.value=previous;
     return () => available.find(r=>r.id===select.value);
   }
   async function manage() {
+    const presets=new Map();
     const dialog=document.createElement("dialog");
     dialog.className="model-manager";dialog.setAttribute("aria-label","配置 API");
     dialog.innerHTML=`<header><h2>配置 API</h2><button type="button" aria-label="关闭 API 配置">×</button></header>
-      <section><label>选择配置或服务商预设<select name="profile"></select></label>
-      <form><label>显示名称<input name="name" required maxlength="256" placeholder="如：本地视觉模型"></label>
-      <label>API 地址<input name="endpoint" required type="url" placeholder="http://127.0.0.1:8081/v1"></label>
-      <label>API 密钥（可选）<input name="key" type="password" autocomplete="off"></label>
-      <label class="model-clear" hidden><input name="clear" type="checkbox">清除已保存的密钥</label>
-      <div class="model-heading"><label for="profileModelId">模型 ID</label><button type="button" data-op="discover">获取可用模型</button></div>
-      <input name="model" id="profileModelId" required maxlength="256" placeholder="填写服务端模型 ID">
-      <select name="catalog" aria-label="可用模型" hidden></select>
-      <label>处理方式<select name="engine">
-        <option value="native">可页内置 Agent</option><option value="direct">直接编辑</option>
-      </select></label>
-      <div class="native-options">
-        <label class="model-clear"><input name="readOnly" type="checkbox">只读问答，不修改文稿</label>
-        <label class="model-clear"><input name="vision" type="checkbox">允许发送图片，连接时测试识图</label>
-        <p class="model-note">内置 Agent 按需读页、检查草稿，完成后一次提交。每条消息可能多次调用所选 API，发送所需文稿内容与最近问答。无需安装外部客户端。</p>
-      </div>
-      <p class="model-note direct-note">直接生成修改，适合支持图片的 Chat Completions 模型。</p>
-      <div class="effort-box">
-        <div class="model-heading"><label for="profileEffort">默认思考强度</label>
-          <button type="button" data-op="levels" aria-expanded="false" aria-controls="editLevels" hidden>管理档位</button>
-        </div>
-        <select id="profileEffort" name="effort"></select>
-        <p class="model-note" id="effortInfo"></p>
-        <div id="editLevels" hidden>
-          <div class="effort-tags"></div>
-          <div class="effort-add"><input name="level" maxlength="48" aria-label="自定义档位值" placeholder="输入参数值，如 ultra">
-            <button type="button" data-op="add">添加</button><button type="button" data-op="reset">恢复预设</button></div>
-          <div role="alert" class="effort-alert"></div>
-        </div>
-      </div>
-      <details><summary>调用参数</summary>
-      <label>最大输出 token 数<input name="output" type="number" min="1" max="2000000" step="1" placeholder="使用模型默认值"></label>
-      <label>临时服务错误<select name="retry"><option value="yes">重试一次</option><option value="no">直接返回错误</option></select></label>
-      </details><footer><button type="button" data-op="delete">删除配置</button><span></span>
-      <button type="submit">保存配置</button><button type="button" data-op="test">测试识图</button></footer></form>
-      <p role="status" aria-live="polite"></p></section>`;
-    const form=dialog.querySelector("form"), fields=form.elements, select=dialog.querySelector('[name="profile"]');
+      <section>
+        <div class="profile-list" aria-label="已保存的模型"></div>
+        <button class="add-profile" type="button" data-op="new">＋ 添加模型</button>
+        <form hidden autocomplete="off">
+          <div class="profile-body">
+            <div class="profile-tabs" role="group" aria-label="配置方式">
+              <button type="button" data-op="preset" aria-pressed="true">模型提供商</button>
+              <button type="button" data-op="custom" aria-pressed="false">自定义模型 API</button>
+            </div>
+            <p class="model-note" id="routeHint"></p>
+            <div class="provider-fields">
+              <label>提供商<select name="provider"></select></label>
+              <label>显示名称<input name="name" required maxlength="256" placeholder="例如，本地模型"></label>
+            </div>
+            <label>API 地址<input name="endpoint" required type="url" placeholder="https://example.com/v1" spellcheck="false"></label>
+            <div class="model-heading"><label for="modelApiKey">API 密钥</label>
+              <button type="button" data-op="replace" class="text-op" hidden>更换密钥</button></div>
+            <div class="profile-secret">
+              <input id="modelApiKey" name="key" type="password" autocomplete="new-password" spellcheck="false">
+              <button type="button" data-op="reveal" aria-pressed="false">显示</button>
+            </div>
+            <label class="model-clear" hidden><input name="clear" type="checkbox">清除已保存的密钥</label>
+            <div class="model-section">
+              <div class="model-heading"><button type="button" data-op="model" class="fold" aria-controls="modelFields" aria-expanded="false">模型</button>
+                <span id="selectedModel"></span><button type="button" data-op="discover">获取可用模型</button></div>
+              <div id="modelFields" hidden>
+                <label>模型 ID<input name="model" id="profileModelId" required maxlength="256" placeholder="填写服务端模型 ID" spellcheck="false"></label>
+                <select name="catalog" aria-label="可用模型" hidden></select>
+                <label>处理方式<select name="engine">
+                  <option value="native">可页内置 Agent</option><option value="direct">直接编辑</option>
+                </select></label>
+                <div class="effort-box">
+                  <div class="model-heading"><label for="profileEffort">默认思考强度</label>
+                    <button type="button" data-op="levels" aria-expanded="false" aria-controls="editLevels" hidden>管理档位</button>
+                  </div>
+                  <select id="profileEffort" name="effort"></select>
+                  <p class="model-note" id="effortInfo"></p>
+                  <div id="editLevels" hidden>
+                    <h3 id="effortTagsTitle">已添加的思考强度档位</h3>
+                    <div class="effort-tags" role="group" aria-labelledby="effortTagsTitle"></div>
+                    <div class="effort-add"><input name="level" maxlength="48" aria-label="自定义档位值" placeholder="输入参数值，如 ultra">
+                      <button type="button" data-op="add">添加</button><button type="button" data-op="reset">恢复预设</button></div>
+                    <div role="alert" class="effort-alert"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="model-section">
+              <div class="model-heading"><button type="button" data-op="advanced" class="fold" aria-expanded="false" aria-controls="advancedFields">高级设置</button>
+                <span id="outputSummary"></span></div>
+              <div id="advancedFields" hidden>
+                <div class="provider-fields">
+                  <label>每轮最大输出（tokens）<input name="output" type="number" min="1" step="1"></label>
+                  <label>临时服务错误<select name="retry"></select></label>
+                </div>
+                <p id="outputHint" class="model-note"></p>
+                <label class="model-clear"><input name="recover" type="checkbox" checked>遇到截断或工具参数不完整时，每批重试一次，每条消息最多三次</label>
+                <button type="button" class="text-op" data-op="defaults">恢复调用默认值</button>
+              </div>
+            </div>
+            <p class="model-note" id="methodHint"></p>
+          </div>
+          <footer><button type="button" data-op="cancel">取消</button><span></span>
+            <button type="button" data-op="save">保存</button><button type="submit" data-op="test">保存并测试</button>
+          </footer>
+        </form>
+        <p role="status" aria-live="polite"></p>
+      </section>`;
+    const form=dialog.querySelector("form"), fields=form.elements;
     const get=name=>fields.namedItem(name), op=name=>dialog.querySelector('[data-op="'+name+'"]');
     const status=dialog.querySelector('[role="status"]');
     const levels=dialog.querySelector("#editLevels"), notice=dialog.querySelector(".effort-alert");
@@ -95,16 +206,24 @@ const ModelProfiles = (() => {
       }
       controls();
     }
+    function selectedLimits(){
+      const catalog=get("catalog"),address=get("endpoint").value.trim(),model=get("model").value.trim();
+      const entry=catalog.dataset.endpoint===address&&Array.from(catalog.options).find(o=>o.value===model&&model);
+      if(entry)return {catalogWindow:Number(entry.dataset.window)||null,catalogOutput:Number(entry.dataset.output)||null};
+      if(current?.endpoint===address&&current.model===model)
+        return {catalogWindow:current.catalogWindow,catalogOutput:current.catalogOutput};
+      return {};
+    }
     function rules(wanted=get("effort").value){
       const address=get("endpoint").value.trim(), model=get("model").value.trim(),engine=get("engine").value;
-      const signature=JSON.stringify([address,model,engine]);
+      const limits=selectedLimits(),signature=JSON.stringify([address,model,engine,customRoute,limits]);
       if(activeRule===signature)return;
       activeRule=signature;
       const serial=++stamp;
       policy=null;
       notice.textContent="";
       controls();
-      loading=api(endpoint,{action:"efforts",endpoint:address,model,engine}).then(result=>{
+      loading=api(endpoint,{action:"efforts",endpoint:address,model,engine,customProvider:customRoute,...limits}).then(result=>{
         if(serial!==stamp||!dialog.open)return;
         policy=result;
         if(result.custom && !custom)custom=result.presets.slice();
@@ -136,101 +255,261 @@ const ModelProfiles = (() => {
       custom=policy.presets.slice();notice.textContent="";get("level").value="";
       display(get("effort").value);update();
     };
-    let rows=[], current=null, busy=true, dirty=false;
+let rows=[], current=null, busy=true, dirty=false, customRoute=false;
     const native=()=>get("engine").value==="native";
-    function mode(){
-      dialog.querySelector(".native-options").hidden=!native();
-      dialog.querySelector(".direct-note").hidden=native();
-      op("test").textContent=native()?"测试连接":"测试识图";
-      rules();
+    const saved=dialog.querySelector(".profile-list");
+    const scroll=dialog.querySelector("section"),fieldsPane=form.querySelector(".profile-body");
+    const byId=id=>dialog.querySelector("#"+id);
+    const routeFor=r=>r.effortLevels?"":[...presets].find(([,p])=>p.endpoint===r.endpoint)?.[0]||"";
+    function inform(message,error=false){
+      status.textContent=message;
+      status.classList.toggle("is-error",error);
+      if(error)status.scrollIntoView({block:"nearest"});
+    }
+    function fold(name,open){
+      const trigger=op(name);
+      byId(trigger.getAttribute("aria-controls")).hidden=!open;
+      trigger.setAttribute("aria-expanded",String(open));
+    }
+    for(const name of ["model","advanced"]){
+      op(name).onclick=()=>fold(name,op(name).getAttribute("aria-expanded")!=="true");
+    }
+    function renderList(){
+      saved.replaceChildren();
+      for(const row of rows){
+        const card=document.createElement("div");
+        card.className="saved-profile";
+        card.dataset.valid=String(row.verified);
+        card.innerHTML='<div class="profile-id"><div><strong></strong><small>自定义</small><span></span></div><div class="model-note"></div></div>'+
+          '<div class="profile-actions"><button type="button" data-action="verify">测试</button><button type="button" data-action="edit">编辑</button><button type="button" class="remove-profile" data-action="remove">删除</button></div>';
+        card.querySelector("strong").textContent=row.name;
+        card.querySelector("small").hidden=!!routeFor(row);
+        card.querySelector(".profile-id span").textContent=row.verified?"已验证":"待测试";
+        const info=card.querySelector(".model-note");
+        info.textContent=row.model+" · "+(row.engine==="native"?"内置 Agent":"直接编辑");
+        info.title=info.textContent;
+        const action=name=>card.querySelector('[data-action="'+name+'"]');
+        action("edit").onclick=()=>openEditor(row);
+        action("verify").onclick=()=>run("test",row);
+        action("verify").title="发送测试图并验证当前配置，会调用模型";
+        action("remove").onclick=()=>run("delete",row);
+        saved.append(card);
+      }
+      saved.hidden=!rows.length||!form.hidden;
+      op("new").hidden=!form.hidden;
+    }
+    function describe(){
+      const cap=policy?.defaultOutput,raw=get("output").value;
+      const amount=raw?Number(raw):null;
+      get("output").max=String(policy?.maxOutput||2000000);
+      get("output").placeholder=cap?"自适应":"自动 · 由服务商决定";
+      byId("outputSummary").textContent=raw?"每轮最多 "+amount.toLocaleString("en-US")+" tokens":
+        (cap?"自适应":"由服务商决定");
+      const windowSize=policy?.contextWindow;
+      byId("outputHint").textContent=(windowSize?"上下文窗口 "+windowSize.toLocaleString("en-US")+" tokens，输入和输出共用。":"")+
+        (cap?"留空时自动使用当前模型的输出上限，思考和正文共用。":"未获取到输出上限。留空时由服务商决定。")+
+        (native()?"大任务分批暂存，全部完成后再写入文稿。":"");
+      get("recover").parentElement.hidden=!native();
+      byId("methodHint").textContent=(native()?"内置 Agent 需支持识图和工具调用。":"直接编辑需支持识图。")+"测试会发送色卡，使用时按需发送文稿与附件图文，可能产生费用。";
+      byId("selectedModel").textContent=get("model").value.trim()||"请填写模型 ID";
+      byId("selectedModel").title=byId("selectedModel").textContent;
+      op("test").textContent=current&&!dirty?"测试连接":"保存并测试";
+      if(raw&&cap&&amount>cap){
+        byId("outputSummary").textContent="已超出模型上限 "+cap.toLocaleString("en-US")+"，清空可恢复自适应";
+      }
     }
     function controls(){
-      for(const el of fields) el.disabled=busy;
-      select.disabled=busy;
-      get("effort").disabled=busy||!policy||(!policy.custom&&!policy.levels.length);
-      for(const button of dialog.querySelectorAll(".effort-box button"))button.disabled=busy||!policy;
-      form.querySelector('[type=submit]').disabled=busy||!policy;
-      op("test").disabled=busy||!policy||!current||dirty;op("delete").disabled=busy||!current;
+      for(const el of fields)el.disabled=busy;
+      for(const el of saved.querySelectorAll("button"))el.disabled=busy;
+      op("new").disabled=busy;
+      get("effort").disabled=busy||!policy||get("effort").options.length<2;
+      for(const button of levels.querySelectorAll("button"))button.disabled=busy||!policy;
+      op("levels").disabled=busy||!policy;
+      op("test").disabled=busy||!policy;
+      op("save").disabled=busy||!policy||!!(current&&!dirty);
+      get("key").disabled=busy||get("clear").checked;
+      op("reveal").disabled=busy||get("key").readOnly||get("clear").checked;
+      dialog.querySelector("header button").disabled=busy;
+      if(!form.hidden)describe();
     }
-    function populate(id){
-      current=rows.find(r=>r.id===id);
-      const preset=presets.get(id), values=current||preset;
-      select.value=values?id:"";
+    for(let i=0;i<=5;i++)option(get("retry"),i?"最多重试 "+i+" 次":"不重试",String(i));
+    function reveal(visible){
+      get("key").type=visible?"text":"password";
+      op("reveal").textContent=visible?"隐藏":"显示";
+      op("reveal").setAttribute("aria-pressed",String(visible));
+    }
+    function wipeKey(){
+      reveal(false);get("key").value="";get("clear").checked=false;
+    }
+    function route(customMode){
+      customRoute=customMode;
+      op("custom").setAttribute("aria-pressed",String(customMode));
+      op("preset").setAttribute("aria-pressed",String(!customMode));
+      get("endpoint").parentElement.hidden=!customMode;
+      get("provider").parentElement.hidden=customMode;
+      get("name").parentElement.parentElement.classList.toggle("single-field",customMode);
+      const preset=presets.get(get("provider").value);
+      byId("routeHint").textContent=customMode?"使用兼容 OpenAI Chat Completions 的接口。本机服务可不填密钥。":
+        "请求发送至 "+new URL(preset.endpoint).hostname+"。请使用该平台的 API 密钥。";
+      byId("routeHint").title=customMode?"":preset.endpoint;
+    }
+    function fill(row,presetId){
+      const preset=presets.get(presetId),values=row||preset;
+      current=row||null;
+      wipeKey();
+      get("provider").value=presetId||"deepseek";
+      route(!preset);
       for(const field of ["name","endpoint","model","output"])get(field).value=values?.[field]??"";
-      get("retry").value=current?.retry===false?"no":"yes";
-      get("engine").value=values?.engine || (current || preset?"direct":"native");
-      get("readOnly").checked=!!current?.readOnly;
-      get("vision").checked=current?.vision!==false;
-      custom=current?.effortLevels?.slice()||null;activeRule="";get("level").value="";
-      expand(false);rules(values?.effort??(id==="deepseek"?"none":""));
-      mode();
-      get("key").value="";get("key").placeholder=current?.hasKey?"已保存，留空可沿用":"本地服务可留空";
-      get("clear").checked=false;get("clear").parentElement.hidden=!current?.hasKey;
+      get("retry").value=String(row?.retries??(row?(row.retry===false?0:1):5));
+      get("recover").checked=row?.recover!==false;
+      get("engine").value=values?.engine||(row?"direct":"native");
+      get("key").readOnly=!!row?.hasKey;
+      get("key").placeholder=row?.hasKey?"密钥已保存":"输入 API 密钥";
+      get("clear").parentElement.hidden=op("replace").hidden=!row?.hasKey;
       get("catalog").hidden=true;get("catalog").replaceChildren();
+      custom=row?.effortLevels?.slice()||null;activeRule="";get("level").value="";
+      expand(false);fold("model",!preset);fold("advanced",false);
       dirty=false;
-      if(current)status.textContent=current.verified?"已通过验证，可在幻灯片中使用。":"请点击「"+op("test").textContent+"」验证此模型。";
-      else status.textContent=preset?"已填入服务商地址和模型 ID。填写密钥后请保存并测试。":"可选择服务商预设，也可填写自定义接口。";
+      rules(values?.effort??(presetId==="deepseek"?"high":""));
       controls();
+      inform("");
     }
-    async function reload(id){
-      rows=await list();select.replaceChildren();
-      if(rows.length){
-        const saved=document.createElement("optgroup");saved.label="已保存的配置";
-        for(const r of rows)option(saved,r.name+" · "+r.model+(r.verified?"（已通过）":"（待测试）"),r.id);
-        select.append(saved);
+    function openEditor(row=null){
+      form.hidden=false;
+      renderList();
+      fill(row,row?routeFor(row):"deepseek");
+      fieldsPane.scrollTop=0;
+    }
+    function closeEditor(){
+      ++stamp;activeRule="";policy=null;current=null;dirty=false;
+      wipeKey();form.hidden=true;
+      renderList();controls();scroll.scrollTop=0;
+    }
+    function update(){
+      dirty=true;inform("");
+      rules();controls();
+    }
+    function switchRoute(useCustom){
+      if(customRoute===useCustom)return;
+      if(!current){fill(null,useCustom?"":"deepseek");return;}
+      route(useCustom);
+      if(!useCustom)selectProvider();
+      else update();
+    }
+    function selectProvider(){
+      const id=get("provider").value,preset=presets.get(id);
+      if(!current){fill(null,id);return;}
+      route(false);
+      const same=current.endpoint===preset.endpoint;
+      wipeKey();get("key").readOnly=same&&current.hasKey;
+      get("key").placeholder=get("key").readOnly?"密钥已保存":"请为新的提供商填写密钥";
+      op("replace").hidden=!get("key").readOnly;
+      for(const key of ["endpoint","model","name"])get(key).value=preset[key];
+      get("catalog").hidden=true;get("catalog").replaceChildren();
+      custom=null;activeRule="";rules(id==="deepseek"?"high":"");update();
+    }
+    op("preset").onclick=()=>switchRoute(false);
+    op("custom").onclick=()=>switchRoute(true);
+    op("replace").onclick=()=>{
+      get("key").readOnly=false;get("key").placeholder="留空沿用已保存的密钥";
+      get("clear").checked=false;op("replace").hidden=true;controls();get("key").focus();
+    };
+    op("reveal").onclick=()=>reveal(get("key").type==="password");
+    get("clear").onchange=()=>{get("key").value="";reveal(false);controls();};
+    get("provider").onchange=selectProvider;
+    get("key").oninput=()=>{get("key").dataset.address=get("endpoint").value.trim();};
+    get("endpoint").oninput=()=>{
+      get("catalog").hidden=true;get("catalog").replaceChildren();
+      if(get("key").value&&get("key").dataset.address)wipeKey();
+      if(current?.hasKey && get("key").readOnly && current.endpoint!==get("endpoint").value.trim()){
+        get("key").readOnly=false;op("replace").hidden=true;get("key").placeholder="更换地址后请重新填入密钥";
       }
-      const group=document.createElement("optgroup");group.label="从服务商预设新建";
-      for(const [value,preset] of presets)option(group,preset.name,value);
-      select.append(group);option(select,"＋ 自定义配置","");
-      populate(id===undefined?rows[0]?.id:id);
-    }
-    function update(){dirty=true;mode();status.textContent="保存后请重新验证模型。";controls();}
-    form.oninput=e=>{if(e.target!==get("level"))update();};
-    form.onchange=e=>{if(e.target!==get("level"))update();};
-    get("catalog").onchange=()=>{get("model").value=get("catalog").value;update();};
-    select.onchange=()=>populate(select.value);
-    async function run(action){
+    };
+    op("defaults").onclick=()=>{
+      get("output").value="";get("retry").value=String(policy?.defaultRetries??5);
+      get("recover").checked=true;update();
+    };
+    op("new").onclick=()=>openEditor();
+    op("cancel").onclick=()=>{if(!rows.length)dialog.close();else{closeEditor();inform("");}};
+    form.oninput=e=>{if(e.target!==get("level")&&e.target!==get("provider"))update();};
+    form.onchange=e=>{if(e.target!==get("level")&&e.target!==get("provider"))update();};
+    get("catalog").onchange=()=>{if(get("catalog").value){get("model").value=get("catalog").value;update();}};
+    async function run(action,row=current){
       if(busy)return;
-      if(action==="save"&&!form.reportValidity())return;
-      if(action==="save"||action==="test"){
+      const saving=action==="save"||action==="save_test";
+      if(saving){
         rules();await loading;
         if(!policy||busy)return;
-        if(action==="save"&&policy.custom&&get("level").value.trim()){
-          notice.textContent="请先添加或清空输入的档位。";expand(true);return;
+        if(!get("model").value.trim())fold("model",true);
+        if(!get("output").validity.valid)fold("advanced",true);
+        if(!form.reportValidity())return;
+        if(policy.custom&&get("level").value.trim()){
+          fold("model",true);expand(true);notice.textContent="请先添加或清空输入的档位。";return;
         }
       }
       if(action==="discover"&&!get("endpoint").reportValidity())return;
-      if(action==="delete"&&!confirm("删除模型配置「"+current.name+"」？"))return;
-      const identity=current?{id:current.id,revision:current.revision}:{};
+      if(action==="delete"&&!confirm("删除模型配置「"+row.name+"」？已保存的密钥也会移除。"))return;
+      const identity=row?{id:row.id,revision:row.revision}:{};
       const data={action,...identity};
-      if(action==="save"||action==="discover"){
+      if(saving||action==="discover"){
         data.endpoint=get("endpoint").value;
-        if(get("key").value||get("clear").checked)data.key=get("key").value;
+        if(get("key").value||get("clear").checked)data.key=get("clear").checked?"":get("key").value;
       }
-      if(action==="save")Object.assign(data,{engine:get("engine").value,vision:get("vision").checked,readOnly:get("readOnly").checked,name:get("name").value,model:get("model").value,
-        effort:get("effort").value,...(policy.custom?{effortLevels:custom}:{}),output:get("output").value?get("output").valueAsNumber:null,retry:get("retry").value==="yes"});
-      busy=true;controls();status.textContent=action==="test"?(native()?(get("vision").checked?"正在验证工具调用和识图能力…":"正在验证工具调用…"):"正在发送测试图并核对识别结果…"):"正在处理…";
+      if(saving)Object.assign(data,selectedLimits());
+      if(saving)Object.assign(data,{engine:get("engine").value,name:get("name").value,model:get("model").value,
+        effort:get("effort").value,...(policy.custom?{effortLevels:custom}:{}),output:get("output").value?get("output").valueAsNumber:null,
+        retries:Number(get("retry").value),recover:get("recover").checked});
+      busy=true;controls();
+      inform(action==="discover"?"正在获取可用模型…":action==="test"||action==="save_test"?"正在测试模型，请稍候…":"正在处理…");
       try{
         const result=await api(endpoint,data);
         if(action==="discover"){
           const catalog=get("catalog");catalog.replaceChildren();option(catalog,"选择可用模型","");
-          for(const name of result.models)option(catalog,name,name);
-          catalog.hidden=!result.models.length;status.textContent=result.models.length?"已获取模型目录。":"目录为空，可手动填写模型 ID。";
+          catalog.dataset.endpoint=data.endpoint.trim();
+          for(const name of result.models){
+            option(catalog,name,name);
+            const size=result.windows?.[name];
+            if(Number.isSafeInteger(size)&&size>0)catalog.lastElementChild.dataset.window=String(size);
+            const output=result.outputs?.[name];
+            if(Number.isSafeInteger(output)&&output>0)catalog.lastElementChild.dataset.output=String(output);
+          }
+          const selected=selectedLimits();
+          if(current&&(selected.catalogOutput||null)!==(current.catalogOutput||null))dirty=true;
+          rules();
+          catalog.hidden=!result.models.length;fold("model",true);
+          inform(result.models.length?"请选择模型或填写模型 ID。":"目录为空，请手动填写模型 ID。");
+          (catalog.hidden?get("model"):catalog).scrollIntoView({block:"nearest"});
         }else{
-          await reload(action==="delete"?"":result.id||identity.id);
+          rows=await list();closeEditor();
+          inform(action==="delete"?"已删除配置。":action==="save"?"已保存。点击「测试」验证后即可连接。":"已通过验证，可在幻灯片中使用。");
         }
       }catch(error){
-        if(action==="test"||error.status===409)await reload(identity.id).catch(()=>{});
-        status.textContent=error.message;
+        if(action==="test"||error.status===409){
+          try{rows=await list();closeEditor();}catch{}
+        }
+        if(action==="discover")fold("model",true);
+        inform(error.message,true);
       }finally{busy=false;controls();}
     }
-    form.onsubmit=e=>{e.preventDefault();run("save");};
-    for(const name of ["test","discover","delete"])op(name).onclick=()=>run(name);
+    form.noValidate=true;
+    form.onsubmit=e=>{e.preventDefault();run(current&&!dirty?"test":"save_test");};
+    op("save").onclick=()=>run("save");
+    op("discover").onclick=()=>run("discover");
+    dialog.oncancel=e=>{if(busy)e.preventDefault();};
     dialog.querySelector("header button").onclick=()=>dialog.close();
     document.body.append(dialog);dialog.showModal();
-    const closed=new Promise(resolve=>dialog.addEventListener("close",()=>{dialog.remove();resolve();},{once:true}));
+    const closed=new Promise(resolve=>dialog.addEventListener("close",()=>{wipeKey();dialog.remove();resolve();},{once:true}));
     controls();
-    try{await reload();}catch(error){status.textContent=error.message;}
+    try{
+      const [profiles,providers]=await Promise.all([list(),api(endpoint,{action:"providers"})]);
+      for(const item of providers){
+        presets.set(item.id,item);
+        option(get("provider"),item.name,item.id);
+      }
+      rows=profiles;
+      if(rows.length)closeEditor();else openEditor();
+    }
+    catch(error){inform(error.message,true);}
     finally{busy=false;controls();}
     return closed;
   }

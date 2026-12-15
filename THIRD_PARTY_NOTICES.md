@@ -1,8 +1,12 @@
 # 第三方组件与素材
 
-可页内置 Agent 以 DeepSeek Harness 核心及其部分插件为原型。桌面构建包含 Node.js 24.22.3、DeepSeek Harness 0.3.0-rc.1 的 ACP 组件和运行依赖。可查阅 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 和 [Node.js](https://nodejs.org/)。
+可页内置 Agent 使用 DeepSeek Harness 核心及其部分插件。具体组件与许可见下方清单。
 
-源码树中的 `desktop/setup/dsh-acp-runtime.zip` 收录运行所需的文本文件。包内 `PACKAGES.json`、`THIRD_PARTY.txt` 和 `NODE-LICENSE` 分别保存包版本、上游声明和 Node.js 许可。安装后可在 `native` 目录查阅。Windows 可执行文件及两个原生扩展由构建器按 `native_packages.json` 中的来源和 SHA-256 获取并验证。
+The Keye ACP adapter adds scoped plugins, questions, goal completion and manual compaction to the upstream ACP entry point. Additional DeepSeek Harness modules (tool-todo, tool-ask-user, tool-goal, time-context and tool-skill) are version 0.3.0-rc.2, copyright 2026 DeepSeek, MIT. Each package includes its license. The image pipeline includes Sharp 0.35.5, @img/colour, detect-libc and the Windows x64 Sharp library. The latter includes dynamically linked libvips. Refer to native/THIRD_PARTY.txt and native/node_modules/@img/sharp-win32-x64/README.md for the component licenses and sources.
+
+Desktop 1.25.3 includes a scoped DeepSeek Harness 0.3.0-rc.1 runtime with Node.js 24.22.3. See native/PACKAGES.json for exact package versions, native/THIRD_PARTY.txt for the bundled copyright, license and notice texts, and native/NODE-LICENSE for the Node.js distribution. Upstream projects include https://github.com/deepseek-ai/deepseek-harness and https://nodejs.org/.
+
+源码树中的 `desktop/setup/dsh-acp-runtime.zip` 收录运行所需的文本文件。包内 `PACKAGES.json`、`THIRD_PARTY.txt` 和 `NODE-LICENSE` 分别保存包版本、上游声明和 Node.js 许可。安装后可在 `native` 目录查阅。Windows 平台文件、Sharp 及其运行依赖由构建器按 `native_packages.json` 中的来源和 SHA-256 获取并验证。
 
 可页组件资源使用 Three.js 0.160.0（含 OrbitControls 和 GLTFLoader）、Apache ECharts 6.0.0、D3.js 7.9.0、Matter.js 0.20.0。资源解压使用 fflate 0.8.2。参见资源目录内的 `THIRD_PARTY_NOTICES.txt`。脚本按离线单文件要求打包、压缩、适配全局对象或提取所需解压函数，相应许可文本随各自的脚本保留。原始来源、版本与完整性信息见构建目录内的锁文件。
 
@@ -22,6 +26,10 @@ WPS 演示、Chrome、Edge 和 Agent 客户端由使用者安装。其使用及�
 中文备用字库采用 Noto Sans SC 和 Noto Serif SC。字体文件和对应的 SIL Open Font License 随软件置于 `app/ui/fonts`。导出文件内嵌字库时一并携带许可。[字体来源](https://github.com/google/fonts/tree/main/ofl)
 
 Windows 安装包按构建清单校验并分发 mathtypejx 的 MTEF 读取模块、olefile 和 lxml。各库随附的许可证位于应用目录内对应模块及发行元数据目录。[MTEF 读取器](https://github.com/a917470154/mathtypejx/tree/7d90e7274c85cf56ac28d4d15e593044693d7e70) · [olefile](https://pypi.org/project/olefile/) · [lxml](https://pypi.org/project/lxml/)
+
+## 本地附件读取
+
+Windows x64 构建按 desktop/setup/attachment_packages.json 中的来源和 SHA-256 固定 PDFium、[pypdfium2 5.15.2](https://pypi.org/project/pypdfium2/5.15.2/) 和 [Pillow 13.0.0](https://pypi.org/project/pillow/13.0.0/) 的 wheel。pypdfium2 的许可证与 PDFium 及随附依赖的声明位于 app/pypdfium2-5.15.2.dist-info/licenses/，Pillow 的许可位于 app/pillow-13.0.0.dist-info/licenses/LICENSE。PDFium 在本机提取原文和渲染页面，Pillow 处理上传图片和文档内嵌图片。
 
 ## 文稿内嵌字体
 

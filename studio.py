@@ -824,6 +824,16 @@ class HTTP(BaseHTTPRequestHandler):
                 record_open_source(store, key, args["name"], self.headers.get("X-Studio-Source"))
                 self.send(201, {"id": key})
                 return
+            if path == "/api/agent/answer":
+                with self.server.worker_lock:
+                    loop=getattr(self.server,"worker_loop",None)
+                    check(loop is not None and bool(self.server.worker_model)
+                          and self.server.worker_deck==args.get("deck")
+                          and self.server.worker is not None and self.server.worker.is_alive(),
+                          "会话已变更，请查看当前对话。")
+                    loop.answer(args)
+                self.send(200,{"ok":True})
+                return
             if path == "/api/agent":
                 with self.server.worker_lock:
                     if not args.get("enabled"):
@@ -845,9 +855,17 @@ class HTTP(BaseHTTPRequestHandler):
                             check(not self.server.worker.is_alive(),"当前反馈仍在处理中，请等待完成后再连接")
                         self.server.worker_deck = args["id"]
                         self.server.worker_profile = identity
-                        self.server.worker_effort = dict(model_profiles.reasoning.picker(config),revision=identity["revision"])
+                        self.server.worker_effort = dict(model_profiles.reasoning.picker(config),revision=identity["revision"],
+                                                         engine=config.get("engine","direct"),contextUsage=None)
+                        # A new snapshot per connection also isolates late or cancelled workers.
+                        config["_usage_target"]=self.server.worker_effort
+                        self.server.worker_loop=None
+                        if config.get("engine")=="native":
+                            from native_loop import Interaction
+                            self.server.worker_loop=Interaction(self.server.worker_effort)
+                            config["_loop"]=self.server.worker_loop
                         self.server.worker_stop = threading.Event()
-                        self.server.worker_model = (("内置 Agent · 只读 · " if config.get("readOnly") else "内置 Agent · ") if config.get("engine")=="native" else "")+config["model"]
+                        self.server.worker_model = ("内置 Agent · " if config.get("engine")=="native" else "")+config["model"]
                         self.server.worker = threading.Thread(
                             target=watch,
                             args=(

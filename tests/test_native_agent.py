@@ -88,6 +88,135 @@ class GatewayChecks(unittest.TestCase):
         self.draft=Draft(deck(),dict(slide="p1",selection=[]))
         self.turn=gateway.Turn(dict(endpoint='http://127.0.0.1:1',key='sample',model='fixture'),self.draft,{},[],[],lambda:None,lambda *a:None)
         self.body=model_request(self.turn)
+    def test_output_default_and_manual_limit(self):
+        payload=lambda **opts:gateway.payload_for({**self.turn.config,**opts},[],[])
+        self.assertNotIn("max_tokens",payload())
+        self.assertEqual(payload(output=14000)["max_tokens"],14000)
+        self.assertEqual(payload(output=60000)["max_tokens"],60000)
+        official=dict(endpoint="https://api.deepseek.com/v1",model="deepseek-flash")
+        self.assertEqual(payload(**official)["max_tokens"],393216)
+        self.assertEqual(payload(**official,output=32000)["max_tokens"],32000)
+        self.assertNotIn("max_tokens",payload(model=official["model"]))
+        for engine in ["native","direct"]:
+            spec=model_profiles.reasoning.options(**official,engine=engine)
+            self.assertEqual((spec["contextWindow"],spec["defaultOutput"]),(1048576,393216))
+
+    def test_cumulative_usage_does_not_shrink_window(self):
+        self.turn.usage=1200000
+        with patch.object(gateway,"request",return_value=model_reply("好")):
+            self.assertEqual(self.turn.model(self.body),([],"好"))
+
+    def test_recover_invalid_tool_json_without_partial_effects(self):
+        broken=call("edit_draft")
+        broken["function"]["arguments"]='{"edits": ['
+        with patch.object(gateway,"request",side_effect=[model_reply(tools=[broken]),model_reply("已恢复")]):
+            self.assertEqual(self.turn.model(self.body),([],"已恢复"))
+        self.assertFalse(self.turn.pending or self.draft.edits)
+        self.assertEqual(self.turn.recoveries,1)
+
+    def test_deepseek_tool_round_keeps_required_reasoning_field(self):
+        for host,effort,content,expected in [
+                ("https://api.deepseek.com","max",None,""),
+                ("https://api.deepseek.com","high","fixture","fixture"),
+                ("https://api.deepseek.com","none",None,None),
+                ("http://127.0.0.1","max",None,None)]:
+            self.setUp()
+            self.turn.config.update(endpoint=host,model="deepseek-flash",effort=effort)
+            result=model_reply(tools=[call("read_slide")])
+            if content:result["choices"][0]["message"]["reasoning_content"]=content
+            with patch.object(gateway,"request",return_value=result):
+                self.turn.model(self.body)
+            self.assertEqual(self.turn.messages[-1].get("reasoning_content"),expected)
+
+    def test_gateway_failure_during_wait_wins_over_acp(self):
+        driver=na.Driver.__new__(na.Driver)
+        driver.turn=self.turn
+        driver.counter=0
+        driver.deadline=na.time.monotonic()+30
+        driver.send=lambda _:None
+        class Failure:
+            def get(_,timeout):
+                self.turn.failure=gateway.NativeError("第 3 轮模型接口返回 HTTP 429")
+                return {"id":1,"error":{"message":"private details"}}
+        driver.results=Failure()
+        with self.assertRaisesRegex(gateway.NativeError,"HTTP 429"):
+            driver.call("session/prompt",{})
+
+    def test_truncated_call_never_runs_recovery_uses_original_budget(self):
+        self.turn.config.update(output=9000)
+        cut=dict(choices=[dict(finish_reason="length",message=dict(content="NEVER_REPLAY",tool_calls=[call("edit_draft",edits=[change()])]))],
+                 usage=dict(total_tokens=9145,completion_tokens=9000,completion_tokens_details=dict(reasoning_tokens=9000)))
+        with patch.object(gateway,"request",side_effect=[cut,model_reply("恢复完成")]) as requests:
+            self.assertEqual(self.turn.model(self.body),([],"恢复完成"))
+            self.assertEqual((self.turn.rounds,self.turn.recoveries,self.turn.usage),(2,1,9145))
+            self.assertEqual(self.draft.edits,[])
+            self.assertNotIn("NEVER_REPLAY",str(self.turn.messages))
+            self.assertTrue(all(c.args[1]["max_tokens"]==9000 for c in requests.call_args_list))
+
+    def test_limit_recovery_is_bounded_and_can_be_disabled(self):
+        self.turn.config["output"]=32000
+        cut=dict(choices=[dict(finish_reason="length")],usage=dict(completion_tokens=32000,
+                 completion_tokens_details=dict(reasoning_tokens=32000)))
+        with patch.object(gateway,"request",return_value=cut) as requests:
+            with self.assertRaisesRegex(gateway.NativeError,"思考用量 32,000"):self.turn.model(self.body)
+            self.assertEqual(requests.call_count,2)
+        self.turn.config["recover"]=False
+        self.turn.recoveries=0
+        with patch.object(gateway,"request",return_value=cut) as requests:
+            with self.assertRaisesRegex(gateway.NativeError,"输出上限"):self.turn.model(self.body)
+            self.assertEqual(requests.call_count,1)
+
+    def test_staged_draft_preserves_work_across_length(self):
+        self.draft.observe({})
+        first=dict(edits=[change("第一批")],more=True)
+        last=dict(edits=[change("第二批","b")],more=False)
+        reply=model_reply(tools=[call("edit_draft",**first)])
+        reply["choices"][0]["message"]["reasoning_content"]="private fixture"
+        cut=dict(choices=[dict(finish_reason="length")])
+        responses=[reply,cut,model_reply(tools=[call("edit_draft",**last)]),model_reply("完成")]
+        with patch.object(gateway,"request",side_effect=responses):
+            self.turn.model(self.body)
+            self.assertTrue(self.turn.invoke("edit_draft",first)["ok"])
+            self.turn.model(self.body)
+            self.assertNotIn("private fixture",str(self.turn.messages))
+            self.assertIn("completedBatches",str(self.turn.messages))
+            self.assertTrue(self.turn.invoke("edit_draft",last)["ok"])
+            self.assertEqual(self.turn.model(self.body),([],"完成"))
+        self.assertEqual(self.draft.edits,[*first['edits'],*last['edits']])
+        self.assertEqual((self.turn.batches,self.turn.recoveries),(2,1))
+
+    def test_new_batch_can_recover_once_after_a_valid_edit(self):
+        self.draft.observe({})
+        cut=dict(choices=[dict(finish_reason="length")])
+        with patch.object(gateway,"request",return_value=cut) as upstream:
+            for i in range(3):
+                step=dict(edits=[change("暂存"+str(i))],more=True)
+                upstream.side_effect=[cut,model_reply(tools=[call("edit_draft",**step)])]
+                self.turn.model(self.body)
+                self.assertTrue(self.turn.invoke("edit_draft",step)["ok"])
+            upstream.side_effect=None
+            with self.assertRaises(gateway.NativeError):self.turn.model(self.body)
+            self.assertEqual(upstream.call_count,7)
+            self.assertEqual((self.turn.batches,self.turn.recoveries),(3,3))
+
+    def test_incomplete_batches_do_not_commit(self):
+        self.draft.observe({})
+        step=dict(edits=[change()],more=True)
+        with patch.object(gateway,"request",side_effect=[model_reply(tools=[call("edit_draft",**step)]),model_reply()]):
+            self.turn.model(self.body)
+            self.turn.invoke("edit_draft",step)
+            with self.assertRaisesRegex(gateway.NativeError,"未完成"):self.turn.model(self.body)
+
+    def test_filters_and_invalid_json_are_not_replayed(self):
+        self.turn.config["recover"]=False
+        invalid=call("read_slide")
+        invalid["function"]["arguments"]='{"bad":'
+        with patch.object(gateway,"request",side_effect=[dict(choices=[dict(finish_reason="content_filter")]),model_reply(tools=[invalid])]) as requests:
+            with self.assertRaisesRegex(gateway.NativeError,"拦截"):self.turn.model(self.body)
+            with self.assertRaisesRegex(gateway.NativeError,"工具参数"):self.turn.model(self.body)
+            self.assertEqual(requests.call_count,2)
+        self.assertEqual(self.turn.recoveries,0)
+
     def test_undeclared_capability_fails_before_network(self):
         with patch.object(gateway,"request")as request:
             with self.assertRaises(gateway.NativeError):self.turn.model(dict(tools=self.turn.specs+[call("bogus")]))
@@ -131,7 +260,7 @@ class NativeCommitTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.store=Store(Path(tmp.name)/"library.db")
         self.id=self.store.create(deck())
-        self.config=dict(name="qa",endpoint="http://127.0.0.1:2",model="dummy",engine="native",vision=False)
+        self.config=dict(name="qa",endpoint="http://127.0.0.1:2",model="dummy",engine="native")
         model_profiles.change(self.store,dict(action="save",**self.config))
         with self.store.db()as db:db.execute("UPDATE model_profiles SET verified=1")
         self.profile=model_profiles.listing(self.store)[0]
@@ -164,6 +293,10 @@ class NativeCommitTests(unittest.TestCase):
     def test_stop_after_edit_before_publish(self):
         with self.assertRaises(agent_worker.WorkerStopped):self.run_case(self.stop.set)
         self.assertEqual(self.store.state(self.id)["deck"],deck())
+    def test_legacy_flag_cannot_block_edits(self):
+        self.config["readOnly"] = True
+        self.run_case(lambda:None)
+        self.assertEqual(self.store.state(self.id)["deck"]["slides"]["p1"]["elements"]["a"]["text"],"新文字")
     def test_requesting_advice_protects_draft(self):
         with self.assertRaises(ValueError):self.run_case(lambda:None,"请只给建议，不要修改文稿")
     def test_comment_revision_not_a_slide_change(self):

@@ -206,6 +206,13 @@ def submit(store, data, profile=""):
             ctx = data["context"]
             check(isinstance(ctx, dict) and "apiProfile" not in ctx and "profileRevision" not in ctx and "nativeResult" not in ctx, "无效的发送上下文")
             check(profile or "apiEffort" not in ctx, "请先连接 API 模型")
+            if "documentAttachments" in ctx:
+                check(profile and channel=="api:"+profile,"文件附件仅可在连接 API 后发送。")
+                from model_profiles import verified
+                spec=db.execute("SELECT options,verified FROM model_profiles WHERE id=?",(profile,)).fetchone()
+                check(verified(spec),"请先在「配置 API」中测试识图能力。")
+                from native_attachments import validate_files
+                validate_files(db,ctx["documentAttachments"])
             if channel.startswith("session:"):
                 result = session_link.send_locked(db, store, deck, room, channel[8:], uid(), text, base, ctx,
                                                   deferred=deferred)

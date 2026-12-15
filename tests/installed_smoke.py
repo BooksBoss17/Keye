@@ -38,7 +38,13 @@ assert (root/"app/ui/vendor/mtx-decompressor/LICENSE").is_file()
 for name in ("native/node.exe", "native/THIRD_PARTY.txt", "native/NODE-LICENSE",
              "native/node_modules/@deepseek-ai/dsh/lib/bin.js","app/native_agent.py","app/reasoning.py"):
     assert (root/name).is_file(), name
-assert len(json.loads((root/"native/PACKAGES.json").read_bytes())) == 230
+assert len(json.loads((root/"native/PACKAGES.json").read_bytes())) == 239
+for item in ("app/attachment_reader.py","app/native_attachments.py","app/native_loop.py","app/native_session.py",
+             "native/node_modules/@deepseek-ai/dsh-acp/lib/keye.mjs","native/node_modules/@deepseek-ai/dsh-tool-todo/LICENSE"):
+    assert (root/item).is_file(),item
+assert "桌面测试版" not in (root/"app/ui/home.html").read_text("utf-8-sig")
+subprocess.run([root/"runtime/python.exe","-B","-X","utf8","-c","import PIL.Image,pypdfium2,lxml.etree"],check=True)
+subprocess.run([root/"native/node.exe","-e","const sharp=require('sharp'); if (!sharp.versions.vips) process.exit(1)"],cwd=root/"native",check=True)
 assert subprocess.check_output([root/"native/node.exe", "--version"], text=True).strip()=="v24.22.3"
 assert 'id="prefAutoSnap"' in (root/"app/ui/index.html").read_text("utf-8-sig")
 editor = (root / "app/ui/index.html").read_text("utf-8-sig")
@@ -82,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
                      "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
         assert (root/relative).is_file(),relative
-    assert replies[1]["serverInfo"]["version"]=="1.23.1"
+    assert replies[1]["serverInfo"]["version"]=="1.25.3"
     assert not replies[4].get("isError")
     catalog=json.loads(replies[4]["content"][0]["text"])
     assert {r["id"].split("@")[0] for r in catalog}=={"three","orbit-controls","gltf-loader","echarts","matter-js","d3"}

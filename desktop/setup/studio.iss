@@ -1,4 +1,4 @@
-﻿#define Product "可页"
+#define Product "可页"
 [Setup]
 AppId=ClasspageStudio.Desktop
 ChangesAssociations=yes
@@ -6,7 +6,7 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.23.1
+AppVersion=1.25.3
 AppMutex=Keye.Desktop.Editor
 DefaultDirName={userdesktop}\可页
 DefaultGroupName={#Product}

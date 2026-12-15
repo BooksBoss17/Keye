@@ -28,7 +28,8 @@ def run():
                 result=dict(tools=ask(None,{}))
             elif method=="tools/call":
                 reply=ask(params["name"],params.get("arguments",{}))
-                result=dict(isError=not reply["ok"],content=[dict(type="text",text=json.dumps(reply,ensure_ascii=False))])
+                images=reply.pop("_blocks",[])
+                result=dict(isError=not reply["ok"],content=[dict(type="text",text=json.dumps(reply,ensure_ascii=False)),*images])
             elif method=="ping":result={}
             else:result=None
             if result is not None:frame["result"]=result

@@ -31,6 +31,9 @@ class HomeGuideTests(unittest.TestCase):
     def test_guide_matches_current_connection_flow(self):
         deck = guide_package()["deck"]
         pages = deck["slides"]
+        self.assertNotIn("只读问答", pages["p4"]["notes"])
+        self.assertIn("识图",pages["p4"]["notes"])
+        self.assertNotRegex(pages["p4"]["notes"],"BeMarkdown|允许发送图片|OCR")
         for n in (2, 3, 4, 5, 6, 7, 9, 10, 11):
             page = pages["p" + str(n)]
             scene = page["elements"]["scene"]
@@ -40,7 +43,7 @@ class HomeGuideTests(unittest.TestCase):
                 self.assertIn(label, scene["html"])
         for n, words in ((2, ["仅在可页内对话", "开启专用会话"]),
                          (3, ["复制连接提示词", "核对编号", "去写留言"]),
-                         (4, ["可页内置 Agent", "测试连接"]),
+                         (4, ["可页内置 Agent", "保存并测试", "自定义模型 API"]),
                          (5, ["自动通知", "保存并复制"]), (7, ["文本框"])):
             page = pages["p" + str(n)]
             text = page["elements"]["scene"]["html"] + page["elements"]["tip"]["text"]

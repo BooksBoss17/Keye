@@ -1,0 +1,17 @@
+{
+  "dsh-tool-ask-user/package.json": "b3124b1eb03549579c57422837d5e1f50f2368ea0d4912bc391e9a51969235a5",
+  "dsh-tool-ask-user/LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+  "dsh-tool-ask-user/lib/index.js": "dd3b4d8415c883ffb393fb570ca2f9d09970e0d63b38b93863a4308df982431c",
+  "dsh-tool-todo/package.json": "92b0f07578be076dfab40fb3d45d17b0a3e96c5adb3a041790bc708420875cec",
+  "dsh-tool-todo/LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+  "dsh-tool-todo/lib/index.js": "dfc9b0ef5c38ae4ffb3087f2f4306b606623cbe3c96253345aa953098dbe4b25",
+  "dsh-tool-goal/package.json": "7d8cc7e5d3a425facdd2e58d92f5e0eade72a1a7fe02107bb48c160224ea2816",
+  "dsh-tool-goal/LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+  "dsh-tool-goal/lib/index.js": "fe3615ab14e7f188a3d469cb33efedeaf393f61669306e4ef586d9554244f647",
+  "dsh-time-context/package.json": "698318d6d6c4719c0b4a65abc989d9de51a771fd372f0a5d21745bc57f764043",
+  "dsh-time-context/LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+  "dsh-time-context/lib/index.js": "f849e02ba96983b78473a6da2497bf9b7fdcf3f9d0d0a453506b4a6a57abd1cd",
+  "dsh-tool-skill/package.json": "a7ef0266c1637ef2934f14bb173a8a86af0f02e68cc26a34f64b4169c34c8950",
+  "dsh-tool-skill/LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+  "dsh-tool-skill/lib/index.js": "d02a38de65d5837d46355a10297bca080f0bd647e1de4c090c0a457a87730c41"
+}
