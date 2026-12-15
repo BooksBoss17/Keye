@@ -1,0 +1,114 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+using System.Collections.Generic;
+using System.Linq;
+
+internal class UpdateChecks {
+    static void Assert(bool pass,string name){
+        if(!pass)throw new Exception("failed: "+name);
+        Console.WriteLine("PASS "+name);
+    }
+    static void Reject(Action f,string name){
+        try{f();}catch(InvalidDataException){Assert(true,name);return;}
+        throw new Exception("unexpected acceptance: "+name);
+    }
+    static byte[] Signed(RSACryptoServiceProvider key,UpdateProtocol.Release r){
+        var json=new JavaScriptSerializer();
+        var data=Encoding.UTF8.GetBytes(json.Serialize(r));
+        var signature=key.SignData(data,"SHA256");
+        return Encoding.UTF8.GetBytes(json.Serialize(new {payload=Convert.ToBase64String(data),signature=Convert.ToBase64String(signature)}));
+    }
+    static void Fixture(string root,string version){
+        Directory.CreateDirectory(Path.Combine(root,"setup"));
+        var list=new List<string>();
+        foreach(var n in new[]{"Keye.exe",@"setup\KeyeUpdate.exe"}){
+            var p=Path.Combine(root,n);
+            File.WriteAllText(p,"version-"+version);
+            list.Add(UpdateProtocol.HashFile(p)+"  "+n);
+        }
+        File.WriteAllLines(Path.Combine(root,"setup","installed.sha256"),list);
+    }
+    public static int Main(string[] args){
+        var root=Path.GetFullPath(args[0]);
+        var pkg=Path.Combine(root,"example.bin");File.WriteAllBytes(pkg,new byte[1048576]);
+        var r=new UpdateProtocol.Release{version="1.23.10",product="Keye.Windows.x64",sha256=UpdateProtocol.HashFile(pkg),bytes=1048576,notes="更新说明"};
+        using(var rsa=new RSACryptoServiceProvider(3072)){
+            rsa.PersistKeyInCsp=false;
+            var valid=Signed(rsa,r);
+            Reject(()=>UpdateProtocol.Verify(valid),"untrusted publisher");
+            // Only a temporary copy compiled by test_updates.py has a mutable key.
+            UpdateProtocol.Modulus=Convert.ToBase64String(rsa.ExportParameters(false).Modulus);
+            Assert(UpdateProtocol.Verify(valid).notes==r.notes,"known signature");
+            valid[35]=valid[35]==65?(byte)66:(byte)65;
+            Reject(()=>UpdateProtocol.Verify(valid),"changed payload");
+            r.version="1.2.3/../bad";Reject(()=>UpdateProtocol.Verify(Signed(rsa,r)),"untrusted version syntax");
+            r.version="1.23.10";r.bytes=Int64.MaxValue;
+            Reject(()=>UpdateProtocol.Verify(Signed(rsa,r)),"oversize package");
+            r.bytes=1048576;r.product="other";Reject(()=>UpdateProtocol.Verify(Signed(rsa,r)),"product separation");
+            r.product="Keye.Windows.x64";
+        }
+        Reject(()=>UpdateProtocol.Verify(new byte[32769]),"oversize manifest");
+        Assert(Updates.Newer("1.23.9",null,"1.23.10"),"numeric ordering");
+        Assert(!Updates.Newer("1.23.0",null,"1.23.0")&&!Updates.Newer("1.23.0",null,"1.22.9"),"no downgrade");
+        Reject(()=>Updates.Newer("1.22.0","1.24.0","1.23.0"),"stale signed response");
+        foreach(var bad in new[]{"http://github.com/owner","https://github.com.evil.invalid/","https://x@github.com/","https://127.0.0.1/","https://github.com:8443/"}){
+            Assert(!UpdateDownload.Allowed(new Uri(bad)),"reject invalid redirect "+bad);
+        }
+        Assert(UpdateDownload.Allowed(new Uri(r.Url)),"fixed GitHub release path");
+        var pref=new Updates.Options{later=101,skip="1.23.1"};
+        Assert(!pref.Show("1.23.2",false,100)&&pref.Show("1.23.2",false,101),"later");
+        Assert(!pref.Show("1.23.1",false,105)&&pref.Show("1.23.1",true,104),"manual check after skip");
+        pref.disabled=true;Assert(!pref.Due(DateTime.UtcNow.Ticks),"disabled automatic check");
+        pref.disabled=false;pref.last=DateTime.UtcNow.Ticks;
+        Assert(!pref.Due(pref.last+1)&&pref.Due(pref.last+TimeSpan.TicksPerDay),"daily limit");
+        using(var f=File.Open(pkg,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
+            UpdateProtocol.CheckPackage(f,r);
+            f.Position=0;f.WriteByte(1);
+            Reject(()=>UpdateProtocol.CheckPackage(f,r),"package corruption");
+            f.SetLength(0);f.Position=0;f.WriteByte(1);
+            var input=new byte[]{2,3};
+            Action<long> report=n=>{};
+            Reject(()=>UpdateDownload.Append(new MemoryStream(input),f,3,206,"bytes 0-1/3",2,CancellationToken.None,report),"wrong range");
+            UpdateDownload.Append(new MemoryStream(input),f,3,206,"bytes 1-2/3",2,CancellationToken.None,report);
+            f.Position=0;Assert(f.ReadByte()==1&&f.ReadByte()==2&&f.ReadByte()==3,"resume exact prefix");
+            UpdateDownload.Append(new MemoryStream(input),f,2,200,null,2,CancellationToken.None,report);
+            f.Position=0;Assert(f.Length==2&&f.ReadByte()==2,"full response restarts partial");
+            Reject(()=>UpdateDownload.Append(new MemoryStream(input),f,1,200,null,-1,CancellationToken.None,report),"response too large");
+            bool cancelled=false;
+            try{UpdateDownload.Append(new MemoryStream(input),f,2,200,null,2,new CancellationToken(true),report);}
+            catch(OperationCanceledException){cancelled=true;}
+            Assert(cancelled,"cancel download");
+        }
+        using(UpdateProtocol.Lock(root)){
+            bool busy=false;try{using(UpdateProtocol.Lock(root)){} }catch(IOException){busy=true;}
+            Assert(busy,"exclude simultaneous installers");
+        }
+        string app=Path.Combine(root,"测试 目录");
+        Fixture(app,"old");string doc=Path.Combine(app,"保留.htmlppt");File.WriteAllText(doc,"user-data");
+        foreach(string mode in new[]{"failed","partial","ok"}){
+            bool ok=UpdateRunner.Apply(app,Path.Combine(root,"backup-"+mode),"1.23.10",delegate{
+                Fixture(app,"new");
+                if(mode=="partial")File.WriteAllText(Path.Combine(app,"Keye.exe"),"truncated");
+                return mode=="failed"?2:0;
+            },dir=>"1.23.10");
+            Assert(ok==(mode=="ok")&&File.ReadAllText(Path.Combine(app,"Keye.exe"))=="version-"+(ok?"new":"old"),"install "+mode);
+            Assert(File.ReadAllText(doc)=="user-data","user file preserved "+mode);
+        }
+        string deep=@"app\nested\"+new string('x',86)+".txt";
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(app,deep)));
+        File.WriteAllText(Path.Combine(app,deep),"deep");
+        File.AppendAllText(Path.Combine(app,"setup","installed.sha256"),UpdateProtocol.HashFile(Path.Combine(app,deep))+"  "+deep+"\n");
+        string flat=Path.Combine(root,new string('b',70));
+        Assert(!UpdateRunner.Apply(app,flat,"1.23.11",delegate{
+            File.WriteAllText(Path.Combine(app,deep),"changed");return 1;
+        },d=>"1.23.11") && File.ReadAllText(Path.Combine(app,deep))=="deep" &&
+           Directory.GetDirectories(flat).Length==0,"flat snapshot and restore");
+        File.AppendAllText(Path.Combine(app,"setup","installed.sha256"),new string('0',64)+"  ..\\document.txt\n");
+        Reject(()=>UpdateRunner.Apply(app,Path.Combine(root,"reject"),"1.23.10",()=>0,d=>"1.23.10"),"no inventory traversal");
+        return 0;
+    }
+}

@@ -56,7 +56,17 @@ foreach ($name in 'LICENSE','NOTICE','THIRD_PARTY_NOTICES.md') {
 }
 # The wizard can be opened over an existing install and then pointed at a new folder.
 # Size the whole payload, independent of the per-file upgrade checks.
+# The small detached runner survives replacement of the editor.
+$csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll ("/out:" + (Join-Path $support 'KeyeUpdate.exe')) (Join-Path $PSScriptRoot '../UpdateProtocol.cs') (Join-Path $PSScriptRoot '../UpdateDownload.cs') (Join-Path $PSScriptRoot 'UpdateRunner.cs')
+if ($LASTEXITCODE) {throw 'Update runner compilation failed'}
 $payloadFiles = Get-ChildItem -LiteralPath $payload -Recurse -File
+$inventory = Join-Path $support 'installed.sha256'
+$managed = foreach ($file in $payloadFiles) {
+    (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash + '  ' + $file.FullName.Substring($payload.Length + 1)
+}
+[IO.File]::WriteAllLines($inventory, [string[]]$managed, [Text.UTF8Encoding]::new($false))
+$payloadFiles += Get-Item -LiteralPath $inventory
 $payloadMB = [Math]::Ceiling(($payloadFiles | Measure-Object -Property Length -Sum).Sum / 1MB)
 $entries = foreach ($file in $payloadFiles) {
     $relative = $file.FullName.Substring($payload.Length + 1)

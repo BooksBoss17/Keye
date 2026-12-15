@@ -129,7 +129,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           $info = gh api "repos/$env:GH_REPO/releases/tags/$tag" | ConvertFrom-Json
-          if ($info.draft -or $info.assets.Count -ne 2) { throw 'Invalid public release' }
+          # A previously signed release may already carry its detached update envelope.
+          $unexpected = @($info.assets | Where-Object { $_.name -notin @($file,'SHA256SUMS.txt','Keye-Update.json') })
+          if ($info.draft -or $info.assets.Count -notin 2,3 -or $unexpected.Count) { throw 'Invalid public release' }
           foreach ($path in $asset,$checksum) {
             $name = Split-Path $path -Leaf
             $entry = $info.assets | Where-Object {$_.name -eq $name}

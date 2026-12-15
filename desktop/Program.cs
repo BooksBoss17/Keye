@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("可页")]
 [assembly: System.Reflection.AssemblyProduct("可页")]
 [assembly: System.Reflection.AssemblyCompany("项目作者（GitHub 账号）：BooksBoss17")]
-[assembly: System.Reflection.AssemblyFileVersion("1.22.7.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.23.0.0")]
 
 internal static class Program
 {
@@ -47,7 +47,15 @@ internal static class Program
 #else
         using (var running = new System.Threading.Mutex(false, "Keye.Desktop.Editor"))
 #endif
+        {
+            System.Threading.Mutex updating;
+            if(System.Threading.Mutex.TryOpenExisting("Keye.Desktop.Updating",out updating)){
+                updating.Dispose();
+                Alert("可页正在更新，完成后会自动打开。");
+                return;
+            }
             Run(args);
+        }
     }
 
     private static void Run(string[] args)

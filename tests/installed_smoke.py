@@ -14,9 +14,16 @@ for name in ("LICENSE","NOTICE","THIRD_PARTY_NOTICES.md"):
 for name in ("Keye.exe","runtime/LICENSE.txt",
              "WebView2-LICENSE.txt","WebView2-NOTICE.txt","setup/PyYAML-LICENSE.txt"):
     assert (root/name).is_file(),name
-for item in ("GUIDE.md","FORMAT.md","app/StudioVideo.exe","app/ppt_native.py","app/import_queue.py",
+for item in ("setup/KeyeUpdate.exe","setup/installed.sha256","app/ui/updates.js","GUIDE.md","FORMAT.md","app/StudioVideo.exe","app/ppt_native.py","app/import_queue.py",
              "app/chat_delivery.py","app/ui/reply-reader.js","app/ui/imports.js","app/ui/vendor/mtx-decompressor/index.mjs"):
     assert (root/item).is_file(),item
+import hashlib
+inventory=(root/'setup/installed.sha256').read_text(encoding='utf8').splitlines()
+assert len(inventory)>2000
+for line in inventory:
+    digest,relative=line.split('  ',1)
+    f=(root/relative).resolve()
+    assert f.is_relative_to(root.resolve()) and hashlib.sha256(f.read_bytes()).hexdigest()==digest.lower(),relative
 assert not (root/"ClasspagePlayer.exe").exists(), "Expected a single desktop entry"
 assert (root/"转换文件").is_dir()
 assert 'id="conversionSettings"' in (root/"app/ui/home.html").read_text("utf-8-sig")
@@ -75,7 +82,7 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
                      "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
         assert (root/relative).is_file(),relative
-    assert replies[1]["serverInfo"]["version"]=="1.22.7"
+    assert replies[1]["serverInfo"]["version"]=="1.23.0"
     assert not replies[4].get("isError")
     catalog=json.loads(replies[4]["content"][0]["text"])
     assert {r["id"].split("@")[0] for r in catalog}=={"three","orbit-controls","gltf-loader","echarts","matter-js","d3"}

@@ -474,6 +474,7 @@ class HTTP(BaseHTTPRequestHandler):
             "/editor.css",
             "/ribbon.css",
             "/home.js",
+            "/updates.js",
             "/home.css",
             "/workspace.js",
             "/imports.js",

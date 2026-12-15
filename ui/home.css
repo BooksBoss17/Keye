@@ -745,3 +745,27 @@ dialog input {
 .dialog-actions .confirm:not(:disabled):hover { background: var(--keye-accent-hover); }
 .dialog-actions button.danger:hover, #deckMenu button.danger:hover { background: var(--keye-danger-bg); }
 :is(#batch, #browseAll, #batchBar button, .dialog-actions button:not(.confirm,.danger)):enabled:hover { background: var(--keye-hover); }
+
+#updatePanel { margin: 12px 0 18px; }
+#updatePanel .prefs-row { display:flex; align-items:center; justify-content:space-between; gap:14px; }
+#updatePanel label { cursor:pointer; }
+#updatePanel input { width:18px; height:18px; padding:0; flex:none; accent-color:var(--keye-accent); }
+#updatePanel small, #updateSummary, #updateVersion, #updateMessage {
+  display:block; color:var(--keye-muted); font-size:13px; line-height:1.55; margin:4px 0 0;
+}
+#checkUpdate { flex:none; white-space:nowrap; border:1px solid var(--keye-field-line); background:white; color:var(--keye-accent-ink); border-radius:6px; cursor:pointer; padding:6px 12px; }
+#checkUpdate:disabled { opacity:.6; cursor:default; }
+#updateDialog { width:min(450px,94vw); max-height:90dvh; overflow:auto; }
+#updateDialog .update-title { display:flex; gap:12px; align-items:center; }
+#updateDialog h2 { margin:0; }
+#updateNotes { margin:16px 0 12px; white-space:pre-wrap; overflow-wrap:anywhere; padding:14px; line-height:1.7; border-radius:8px; background:var(--keye-mist); max-height:32dvh; overflow:auto; }
+#updateProgress:not([hidden]) { display:flex; gap:10px; align-items:center; margin:14px 0; color:var(--keye-accent); font-size:13px; }
+#updateProgress progress { flex:1; min-width:0; height:10px; accent-color:var(--keye-accent); }
+#updateDialog .dialog-actions { display:flex; }
+#skipUpdate { margin-right:auto; color:var(--keye-muted); background:transparent; border-color:transparent; }
+#updateDialog button:enabled:not(.confirm):hover, #checkUpdate:enabled:hover { background:var(--keye-hover);color:var(--keye-accent); }
+@media(max-width:480px) {
+  #updateDialog { padding:16px; }
+  #updateDialog .dialog-actions { gap:6px; }
+  #updateDialog button { padding:6px 9px; font-size:13px; }
+}

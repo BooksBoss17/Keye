@@ -13,6 +13,7 @@ using Microsoft.Web.WebView2.WinForms;
 internal sealed class StudioWindow : Form
 {
     private readonly Backend backend;
+    private Updates updates;
     private readonly bool player;
     private readonly StudioWindow editor;
     private readonly WebView2 web = new WebView2();
@@ -322,6 +323,23 @@ internal sealed class StudioWindow : Form
         string msg;
         try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
         if (!player) {
+#if !KEYE_PREVIEW
+            if(msg.StartsWith("keye-update:",StringComparison.Ordinal)){
+                var core=web.CoreWebView2;
+                if(!Allowed(core.Source,false) || e.Source!=core.Source || pendingSave!=null ||
+                   Regex.IsMatch(new Uri(core.Source).Query,@"[?&]deck=[^&]+"))return;
+                if(updates==null){
+                    updates=new Updates(this,delegate(string data){
+                        if(!IsDisposed && !web.IsDisposed && Allowed(core.Source,false)
+                           && !Regex.IsMatch(new Uri(core.Source).Query,@"[?&]deck=[^&]+"))
+                            core.PostWebMessageAsJson(data);
+                    });
+                    FormClosed+=delegate{updates.Dispose();};
+                }
+                updates.Handle(msg.Substring("keye-update:".Length));
+                return;
+            }
+#endif
             if(msg=="workbuddy-delivery-focus") { backend.AllowWindowDelivery(); return; }
             // WebView2 can lose focus while the user is confirming a guide in another process.
             // Only accept the editor's bounded, one-use pairing prompt. Never read the clipboard.
@@ -575,11 +593,18 @@ internal sealed class StudioWindow : Form
             var task=pendingSave.Task;
             var first=await Task.WhenAny(task,exitResponding.Task,Task.Delay(5000));
             if (first==task || first==exitResponding.Task) saved=await task;
+            else if(updates!=null && updates.Installing)saved=false;
             else saved=MessageBox.Show(this,"编辑器未响应。仍要关闭窗口吗？","可页",
                 MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;
         } catch (InvalidOperationException) { }
         finally { pendingSave=null; exitResponding=null; }
         if (IsDisposed) return;
+        if(updates!=null && updates.Installing){
+            if(!saved || configuringHost || choosingFolder || choosingCopy || savingScreenshot){
+                updates.Deferred();return;
+            }
+            if(!updates.StartInstaller())return;
+        }
         if (!saved) return;
         canClose=true;
         BeginInvoke(new Action(Close));
