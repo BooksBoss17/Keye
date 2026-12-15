@@ -20,14 +20,14 @@
     "name": "Codex",
     "steps": [
       {
-        "title": "检查可页服务",
-        "text": "打开 Codex 设置，进入「MCP 服务器」。找到 {service} 并确认已启用。如有重新加载按钮，点它。如果服务未出现，先保存工作并重新打开 Codex。",
+        "title": "在 Codex 里找到可页",
+        "text": "1. 点左下角头像 →「设置」（快捷键 Ctrl+,）。\n2. 在「集成」下点「插件」，再点顶部的「MCP」。\n    没有「插件」？在「连接」里找「MCP」。\n3. 找到 {service}，右侧开关为蓝色就不用点。",
         "register": true,
         "target": "Codex MCP"
       },
       {
-        "title": "选择要连接的聊天",
-        "text": "可页服务启用后，打开要配对的聊天。若之前的聊天仍载入旧工具，请在发送指令前新开聊天。看到权限提示时核对 {service} 的 studio_session_pair，再允许本次调用。",
+        "title": "返回 Codex 聊天",
+        "text": "点设置页左上角「返回应用」，打开要连接的聊天。若弹出授权请求，核对是 {service} 的 studio_session_pair 后再允许本次调用。",
         "target": "studio_session_pair"
       }
     ]

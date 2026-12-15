@@ -168,12 +168,22 @@ internal sealed class ConnectionGuide : Form
         if(step.register)register.Text="登记可页 MCP";
         previous.Enabled=index>0;next.Text=!last?"下一步":mode=="prepare"?"复制提示词":mode=="wait"?"继续配对":"关闭引导";
         next.Enabled=!registering && service.Length>0;outline.Hide();
-        if(host=="codex" && index==0){
-            register.Visible=service.Length==0;
-            if(service.Length>0){
-                heading.Text="检查 Codex 的 MCP 服务";
-                if(mode!="prepare")body.Text+=" 若已看到配对授权提示，请直接看下一步。";
-                status.Text="已登记可页服务 classpage。";
+        if(host=="codex"){
+            if(index==0){
+                if(service.Length==0){
+                    heading.Text="先登记可页服务";
+                    body.Text="点下方「登记可页 MCP」，将可页添加到 Codex。登记完成后，再检查开关。";
+                    instruction.Text="登记不会自动连接聊天。";
+                }else{
+                    instruction.Text="开关关闭时点一下打开。已开启就点本引导的「下一步」。";
+                    status.Text="找不到 classpage？清空搜索框，或保存工作后重开 Codex。";
+                }
+            }else if(mode=="wait"){
+                body.Text="点左上角「返回应用」，回到刚才发出连接请求的聊天。如果出现授权提示，请核对是 classpage 的 studio_session_pair 后再允许本次调用。";
+                instruction.Text="点「继续配对」，原聊天会重试。无需重复发送。";
+            }else{
+                instruction.Text=mode=="prepare"?"点「复制提示词」，在目标聊天粘贴并发送一次。":
+                    "已发送就回可页核对聊天编号。尚未发送请回可页复制连接提示词。";
             }
         }
         if(host=="claude"){
@@ -247,7 +257,7 @@ internal sealed class ConnectionGuide : Form
                 MoveStep(0);
                 if(service.Length==0 && inspect)status.Text="尚未登记，请先点上方登记按钮。";
                 if(service.Length==0 && !inspect && index==origin)status.Text="登记失败。请检查现有同名服务或配置文件，再重试。";
-                if(service.Length>0 && host!="workbuddy")status.Text="已登记 classpage，尚未配对。";
+                if(service.Length>0 && host!="workbuddy" && host!="codex")status.Text="已登记 classpage，尚未配对。";
             }
         }catch(Exception){if(!IsDisposed && index==origin)status.Text="未能登记，请在主页设置的「协作与模型」中核对。";}
         finally{
@@ -276,9 +286,8 @@ internal sealed class ConnectionGuide : Form
             if(name=="Connectors" || name=="Allow once" || name=="MCP" || name=="自定义连接器" || name=="studio_session_pair")
                 foreach(int kind in new[]{50005,50007,50011,50019})condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,kind));
             if(name=="Codex MCP"){
-                condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,50019));
-                condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,50011));
-                condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,50007));
+                foreach(int kind in new[]{50019,50011,50007,50005,50004})
+                    condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,kind));
             }
             if(name=="自定义连接器" || name=="信任"){
                 foreach(int kind in new[]{50004,50030})condition=uia.CreateOrCondition(condition,uia.CreatePropertyCondition(30003,kind));
@@ -290,7 +299,9 @@ internal sealed class ConnectionGuide : Form
             wanted.UnionWith(new[]{"MCP Hub","暂无 MCP 服务器","返回 MCP 列表","配置保存成功","保存",
                 "MCP servers","Side panel","Reconnect","重新连接","侧边栏"});
             if(name=="Connectors")wanted.UnionWith(new[]{"New session","新会话","New chat","新建会话","Changes","Terminal","Config changed","Done","完成","Connected"});
-            if(name=="Codex MCP")wanted.UnionWith(new[]{"MCP 服务器","MCP servers","MCP Servers","设置","Settings"});
+            if(name=="Codex MCP")wanted.UnionWith(new[]{"MCP 服务器","MCP servers","MCP Servers","设置","Settings",
+                "返回应用","Back to app","集成","Integrations","插件","Plugins","连接","Connections",
+                "搜索 MCP 服务器","Search MCP servers","服务器","Servers"});
             bool saveEnabled=false;
             var braces=new List<Rectangle>();var editors=new List<Rectangle>();
             var order=new List<string>();
@@ -310,7 +321,11 @@ internal sealed class ConnectionGuide : Form
                     editors.Add(Rectangle.FromLTRB(panel.left,panel.top,panel.right,panel.bottom));
                 }
                 if(label.Length==0)continue;
-                if(name=="Codex MCP" && el.CachedControlType==50020 && label!=serviceName)continue;
+                if(name=="Codex MCP"){
+                    label=CodexLabel(label);
+                    if(el.CachedControlType==50020 && label!=serviceName &&
+                        label!="集成" && label!="Integrations" && label!="服务器" && label!="Servers")continue;
+                }
                 var r=el.CachedBoundingRectangle;
                 if(r.right<=r.left || r.bottom<=r.top)continue;
                 var box=Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom);
@@ -332,7 +347,7 @@ internal sealed class ConnectionGuide : Form
         out bool manager,out bool listed,out bool editor,out bool pending,out string hint){
         manager=listed=editor=pending=false;
         hint="";
-        if(name=="Codex MCP")return CodexTarget(visible,serviceName);
+        if(name=="Codex MCP")return CodexTarget(visible,serviceName,out hint);
         if(name=="studio_session_pair" || name=="MCP"){
             List<Rectangle> found;
             return visible.TryGetValue(name,out found) && found.Count==1 ? Rectangle.Inflate(found[0],4,3):Rectangle.Empty;
@@ -426,14 +441,35 @@ internal sealed class ConnectionGuide : Form
         return Rectangle.Inflate(boxes[0],4,3);
     }
     // Only consider a service label together with a visible MCP navigation control.
-    internal static Rectangle CodexTarget(Dictionary<string,List<Rectangle>> visible,string serviceName){
-        var mcp=new[]{"MCP 服务器","MCP servers","MCP Servers","MCP"}.FirstOrDefault(visible.ContainsKey);
-        var name=mcp==null?new[]{"设置","Settings"}.FirstOrDefault(visible.ContainsKey):
-            (!String.IsNullOrEmpty(serviceName) && visible.ContainsKey(serviceName)?serviceName:mcp);
-        if(name==null)return Rectangle.Empty;
-        var boxes=visible[name];
-        if(boxes.Count!=1)return Rectangle.Empty;
-        return Rectangle.Inflate(boxes[0],4,3);
+    internal static string CodexLabel(string name){
+        // Electron can expose the item count or shortcut in the accessible name.
+        if(System.Text.RegularExpressions.Regex.IsMatch(name,@"^MCP\s*(?:\d+|\(\d+\)|（\d+）)$"))return "MCP";
+        if(System.Text.RegularExpressions.Regex.IsMatch(name,@"^(设置|Settings)\s+Ctrl\s*\+\s*,$",
+           System.Text.RegularExpressions.RegexOptions.IgnoreCase))return "设置";
+        return name;
+    }
+    internal static Rectangle CodexTarget(Dictionary<string,List<Rectangle>> visible,string serviceName,out string hint){
+        hint="";
+        Func<string[],string> find=names=>names.FirstOrDefault(visible.ContainsKey);
+        bool settings=find(new[]{"返回应用","Back to app","集成","Integrations"})!=null;
+        var mcp=find(new[]{"MCP","MCP 服务器","MCP servers","MCP Servers"});
+        // Keep the entire row visible. The name is not a switch, and the
+        // neighbouring row's toggle must never become the suggested action.
+        if(mcp!=null || settings){
+            if((!String.IsNullOrEmpty(serviceName) && visible.ContainsKey(serviceName)) || find(new[]{"搜索 MCP 服务器","Search MCP servers"})!=null ||
+               (mcp=="MCP" && find(new[]{"服务器","Servers"})!=null))return Rectangle.Empty;
+        }
+        string target=null;
+        if(mcp!=null && (settings || mcp!="MCP")){
+            target=mcp;hint="点「MCP」查看服务器";
+        }else if(settings){
+            target=find(new[]{"插件","Plugins","连接","Connections"});
+            hint=(target=="插件" || target=="Plugins")?"点「插件」":"点「连接」";
+        }else{
+            target=find(new[]{"设置","Settings"});hint="点「设置」";
+        }
+        if(target==null || visible[target].Count!=1){hint="";return Rectangle.Empty;}
+        return Rectangle.Inflate(visible[target][0],4,3);
     }
     // Electron flattens the rows. Require the exact adjacent confirmation message and
     // row metadata as well as geometry. Never select another server's confirmation.

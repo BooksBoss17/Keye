@@ -82,12 +82,38 @@ public class GuideFocusChecks{
   rows["自定义连接器"]=new List<Rectangle>{field};
   marker[0]="自定义连接器";
   check(now().Contains(field),"connector control");
+  rows.Clear();marker[0]="Codex MCP";
+  var normalize=t.GetMethod("CodexLabel",binding);
+  Func<string,string> label=n=>(string)normalize.Invoke(null,new object[]{n});
+  foreach(string n in new[]{"MCP 4","MCP","MCP12","MCP (2)","MCP（8）"})check(label(n)=="MCP","MCP count");
+  check(label("MCP Hub")!="MCP" && label("MCP 应用")!="MCP","only a tab");
+  rows["插件"]=new List<Rectangle>{field};
+  check(now().IsEmpty,"ignore the plugins shortcut on the main page");
+  rows[label("设置 Ctrl+,")]=new List<Rectangle>{back};
+  check(now().Contains(back) && marker[13].ToString().Contains("设置"),"open settings");
+  rows.Remove("设置");rows["返回应用"]=new List<Rectangle>{back};rows["连接"]=new List<Rectangle>{save};
+  check(now().Contains(field) && marker[13].ToString().Contains("插件"),"prefer plugins in settings");
+  rows.Remove("插件");check(now().Contains(save),"connections fallback");
+  rows[label("MCP 4")]=new List<Rectangle>{last};
+  check(now().Contains(last) && marker[13].ToString().Contains("MCP"),"MCP tab above the list");
+  rows["MCP"].Add(back);check(now().IsEmpty,"ambiguous tabs fail closed");
+  rows["MCP"].RemoveAt(1);
+  rows["搜索 MCP 服务器"]=new List<Rectangle>{field};
+  check(now().IsEmpty,"unmask search and switches");
+  rows.Remove("搜索 MCP 服务器");rows["classpage"]=new List<Rectangle>{back};
+  check(now().IsEmpty && marker[13].ToString()=="","do not point to the server name");
+  rows.Clear();rows["MCP servers"]=new List<Rectangle>{back};
+  check(now().Contains(back),"legacy settings item");
+  rows.Clear();rows["Back to app"]=new List<Rectangle>{back};
+  rows["Plugins"]=new List<Rectangle>{save};check(now().Contains(save),"English settings");
+  Console.WriteLine("CODEX ROUTE OK");
   Console.WriteLine("MARKERS OK");
   foreach(var host in new[]{"workbuddy","claude","codex","dsh"})foreach(var mode in new[]{"prepare","wait","manual"}){
    using(var f=(Form)Activator.CreateInstance(t,flags,null,new object[]{host,mode},null)){
     var b=(Button)item(f,"next");
     turn.Invoke(f,new object[]{0});
     check(!b.Enabled,host+" absent");
+    if(host=="codex")check(((Label)item(f,"body")).Text.Contains("登记可页 MCP"),"register before navigation");
     set(f,"service","classpage");
     turn.Invoke(f,new object[]{0});
     var open=(Button)item(f,"register");
@@ -145,6 +171,32 @@ public class GuideFocusChecks{
        check(body.Text.Contains("输入框")&&body.Text.Contains("粘贴")&&body.Text.Contains("发送一次"),"paste and send");
       if(mode=="wait")
        check(note.Text.Contains(b.Text)&&!copy.Contains("粘贴"),"resume existing Claude request");
+     }
+     if(host=="codex"){
+      if(step==0){
+       var text=body.Text;
+       check(text.Contains("左下角头像") && text.Contains("「设置」") && text.Contains("Ctrl+,") &&
+         text.Contains("「插件」") && text.Contains("「连接」") && text.Contains("顶部的「MCP」") &&
+         text.Contains("classpage") && text.Contains("蓝色") && note.Text.Contains("下一步"),"Codex route");
+      }else{
+       check(body.Text.Contains("返回应用") && body.Text.Contains("studio_session_pair"),"return to chat");
+       if(mode=="wait")check(note.Text.Contains("继续配对") && !note.Text.Contains("粘贴"),"no repeated send");
+       if(mode=="prepare")check(note.Text.Contains("复制提示词") && note.Text.Contains("发送一次"),"copy destination");
+      }
+      if(args.Length==2){
+       // Paint the client area without triggering Shown and launching a real host check.
+       var panel=f.Controls[0];
+       panel.Font=f.Font;panel.BackColor=f.BackColor;panel.ForeColor=f.ForeColor;
+       panel.Parent=null;
+       panel.Size=f.ClientSize;
+       panel.CreateControl();
+       panel.PerformLayout();
+       using(var bmp=new Bitmap(panel.Width,panel.Height)){
+        panel.DrawToBitmap(bmp,new Rectangle(0,0,bmp.Width,bmp.Height));
+        bmp.Save(Path.Combine(args[1],"codex-"+mode+"-"+step+".png"),System.Drawing.Imaging.ImageFormat.Png);
+       }
+       f.Controls.Add(panel);
+      }
      }
      foreach(string n in new[]{"instruction","heading","body","status","position"}){
       var c=(Label)item(f,n);
