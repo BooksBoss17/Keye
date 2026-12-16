@@ -50,10 +50,28 @@ async function check(p) {
     await measure("about");
     const pane=dialog.locator('[data-page=about]');
     assert.deepEqual(await pane.locator("h3").allTextContents(), [
-      "使用内置 Agent 或连接外部客户端","与 Agent 协同创作","把静态内容变成可交互的演示"
+      "使用内置 Agent 或连接外部客户端","与 Agent 协同创作","把静态内容变成可交互的演示","内置 Agent 的来源"
     ]);
     const about=await pane.innerText();
-    assert(about.includes("可页内置 Agent 以 DeepSeek Harness 核心及其部分插件为原型。"));
+    assert(about.includes("可页内置 Agent 基于 DeepSeek 开源的 DeepSeek Harness（DSH）开发。"));
+    const origin=pane.getByRole("heading",{name:"内置 Agent 的来源",exact:true});
+    assert.equal(await origin.count(),1);
+    assert(await origin.evaluate(h=>h.previousElementSibling?.id==="copyStatus" &&
+      h.nextElementSibling?.textContent.includes("整理上下文") &&
+      h.nextElementSibling?.textContent.includes("预览草稿") &&
+      h.nextElementSibling?.nextElementSibling===h.parentElement.lastElementChild &&
+      h.parentElement.lastElementChild.textContent.includes("框架已随可页安装")));
+    await main.evaluate(n=>{n.scrollTop=n.scrollHeight;});
+    await delay(90);
+    const bottom=await main.evaluate(n=>{
+      const box=n.getBoundingClientRect();
+      const last=n.querySelector('[data-page="about"]').lastElementChild.getBoundingClientRect();
+      return {visible:last.bottom<=box.bottom+1 && last.bottom>box.top,overflow:n.scrollWidth-n.clientWidth};
+    });
+    assert(bottom.visible && bottom.overflow<2,JSON.stringify(bottom));
+    if(pic) await snap("origin-"+width);
+    await main.evaluate(n=>{n.scrollTop=0;});
+    await delay(90);
     assert(!/原生\s*Agent/i.test(about));
     for (const phrase of ["内置 Agent 的幻灯片创作与演示软件","生成整份幻灯片","同时编辑","当前页",
         "点选元素","框出区域","画笔","黑板","GitHub 账号"]) assert(about.includes(phrase), phrase);

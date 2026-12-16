@@ -21,7 +21,6 @@ let docId = "",
 const messageDraft = new Map();
 const attachingFiles = new Set();
 const attachmentDrafts=new Map();
-const pendingFiles=new Map();
 const readableFile=/\.(?:pdf|docx?|pptx?|png|jpe?g|gif|webp|bmp|tiff?|txt|md|csv)$/i;
 function apiFileMode(){
   return workerDeck===docId && !!workerModel;
@@ -33,31 +32,39 @@ async function attachmentAsset(file){
   const result=await api("/api/asset",file,{headers:{"Content-Type":type||"application/octet-stream"}});
   return {asset:result.asset,name:file.name};
 }
-async function prepareMessageFiles(key,text,context){
-  const attached=draftImages(key), active=workerModel && workerDeck===docId, native=apiFileMode();
-  const images=new Set(),documents=[],lines=[];
-  for(const line of text.split(/\r?\n/)){
-    const item=attached.get(line.trim()),pending=pendingFiles.get(key)?.get(line.trim());
-    if(pending && native){
-      documents.push(await attachmentAsset(pending));
-      lines.push(pending.name);
-    }else if(typeof item==="string" && active){
-      images.add(item);lines.push(line.trim().split(/[\\/]/).pop());
-    }else{
-      let value=line;
-      for(const [token,ref] of attached){
-        if(!ref || typeof ref!=="object" || !line.includes(token))continue;
-        if(!native)throw Error("这是 API 附件。请重新连接 API，或删除附件行后再发送");
-        if(!documents.includes(ref))documents.push(ref);
-        value=value.replaceAll(token,ref.name);
+function chatAvailable(){
+  return SessionDock.ready && (apiFileMode() || SessionDock.canChat);
+}
+// Attachments are separate from the editable text. Only include file names on the
+// wire, alongside the same ordered, locally stored asset references as before.
+function prepareMessageFiles(key,text,context){
+  if(!apiFileMode())return text;
+  const refs=[...draftImages(key).values()];
+  if(!refs.length)return text;
+  context.documentAttachments=refs;
+  return [text,...refs.map(f=>f.name)].filter(Boolean).join("\n");
+}
+function apiDraftKey(key){
+  const id="api:"+key;
+  // Recover draft markers left by earlier desktop builds without reviving removed files.
+  if(restoreDraft(id)==null && !draftImages(id).size){
+    const old=restoreDraft(key)||"";
+    if(old.includes("【附件 ")){
+      let body=old;
+      const existing=draftImages(key);
+      for(const [token,ref] of existing){
+        if(!ref || typeof ref!=="object" || !body.includes(token))continue;
+        draftImages(id).set(uuid(),ref);
+        existing.delete(token);
+        body=body.replaceAll(token,"");
       }
-      if(native && /【附件 \d+：/.test(value))throw Error("附件标记已改变，请删除该行并重新添加文件");
-      lines.push(value);
+      if(body!==old){
+        messageDraft.set(id,body.trimEnd());
+        messageDraft.set(key,"");
+      }
     }
   }
-  if(images.size)context.imageAttachments=[...images];
-  if(documents.length)context.documentAttachments=documents;
-  return lines.join("\n");
+  return id;
 }
 function draftImages(key) {
   if(!attachmentDrafts.has(key)){
@@ -74,7 +81,7 @@ function restoreDraft(key) {
 addEventListener("pagehide", () => {
   try {
     for(const [key,items] of attachmentDrafts){
-      if(items.size && restoreDraft(key))sessionStorage.setItem("keye-images/"+key,JSON.stringify([...items]));
+      if(items.size && (key.startsWith("api:") || restoreDraft(key)))sessionStorage.setItem("keye-images/"+key,JSON.stringify([...items]));
       else sessionStorage.removeItem("keye-images/"+key);
     }
     for (const [key,text] of messageDraft) {
@@ -89,7 +96,7 @@ function showEffort(model,definition){
   const picker=$("effortPicker"),menu=$("messageEffort");
   const visible=!!model && !!definition?.levels?.length;
   picker.hidden=!visible;
-  if(!visible){activeEffort=null;return;}
+  if(!visible){messageSlider.release();activeEffort=null;return;}
   const key="keye.effort/"+docId+"/"+definition.revision;
   if(activeEffort===key)return;
   activeEffort=key;
@@ -175,7 +182,7 @@ const renderNativeLoop=(()=>{
     if(!items.length){plan.open=false;return;}
     const done=items.filter(x=>x.status==="completed").length;
     const active=items.find(x=>x.status==="in_progress");
-    plan.querySelector("summary").textContent="任务进度 "+done+"/"+items.length+(active?" · "+active.content:"");
+    plan.querySelector("summary").textContent="任务进度 "+done+"/"+items.length+(active?" · "+active.content:done===items.length?" · 计划已完成，正在核对":"");
     plan.querySelector("ol").replaceChildren(...items.map(x=>{
       const li=nodes("li",x.content);li.dataset.state=x.status;return li;
     }));
@@ -1594,6 +1601,7 @@ function renderDesign() {
         choose([]);
         setAuthoringScope(scope);
         showDock("chat",true);
+        if (!chatAvailable())return SessionDock.dialog();
         const target = scope === "deck" ? "这份幻灯片的所有页面" : "当前第 "+(S.deck.order.indexOf(pageId)+1)+" 页";
         const instruction = "请统一"+target+"的配色，使用主题色 "+S.deck.theme.accent+
           "（页面底色 "+slide().background+"）。将主题色用于标题、重点和图表，保持文字清晰可读，保留内容和动画。";
@@ -1874,6 +1882,66 @@ let currentDraft = "",
   shownPageOrder,
   shownSessionMarker,
   feedbackSending = false;
+function updateSendState(){
+  const content=$("message").value.trim() || (apiFileMode() && draftImages(currentDraft).size);
+  $("sendFeedback").disabled=!chatAvailable() || feedbackSending || attachingFiles.has(currentDraft) || !content;
+  AgentInbox.paint();
+}
+function paintFiles(){
+  const list=$("apiFiles"), key=currentDraft;
+  const items=apiFileMode()?draftImages(key):null;
+  const locked=feedbackSending || attachingFiles.has(key);
+  $("addFeedbackFiles").disabled=locked;
+  const stamp=JSON.stringify([key,items?[...items.keys()]:[]]);
+  if(list.dataset.stamp!==stamp){
+    list.dataset.stamp=stamp;
+    list.hidden=!items?.size;
+    list.replaceChildren();
+    if(items)for(const [id,ref] of items){
+      const chip=ReplyReader.fileChip(ref.name);
+      const remove=nodes("button","×");
+      remove.type="button";
+      remove.title="移除 "+ref.name;
+      remove.setAttribute("aria-label",remove.title);
+      remove.onclick=()=>{
+        if(key!==currentDraft || !apiFileMode() || feedbackSending || attachingFiles.has(key))return;
+        items.delete(id);
+        clearPendingEnter();
+        paintFiles();
+        updateSendState();
+        $("message").focus({preventScroll:true});
+      };
+      chip.append(remove);
+      list.append(chip);
+    }
+    list.scrollLeft=list.scrollWidth;
+  }
+  for(const b of list.querySelectorAll("button"))b.disabled=locked;
+}
+function paintConnection(){
+  const connected=chatAvailable(), active=apiFileMode();
+  const control=$("connectAgent");
+  const shell=$("conversation");
+  const field=$("message");
+  SessionDock.paintStatus(active);
+  // The single disconnected action occupies the whole dock. A bound Agent
+  // already has a management button in the header.
+  if(connected && active){
+    if(control.parentElement===shell)$("contextMeter").after(control);
+    control.textContent=control.title="API · "+workerModel;
+  }else{
+    if(control.parentElement!==shell)shell.prepend(control);
+    control.textContent=control.title="连接模型";
+  }
+  control.hidden=connected && !active;
+  composer.hidden=!connected;
+  field.disabled=!connected;
+  if(!connected){
+    clearPendingEnter();
+    closeCommands();
+    composer.classList.remove("file-hover");
+  }
+}
 function renderDock(keepNotes = false) {
   if ($("editorSettings").open) updateConnectionSettings();
   renderChat();
@@ -1915,18 +1983,18 @@ function renderDock(keepNotes = false) {
     return;
   }
   const scope = authoringScope;
-  const key = scope === "page" || scope === "auto" ? docId + "/" + pageId :
+  const pageKey = scope === "page" || scope === "auto" ? docId + "/" + pageId :
     JSON.stringify([docId, scope, scope === "deck" ? "" : pageId]);
+  const key = apiFileMode() ? apiDraftKey(pageKey) : pageKey;
   if (key !== currentDraft) {
     closeCommands();
     currentDraft = key;
     $("message").value = restoreDraft(key) || "";
-    $("message").disabled = false;
   }
-  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || ((SessionDock.pending || SessionDock.expired) && !(workerModel && workerDeck===docId)) || !$("message").value.trim();
-  AgentInbox.paint();
+  paintConnection();
+  paintFiles();
+  updateSendState();
   const activeModel=workerDeck===docId && workerModel;
-  SessionDock.paintStatus(!!activeModel);
   if(!activeModel||workerEffort?.engine!=="native")closeCommands();
   showEffort(activeModel,workerEffort);
   contextMeter(activeModel,workerEffort);
@@ -1936,13 +2004,10 @@ function renderDock(keepNotes = false) {
     : "添加文件路径";
   $("addFeedbackFiles").title=fileHint;
   $("addFeedbackFiles").setAttribute("aria-label",fileHint);
-  $("connectAgent").textContent=activeModel?"API · "+activeModel:"连接模型";
-  $("connectAgent").title = activeModel?"API · "+activeModel:SessionDock.bound?SessionDock.describe():"连接模型";
   const layers = feedbackSelection().map(id => obj(id).name || id);
   const where = layers.length ? layers.join("、") : region ? "圈选区域" :
     areaMode ? "请先划区" : scope === "auto" ? "" : "整页";
-  $("message").placeholder = !activeModel && SessionDock.expired ? "提示词已失效，请重新连接。草稿会保留" :
-    !activeModel && SessionDock.pending ? "等待聊天确认，可以先写草稿。点击连接状态查看步骤" : scope === "deck" ? "输入整份幻灯片的修改要求" :
+  $("message").placeholder = scope === "deck" ? "输入整份幻灯片的修改要求" :
     scope === "scene" ? "描述要演示的过程或互动方式" : activeModel&&workerEffort?.engine==="native" ? "输入修改要求、拖入文件，或输入 / 查看命令" : "输入修改要求，或将文件拖到这里";
   const pageLabel = "第 " + (S.deck.order.indexOf(pageId) + 1) + " 页";
   const details = scope === "deck" ? [layers.length && pageLabel, layers.join("、"), "共 " + S.deck.order.length + " 页"] :
@@ -2023,6 +2088,7 @@ function renderChat() {
     entries.push(empty);
   }
   logPane.replaceChildren(...entries);
+  try { ApiTimeline.attach(); } catch { /* Optional work display. */ }
   AgentActivity.updateTranscript();
   if (followChat) latestMessage();
   else logPane.scrollTop = oldScroll;
@@ -2031,7 +2097,7 @@ function showDock(view, focus = false) {
   dockView = view;
   dockOpen = true;
   renderDock();
-  if (focus) $("message").focus();
+  if (focus) $(chatAvailable()?"message":"connectAgent").focus();
 }
 for (const radio of $("authoringScope").querySelectorAll("input")) {
   radio.onclick = () => {
@@ -2087,16 +2153,17 @@ $("message").oninput = (e) => {
   showCommands(e.target.value);
   clearPendingEnter();
   messageDraft.set(currentDraft, e.target.value);
-  $("sendFeedback").disabled = feedbackSending || attachingFiles.has(currentDraft) || !SessionDock.ready || ((SessionDock.pending || SessionDock.expired) && !(workerModel && workerDeck===docId)) || !e.target.value.trim();
-  AgentInbox.paint();
+  updateSendState();
 };
 async function sendFeedback(interrupt) {
   clearPendingEnter();
   const key = currentDraft,
     message = $("message").value;
-  if (feedbackSending || attachingFiles.has(key) || !message.trim()) return;
+  if (!chatAvailable() || feedbackSending || attachingFiles.has(key)) return;
+  if (!message.trim() && !(apiFileMode() && draftImages(key).size)) return;
   if ($("toast").textContent === enterCancelled) $("toast").hidden = true;
   feedbackSending = true;
+  paintFiles();
   $("sendFeedback").disabled = true;
   AgentInbox.paint();
   try {
@@ -2109,7 +2176,7 @@ async function sendFeedback(interrupt) {
     } else if (scope !== "page") context.scope = scope;
     const deck = docId, profile=workerEffort?.revision, receiver=workerModel;
     if(workerModel && workerDeck===docId && activeEffort)context.apiEffort=$("messageEffort").value;
-    const outgoing=await prepareMessageFiles(key,message.trim(),context);
+    const outgoing=prepareMessageFiles(key,message.trim(),context);
     if(deck!==docId || key!==currentDraft || profile!==workerEffort?.revision || receiver!==workerModel)
       throw Error("当前文稿或连接已变化，请检查后重新发送");
     if (await SessionDock.send(context, outgoing, S.revision, interrupt)) {
@@ -2117,10 +2184,9 @@ async function sendFeedback(interrupt) {
         selectInspector("chat");
         latestMessage();
       }
-      if (restoreDraft(key) === message) {
+      draftImages(key).clear();
+      if ((restoreDraft(key)||"") === message) {
         messageDraft.set(key, "");
-        draftImages(key).clear();
-        pendingFiles.delete(key);
         if (key === currentDraft) $("message").value = "";
       }
     }
@@ -2232,7 +2298,7 @@ grip.onkeydown = (e) => {
       dock.getBoundingClientRect().height + (e.key === "ArrowUp" ? 24 : -24),
     );
 };
-$("connectAgent").onclick = () => SessionDock.dialog().catch(e=>toast(e.message));
+$("connectAgent").onclick = () => SessionDock.dialog(apiFileMode()?"api":"agent").catch(e=>toast(e.message));
 function findText() {
   const body = openDialog("查找幻灯片内容"),
     input = nodes("input"),
@@ -3624,7 +3690,7 @@ if (!desktop) {
 
 async function addFeedbackFiles(files) {
   const key = currentDraft;
-  if (!files.length || !key) return;
+  if (!files.length || !key || !chatAvailable() || feedbackSending) return;
   if (attachingFiles.has(key)) return toast("上一批文件正在处理，请稍后添加");
   attachingFiles.add(key);
   renderDock(true);
@@ -3646,14 +3712,12 @@ async function addFeedbackFiles(files) {
     if(apiFileMode()){
       if(!desktop && !window.confirm("将附件保存在本机幻灯片库？发送时会把内容交给所选 API。"))return;
       const items=draftImages(key);
+      if(items.size+files.length>12)throw Error("每条消息最多添加 12 个附件");
       for(const file of files){
         const ref=await attachmentAsset(file);
-        let n=items.size+1,token;
-        do{token="【附件 "+n+++"："+file.name+"】";}while(items.has(token));
-        items.set(token,ref);
-        append([token]);
+        items.set(uuid(),ref);
+        if(currentDraft===key)paintFiles();
       }
-      if(currentDraft===key)toast("已添加 "+files.length+" 个附件。发送时将内容交给所选 API，删除附件行可取消。",4000);
       return;
     }
     const nativeFiles=desktop?files:[];
@@ -3668,8 +3732,6 @@ async function addFeedbackFiles(files) {
         const result=await api("/api/asset",file,{headers:{"Content-Type":mime}});
         draftImages(key).set(path,result.asset);
       }
-      if(!pendingFiles.has(key))pendingFiles.set(key,new Map());
-      pendingFiles.get(key).set(path,file);
       append([path]);
     }
   } catch (error) { toast(error.message); }
@@ -3684,11 +3746,29 @@ $("message").addEventListener("paste",e=>{
   addFeedbackFiles(Array.from(e.clipboardData.files));
 });
 const composer = $("message").closest(".composer");
-$("addFeedbackFiles").onclick = () => $("feedbackFiles").click();
+$("apiFiles").addEventListener("wheel",e=>{
+  const list=e.currentTarget;
+  if(!e.deltaY || e.ctrlKey || list.scrollWidth<=list.clientWidth)return;
+  e.preventDefault();
+  list.scrollLeft+=e.deltaY;
+},{passive:false});
+for(const type of ["dragover","drop"])$("connectAgent").addEventListener(type,e=>{
+  if(chatAvailable() || !e.dataTransfer?.types.includes("Files"))return;
+  e.preventDefault();
+  e.stopPropagation();
+  e.dataTransfer.dropEffect="none";
+});
+$("addFeedbackFiles").onclick = () => {
+  if(!chatAvailable())return;
+  const picker=$("feedbackFiles");
+  picker.dataset.draft=currentDraft;
+  picker.click();
+};
 $("feedbackFiles").onchange = e => {
   const files = Array.from(e.target.files);
   e.target.value = "";
-  addFeedbackFiles(files);
+  if(!e.target.dataset.draft || e.target.dataset.draft===currentDraft)addFeedbackFiles(files);
+  delete e.target.dataset.draft;
 };
 composer.addEventListener("dragover", e => {
   if (!e.dataTransfer.types.includes("Files")) return;

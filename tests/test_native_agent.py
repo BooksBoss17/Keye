@@ -305,3 +305,94 @@ class NativeCommitTests(unittest.TestCase):
         self.assertEqual(state['feedback'][0]['context']['nativeResult']['edits'],1)
         self.assertEqual(state["deck"]["slides"]["p1"]["elements"]["a"]["text"],"新文字")
         self.assertTrue(state["canUndo"])
+
+
+class LiveApiTest(unittest.TestCase):
+    def stream(self,frames,**kwargs):
+        from io import BytesIO
+        import time
+        data=b": keepalive\r\n\r\n"+b"".join(
+            b"data: "+json.dumps(obj,ensure_ascii=False).encode()+b"\r\n\r\n" for obj in frames)
+        return model_profiles._stream_response(BytesIO(data+b"data: [DONE]\n\n"),kwargs,time.monotonic()+2)
+
+    def chunk(self,delta,stop=None):
+        return dict(choices=[dict(index=0,delta=delta,finish_reason=stop)])
+
+    def test_interleaved_calls_and_usage(self):
+        def frag(i,fn,args):
+            return dict(index=i,id="c"+str(i),function=dict(name=fn,arguments=args))
+        parts=[]
+        r=self.stream([self.chunk(dict(reasoning_content="查看")),self.chunk(dict(reasoning_content="页面")),
+            self.chunk(dict(tool_calls=[frag(1,"list_","{"),frag(0,"read_","{")])),
+            self.chunk(dict(tool_calls=[frag(0,"slide",'"page":"p1"}'),frag(1,"slides","}")]),"tool_calls"),
+            dict(choices=[],usage={"total_tokens":42})],_display=parts.append)
+        msg=r["choices"][0]["message"]
+        self.assertEqual(parts,["查看","页面"])
+        self.assertEqual(msg["reasoning_content"],"查看页面")
+        self.assertEqual([c["function"]["name"]for c in msg["tool_calls"]],["read_slide","list_slides"])
+        self.assertEqual(json.loads(msg["tool_calls"][0]["function"]["arguments"]),{"page":"p1"})
+        self.assertEqual(r["usage"]["total_tokens"],42)
+
+    def test_broken_display_does_not_change_answer(self):
+        def broken(*a):raise OSError()
+        r=self.stream([self.chunk(dict(reasoning_content="界面离线")),self.chunk(dict(content="完")),
+                       self.chunk(dict(content="成"),"stop")],_display=broken,_count=broken)
+        self.assertEqual(r["choices"][0]["message"]["content"],"完成")
+
+    def test_lost_end_never_commits(self):
+        with self.assertRaises(model_profiles.ServiceError):
+            self.stream([self.chunk(dict(content="看似完整"))])
+
+    def test_key_split_across_frames(self):
+        parts=[]
+        with self.assertRaises(model_profiles.ServiceError):
+            self.stream([self.chunk(dict(reasoning_content=s)) for s in ("开始","sk-","123","45")],
+                        key="sk-12345",_display=parts.append)
+        self.assertEqual("".join(parts),"开始")
+
+    def test_view_is_ephemeral_and_scoped(self):
+        from agent_activity import ApiView
+        owner=ApiView()
+        view=owner.start("task")
+        doc=deck()
+        view.staged(doc,[change()],2)
+        job=dict(kind="api",phase="editing",id="task")
+        status=dict(jobs=[job],options=dict(showAgentEdits=True))
+        args=dict(task="task",draftPage=1,batch=2)
+        self.assertEqual(owner.render(status,args)["slide"]["title"],"第二页")
+        for arg in (dict(task="other"),dict(batch=1),dict(draftPage=2)):
+            self.assertFalse(owner.render(status,{**args,**arg}))
+        job["kind"]="direct"
+        self.assertFalse(owner.render(status,args))
+        job["kind"]="api"
+        status["options"]["showAgentEdits"]=False
+        self.assertFalse(owner.render(status,{}))
+        status["options"]["showAgentEdits"]=True
+        job["phase"]="cancelled"
+        self.assertFalse(owner.render(status,args))
+        view.close()
+        view.staged(doc,[change()],3)
+        self.assertIsNone(view.draft)
+        self.assertFalse(view.read(None,True)["running"])
+
+    def test_new_deltas_only(self):
+        from agent_activity import ApiView
+        view=ApiView().start("a")
+        view.event("读取")
+        old=view.read(None,True)["cursor"]
+        view.thought("<script>")
+        view.thought("纯文本")
+        self.assertEqual(view.read(old,True)["events"],[["thought","<script>纯文本"]])
+        view.thought("x"*250000)
+        self.assertTrue(view.read(None,True)["partial"])
+        self.assertLessEqual(view.chars,196608)
+
+    def test_direct_preview_does_not_mutate(self):
+        from agent_activity import ApiView
+        view=ApiView().start("a")
+        doc=deck()
+        edits=[change()]
+        view.staged(doc,edits,1,direct=True)
+        self.assertEqual(view.slide(1,-1)["slide"]["elements"]["a"]["text"],"新文字")
+        self.assertEqual(doc,deck())
+        self.assertEqual(edits,[change()])

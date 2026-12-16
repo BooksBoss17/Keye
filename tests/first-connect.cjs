@@ -56,7 +56,7 @@ function transport(){
   const control=name=>sheet.getByRole("button",{name,exact:true});
   const choose=key=>sheet.getByRole("combobox",{name:"Agent 软件"}).selectOption(key);
   const close=async()=>{await p.click("#dismiss");await sheet.waitFor({state:"hidden"})};
-  const open=async()=>{await p.click("#connectAgent");await sheet.waitFor()};
+  const open=async()=>{await p.click(await p.isVisible("#connectAgent")?"#connectAgent":"#chatDelivery");await sheet.waitFor()};
   const go=async()=>{
     await control("复制连接提示词").dblclick();
     await control("取消配对").waitFor();
@@ -88,7 +88,8 @@ function transport(){
   assert.equal(await sheet.locator("[aria-current=step]").innerText(),"发送提示词");
   assert.doesNotMatch(await sheet.innerText(),/已绑定/);
   await close();
-  await draft.fill("先留在输入框");
+  assert(await draft.isHidden() && await draft.isDisabled());
+  assert(await p.locator("#connectAgent").isVisible());
   await shot("pending-draft");
   report.baseline={pendingVisible:await chip.isVisible(),sendDisabled:await p.locator("#sendFeedback").isDisabled(),
     emptyText:await p.locator(".chat-empty").innerText(),issued:report.issued.length};
@@ -101,12 +102,12 @@ function transport(){
     assert(report.expired.visible);assert.match(report.expired.status,/失效|过期/);
     await chip.click();await sheet.getByText(/提示词已失效/).waitFor();await go();
     assert(old!==await code());await close();
-    assert.equal(await draft.inputValue(),"先留在输入框");assert(await p.locator("#sendFeedback").isDisabled());
+    assert.equal(await draft.inputValue(),"");assert(await p.locator("#sendFeedback").isDisabled());
     await agent.tool("pair",{code:old,host:"Codex",label:"旧连接"},true);
     await p.waitForFunction(()=>document.getElementById("chatDelivery").textContent.includes("失效"),null,{timeout:9500});
-    await chip.click();await control("改为本机待办").click();await close();
-    assert(await p.locator("#sendFeedback").isEnabled());assert.equal(await draft.inputValue(),"先留在输入框");
-    report.checks.push("real expiry, stale code rejected, no accidental rerouting, explicit local fallback");
+    await chip.click();assert.equal(await control("改为本机待办").count(),0);await close();
+    assert(await draft.isHidden() && await draft.isDisabled());assert.equal(await draft.inputValue(),"");
+    report.checks.push("real expiry, stale code rejected, no accidental rerouting, composer remains locked");
     assert.deepEqual(report.errors,[]);report.pass=true;console.log(report.checks);return;
   }
   assert(report.baseline.sendDisabled);assert.equal(report.baseline.issued,1);
@@ -118,10 +119,10 @@ function transport(){
   assert(await clip()===first);assert.equal(report.issued.length,1);
   await control("取消配对").click();await control("复制连接提示词").waitFor();
   await close();
-  assert.equal(await draft.inputValue(),"先留在输入框");
+  assert.equal(await draft.inputValue(),"");
   assert.match(await p.locator(".chat-empty").innerText(),/连接模型/);
   await shot("without-agent");await open();
-  report.checks.push("double click, leave and resume, unchanged prompt, draft preserved on cancel");
+  report.checks.push("double click, leave and resume, unchanged prompt, no edit while disconnected");
   await choose("claude");await p.evaluate(()=>window.denyCopy=true);
   await go();
   const prompt=sheet.getByLabel("连接指令",{exact:true});
@@ -147,7 +148,15 @@ function transport(){
     await shot("bound-"+key);
     await control("去写留言").click();
     await p.waitForFunction(()=>document.activeElement===document.getElementById("message"));
-    if(key==="codex")assert.equal(await draft.inputValue(),"先留在输入框");
+    assert(await draft.isVisible() && await draft.isEnabled());
+    assert(await p.locator("#connectAgent").isHidden());
+    if(key==="codex"){
+      assert.equal(await draft.inputValue(),"");
+      p.once("dialog",d=>d.accept());
+      await p.locator("#feedbackFiles").setInputFiles({name:"test.txt",mimeType:"text/plain",buffer:Buffer.from("sample")});
+      await p.waitForFunction(()=>document.querySelector("#message").value.includes("test"));
+      assert.equal(await p.locator("#apiFiles .api-file").count(),0);
+    }
     assert((await chip.getAttribute("title")).includes(label));
     if(key==="codex")assert((await p.locator(".chat-empty").innerText()).includes(label));
     const question="你好 · "+key,reply="已收到 · "+key;

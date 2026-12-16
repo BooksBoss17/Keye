@@ -25,6 +25,7 @@ const AgentActivity = (() => {
   }
 
   function reset() {
+    ApiTimeline.reset();
     AgentInbox.reset();
     ++generation;
     clearTimeout(timer);
@@ -150,7 +151,7 @@ const AgentActivity = (() => {
     }
     let changed = false;
     for (const box of el("feedbackLog").querySelectorAll(".chat-writes")) {
-      const events = steps.get(box.parentElement.dataset.message) || [];
+      const events = steps.get(box.closest(".feedback").dataset.message) || [];
       const count = options.showAgentEdits === false ? 0 :
         Math.max(Number(box.dataset.count), events.at(-1)?.steps || 0);
       const key = count + "/" + (events.at(-1)?.revision ?? "");
@@ -339,6 +340,7 @@ const AgentActivity = (() => {
       for (const id of map.keys()) if (!pool.some(j => j.id === id)) map.delete(id);
     }
     preferences(data.options);
+    try { ApiTimeline.receive(data, key); } catch { /* Never interrupt the progress bar or stop button. */ }
     if (data.events.some(e => e.revision != null)) updateTranscript();
   }
 
@@ -347,7 +349,7 @@ const AgentActivity = (() => {
     const room = SessionDock.room;
     try {
       if (room) {
-        const data = await api("/api/agent/status",{deck:key,room,since:lastSeq},{signal:AbortSignal.timeout(4500)});
+        const data = await api("/api/agent/status",{deck:key,room,since:lastSeq,viewSince:ApiTimeline.cursors()},{signal:AbortSignal.timeout(4500)});
         if (epoch !== generation || room !== SessionDock.room) return;
         receive(data);
       }
@@ -452,4 +454,265 @@ const AgentActivity = (() => {
   return {reset, start, pause, preferences, reposition, sync, updateTranscript,
     get interruptAllowed(){return options.allowAgentInterrupt ?? workspaceOptions.allowAgentInterrupt ?? true;},
     deliveryChanged:()=>{if(current?.phase==="queued")show();}};
+})();
+
+// A task owns its own disclosure. Reattaching it after a chat refresh preserves reading
+// position and the reader's choices. No draft goes through the editable canvas or undo stack.
+const ApiTimeline = (() => {
+  const records = new Map();
+  const log = document.getElementById("feedbackLog");
+  const button = (title, action) => {
+    const b = nodes("button", title);
+    b.type = "button";
+    b.onclick = action;
+    return b;
+  };
+  function follow() {
+    if (followChat && log.clientHeight && !getSelection()?.toString()) latestMessage();
+  }
+  function discardPreview(rec) {
+    rec.request?.abort();
+    rec.request = null;
+    rec.size?.disconnect();
+    if (rec.zoom?.matches(":popover-open")) rec.zoom.hidePopover();
+    rec.zoom?.remove();
+    rec.panel?.remove();
+    rec.box.querySelector(".api-draft-shell")?.remove();
+    rec.batch = rec.panel = rec.zoom = rec.size = null;
+  }
+  function preview(rec, batch) {
+    if (batch === rec.batch) return;
+    discardPreview(rec);
+    if (!batch) return;
+    rec.batch = batch;
+    const panel = rec.panel = nodes("div","","api-draft");
+    const head = nodes("div","","api-draft-head");
+    const stage = nodes("div","","api-draft-stage");
+    const label = nodes("span","正在载入草稿…");
+    const caption = nodes("span","只读草稿 · 尚未写入");
+    const zoom = rec.zoom = nodes("div","","api-draft-zoom");
+    zoom.popover = "auto";
+    zoom.setAttribute("aria-label","只读草稿预览");
+    document.body.append(zoom);
+    const shell = nodes("div","","api-draft-shell");
+    const toggle = button("放大", () => {
+      if (zoom.matches(":popover-open")) return zoom.hidePopover();
+      zoom.append(panel);
+      zoom.showPopover();
+      toggle.textContent = "缩小";
+    });
+    zoom.ontoggle = () => {
+      if (rec.zoom === zoom && !zoom.matches(":popover-open")) {
+        shell.append(panel);
+        toggle.textContent = "放大";
+      }
+    };
+    panel.onkeydown = e => e.stopPropagation();
+    let index=0, image=null;
+    rec.size = new ResizeObserver(() => {
+      if (image && stage.firstChild && stage.clientWidth)
+        Classpage.fit(stage.firstChild,stage,image);
+    });
+    rec.size.observe(stage);
+    const prev = button("上一页",()=>load(index-1));
+    const next = button("下一页",()=>load(index+1));
+    const foot = nodes("div","","api-draft-foot");
+    head.append(caption,toggle);
+    foot.append(prev,label,next);
+    stage.inert = true;
+    panel.append(head,stage,foot);
+    shell.append(panel);
+    rec.box.append(shell);
+    async function load(page) {
+      const request = rec.request = new AbortController();
+      prev.disabled = next.disabled = true;
+      try {
+        const data = await api("/api/agent/draft",{
+          deck:rec.deck, room:SessionDock.room, task:rec.task, batch, draftPage:page
+        },{signal:AbortSignal.any([request.signal,AbortSignal.timeout(4500)])});
+        if (request.signal.aborted || rec.batch!==batch || rec.deck!==docId) return;
+        if (!data.slide) throw Error();
+        // No media playback, remote pages or user scripts while inspecting a tentative page.
+        for (const obj of Object.values(data.slide.elements)) {
+          if (obj.type==="video" || obj.type==="audio") obj.type="component";
+        }
+        const canvas = nodes("div");
+        if (data.web) {
+          canvas.textContent = "网页内容将在写入后显示";
+        } else {
+          Classpage.mount(canvas,data,data.slide,id=>"/asset/"+encodeURIComponent(id));
+        }
+        stage.style.aspectRatio = data.width+"/"+data.height;
+        stage.replaceChildren(canvas);
+        stage.hidden=false;
+        image = data.web ? null : data;
+        if (image) Classpage.fit(canvas,stage,data);
+        index=data.index;
+        label.textContent = (index+1)+" / "+data.count+" · "+(data.slide.title || "未命名");
+        label.title=label.textContent;
+        prev.disabled=index===0;
+        next.disabled=index+1>=data.count;
+        follow();
+      } catch {
+        if (!request.signal.aborted) {
+          label.textContent="暂时无法预览";
+          stage.hidden = true;
+          prev.disabled = index===0;
+          next.disabled = !image || index+1>=image.count;
+        }
+      }
+    }
+    load(-1);
+  }
+  function create(task,deck,running) {
+    const box=nodes("details","","api-process");
+    const summary=nodes("summary");
+    const title=nodes("span");
+    const body=nodes("div","","api-steps");
+    summary.append(title);
+    box.append(summary,body);
+    box.open=running;
+    box.setAttribute("aria-live","off");
+    box.ontoggle=()=>{
+      if (!box.open && rec.zoom?.matches(":popover-open")) rec.zoom.hidePopover();
+    };
+    const rec={task,deck,box,title,body,running,count:0,batch:null,chars:0};
+    records.set(task,rec);
+    return rec;
+  }
+  function append(rec,kind,value) {
+    const {body}=rec;
+    if (kind==="thought") {
+      if (!rec.thought) {
+        const line=nodes("details","","api-thought");
+        const head=nodes("summary");
+        const tail=nodes("span");
+        const full=nodes("div","","api-thought-text");
+        head.append(nodes("span","思考"),tail);
+        line.append(head,full);
+        body.append(line);
+        line.ontoggle=()=>{ if (!line.open) tail.scrollLeft=tail.scrollWidth; };
+        rec.thought={line,tail,full};
+        rec.count++;
+      }
+      const {tail,full}=rec.thought;
+      full.append(document.createTextNode(value));
+      tail.textContent=(tail.textContent+value).slice(-180).replace(/\s+/g," ");
+      if (rec.box.open) tail.scrollLeft=tail.scrollWidth;
+      rec.latest="思考中";
+    } else {
+      rec.thought=null;
+      const row=nodes("div",value,"api-operation");
+      row.dataset.kind=kind;
+      body.append(row);
+      rec.latest=value;
+      rec.count++;
+    }
+    rec.chars+=value.length;
+    while (body.childElementCount>1 && (body.childElementCount>320 || rec.chars>196608)) {
+      const node=body.firstChild;
+      rec.chars-=node.querySelector(".api-thought-text")?.textContent.length ?? node.textContent.length;
+      node.remove();
+      body.dataset.partial="true";
+    }
+    if (rec.thought && rec.chars>196608) {
+      rec.thought.full.textContent=rec.thought.full.textContent.slice(-196608);
+      rec.chars=rec.thought.full.textContent.length;
+      body.dataset.partial="true";
+    }
+  }
+  function finish(rec) {
+    if (!rec.running) return;
+    rec.running=false;
+    rec.output?.remove();
+    rec.output=null;
+    rec.box.open=false;
+    for (const line of rec.body.querySelectorAll("details[open]")) line.open=false;
+    discardPreview(rec);
+    rec.box.removeAttribute("data-running");
+  }
+  function attach() {
+    for (const row of log.querySelectorAll(".feedback[data-message]")) {
+      const rec=records.get(row.dataset.message);
+      if (!rec) continue;
+      if (!["pending","queued"].includes(row.dataset.state) && rec.running) {
+        finish(rec);
+        rec.title.textContent="工作过程 · "+rec.count+" 项";
+      }
+      if (rec.box.parentElement!==row) row.querySelector(".reader-heading")?.after(rec.box);
+      const writes = row.querySelector(":scope > .chat-writes");
+      if (writes) rec.box.append(writes);
+      const meta = row.querySelector(".reader-heading small");
+      if (meta && rec.running && meta.textContent.includes("待处理")) meta.textContent=meta.textContent.replace("待处理","处理中");
+    }
+  }
+  function remove(rec) {
+    discardPreview(rec);
+    const writes=rec.box.querySelector(".chat-writes");
+    if (writes) rec.box.after(writes);
+    rec.box.remove();
+    records.delete(rec.task);
+  }
+  function reset() {
+    for (const rec of records.values()) remove(rec);
+  }
+  function receive(data,deck) {
+    if (!data.options.showAgentEdits) return reset();
+    const views=data.views || {};
+    let changed=false;
+    for (const [task,v] of Object.entries(views)) {
+      let rec=records.get(task);
+      if (rec && rec.cursor?.[0]!==v.cursor[0]) {remove(rec);rec=null;}
+      if (!rec) { rec=create(task,deck,v.running); changed=true; }
+      if (v.reset && rec.cursor) {
+        rec.body.replaceChildren();
+        rec.chars=rec.count=0;
+        rec.thought=null;
+      }
+      if (v.partial) rec.body.dataset.partial="true";
+      if (v.events.length && rec.output) {
+        rec.output.remove();
+        rec.output=null;
+        rec.box.dataset.output="";
+      }
+      for (const [kind,value] of v.events) append(rec,kind,value);
+      changed ||= !!v.events.length || rec.running!==v.running || rec.batch!==v.batch;
+      rec.cursor=v.cursor;
+      if (!v.running) finish(rec);
+      if (rec.running) {
+        rec.box.dataset.running="true";
+        preview(rec,v.batch);
+      }
+      const title=rec.running ? v.generating || rec.latest || "正在准备" : "工作过程 · "+rec.count+" 项";
+      if (title!==rec.title.textContent) rec.title.textContent=title;
+      if (rec.box.dataset.output!==(v.generating || "")) {
+        changed=true;
+        rec.box.dataset.output=v.generating || "";
+        if (rec.running && v.generating) {
+          if (!rec.output?.parentElement) {
+            rec.output=nodes("div","","api-operation");
+            rec.body.append(rec.output);
+          }
+          rec.output.textContent=v.generating;
+        } else {
+          rec.output?.remove();
+          rec.output=null;
+        }
+      }
+    }
+    for (const rec of records.values()) {
+      if (rec.running && !views[rec.task]) {
+        finish(rec);
+        rec.title.textContent="工作过程 · "+rec.count+" 项";
+        changed=true;
+      }
+    }
+    while (records.size>12) remove(records.values().next().value);
+    if (changed) {
+      attach();
+      follow();
+    }
+  }
+  return {attach,receive,reset,cursors:()=>Object.fromEntries(
+    Array.from(records.values(), r=>[r.task,r.cursor]))};
 })();

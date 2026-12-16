@@ -25,22 +25,46 @@ class Pressure(NativeError):
 
 def request(config,payload,active):
     safe={k:config[k] for k in ('endpoint','key','retry','retries') if k in config}
+    view=config.get("_view") if payload.get("tools") else None
+    if view:safe["display"]=True
     blob=compact([safe,payload]).encode()
     with subprocess.Popen([sys.executable,"-I","-B","-X","utf8",str(BASE/'native_provider.py')],
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=FLAGS)as child:
+        # Drain IPC independently of cancellation checks and of any connected UI.
+        data=None
+        def drain():
+            nonlocal data
+            try:
+                child.stdin.write(blob)
+                child.stdin.close()
+                for line in child.stdout:
+                    if not line.endswith(b"\n"):
+                        data=line
+                        break
+                    if view:
+                        try:
+                            frame=json.loads(line)
+                            if "count" in frame:view.count(*frame["count"])
+                            else:view.thought(frame["display"])
+                        except Exception:pass
+            except (OSError,ValueError):
+                pass
+        reader=threading.Thread(target=drain,daemon=True)
+        reader.start()
         try:
             cutoff=time.monotonic()+310
             while True:
                 active()
                 if time.monotonic()>cutoff:raise NativeError("模型请求超时，草稿未提交。")
                 try:
-                    data=child.communicate(blob,timeout=.18)[0]
+                    child.wait(timeout=.18)
                     break
                 except subprocess.TimeoutExpired:
-                    blob=None
+                    pass
         finally:
             if child.poll() is None:child.kill()
             child.wait()
+            reader.join()
     if child.returncode or not data:raise NativeError("模型请求异常结束。")
     result=json.loads(data)
     if result.get("overflow"):raise Pressure(result['error'])
@@ -132,7 +156,8 @@ class Turn:
                 "read_attachment":"读取附件内容","search_attachments":"查找附件内容"}
         if name=="edit_draft":
             labels[name]=f"暂存第 {self.batches+1} 批修改"
-        self.progress(labels[name],args)
+        label=labels[name]
+        self.progress(label,args)
         try:
             data=self.draft.call(name,args)
             reply=dict(ok=True,result=data)
@@ -159,6 +184,12 @@ class Turn:
             blocks=native_loop.images(self.draft)
             if blocks:reply["_blocks"]=blocks
         else:self.messages.append(dict(role="tool",tool_call_id=pending["id"],content=compact(reply)))
+        view=self.config.get("_view")
+        if view:
+            if not reply["ok"]:
+                view.event("本次操作未通过校验","warning")
+            elif name=="edit_draft":
+                view.staged(self.draft.doc,args["edits"],self.batches)
         self.observed.append((name,reply["ok"]))
         self.pending.remove(pending)
         return reply

@@ -60,10 +60,10 @@ class ContextExceeded(ServiceError):
     """An input window overflow, distinct from a truncated completion."""
 
 
-def over_window(error):
+def over_window(error,raw=None):
     if error.code not in (400,413,422):return False
     try:
-        body=json.loads(error.read(65536))
+        body=json.loads(error.read(65536) if raw is None else raw)
         info=body.get("error",body)
         code=str(info.get("code","")).lower()
         text=str(info.get("message","")).lower()
@@ -85,12 +85,153 @@ def http_error(code):
           "服务暂时不可用，请稍后重试。" if 500<=code<600 else "请检查接口配置。")
     return ServiceError(f"模型接口返回 HTTP {code}。"+hint)
 
+def _stream_response(response, config, until):
+    """Reassemble one Chat Completions choice. Only provider display text leaves this function early."""
+    fields = {}
+    calls = {}
+    usage = None
+    finish = None
+    size = 0
+    secret = config.get("key") or ""
+    generated = 0
+    next_count = 1
+    carry = ""
+    check_active = config.get("_check")
+    next_check = time.monotonic() + .18
+
+    def publish(fragment, final=False):
+        # A server echo can span any number of SSE frames.
+        nonlocal carry
+        text = carry + fragment
+        carry = ""
+        if secret:
+            if secret in text:
+                raise ServiceError("模型接口返回了无效内容。")
+            if not final:
+                i = text.find(secret[0], max(0, len(text)-len(secret)+1))
+                while i != -1:
+                    if secret.startswith(text[i:]):
+                        text, carry = text[:i], text[i:]
+                        break
+                    i = text.find(secret[0], i+1)
+        if text:
+            try:
+                config["_display"](text)
+            except Exception:
+                pass
+
+    def part(target, key, value):
+        nonlocal size
+        if not isinstance(value,str):
+            raise ServiceError("模型流式响应格式无效。")
+        size += len(value.encode("utf8"))
+        if size > 8*1024*1024:
+            raise ServiceError("模型响应过大")
+        target.setdefault(key,[]).append(value)
+
+    def frames():
+        nonlocal next_check
+        data = []
+        budget = 0
+        while True:
+            try:
+                line = response.readline(8*1024*1024+1)
+            except Exception as exc:
+                raise ServiceError("接收模型流式响应时连接中断，草稿未提交。") from exc
+            now = time.monotonic()
+            if now > until:
+                raise ServiceError("模型请求超时，草稿未提交。")
+            if check_active and now >= next_check:
+                next_check = now + .18
+                check_active()
+            budget += len(line)
+            if budget > 8*1024*1024:
+                raise ServiceError("模型响应过大")
+            if not line or not line.strip():
+                if data:
+                    yield b"\n".join(data)
+                    data = []
+                budget = 0
+                if not line:
+                    break
+            elif line.startswith(b"data:"):
+                data.append(line[5:].strip())
+
+    for frame in frames():
+        if frame == b"[DONE]":
+            break
+        try:
+            obj = json.loads(frame)
+            if obj.get("error"):
+                raise ServiceError("模型生成中断，草稿未提交。")
+            if obj.get("usage"):
+                usage = obj["usage"]
+            for item in obj.get("choices") or []:
+                if item.get("index",0) != 0:
+                    continue
+                if item.get("finish_reason"):
+                    finish = item["finish_reason"]
+                delta = item.get("delta") or {}
+                for key in ("content","reasoning_content"):
+                    value = delta.get(key)
+                    if value is not None:
+                        part(fields,key,value)
+                        if key == "reasoning_content":
+                            publish(value)
+                        else:
+                            generated += len(value)
+                for raw in delta.get("tool_calls") or []:
+                    index = raw["index"]
+                    if type(index) is not int or not 0 <= index < 8:
+                        raise ServiceError("单次请求的工具操作过多。")
+                    call = calls.setdefault(index,{"type":"function","function":{}})
+                    if raw.get("id"):
+                        call["id"] = raw["id"]
+                    if raw.get("extra_content"):
+                        call["extra_content"] = raw["extra_content"]
+                    for key in ("name","arguments"):
+                        value = (raw.get("function") or {}).get(key)
+                        if value is not None:
+                            part(call["function"],key,value)
+                            if key == "arguments":
+                                generated += len(value)
+                if generated >= next_count and config.get("_count"):
+                    next_count = generated + 256
+                    try:config["_count"](generated, bool(calls))
+                    except Exception:pass
+        except ServiceError:
+            raise
+        except (LookupError,ValueError,TypeError,AttributeError) as exc:
+            raise ServiceError("模型流式响应不完整，草稿未提交。") from exc
+    if not finish:
+        raise ServiceError("模型流式响应中断，草稿未提交。")
+    publish("",True)
+    message = {k:"".join(v) for k,v in fields.items()}
+    message["role"] = "assistant"
+    if calls:
+        message["tool_calls"] = []
+        for i,call in sorted(calls.items()):
+            call["function"] = {k:"".join(v) for k,v in call["function"].items()}
+            message["tool_calls"].append(call)
+    result = dict(choices=[dict(message=message,finish_reason=finish)])
+    if usage:
+        result["usage"] = usage
+    return result
+
+
 def request(config, route, payload=None, timeout=90):
     headers = {"Accept":"application/json"}
     if config["key"]:
         headers["Authorization"] = "Bearer " + config["key"]
     if route=="/models" and reasoning.vendor(config["endpoint"])=="anthropic":
         headers["anthropic-version"]="2026-10-21"
+    stream = bool(config.get("_display") and route == "/chat/completions" and payload)
+    # Preserve the JSON wire format for providers needing opaque, non-delta replay fields.
+    if stream and (config.get("_json_only") or reasoning.vendor(config["endpoint"]) in ("gemini","anthropic")):
+        stream = False
+    if stream:
+        headers["Accept"] = "text/event-stream, application/json"
+        payload = dict(payload, stream=True, stream_options={"include_usage":True})
     if payload is not None:
         headers["Content-Type"] = "application/json"
     req = Request(config["endpoint"] + route, headers=headers,
@@ -104,15 +245,34 @@ def request(config, route, payload=None, timeout=90):
             left=until-time.monotonic()
             if left<=0:raise ServiceError("模型请求超时，请拆分任务后重试。")
             with build_opener(NoRedirect()).open(req, timeout=left) as response:
+                if stream and "text/event-stream" in response.headers.get("Content-Type","").lower():
+                    return _stream_response(response,config,until)
                 result = response.read(8*1024*1024 + 1)
             check(len(result) <= 8*1024*1024, "模型响应过大")
             try:
-                return json.loads(result)
+                obj = json.loads(result)
+                if config.get("_display"):
+                    try:
+                        text = obj["choices"][0]["message"].get("reasoning_content")
+                        if isinstance(text,str) and (not config["key"] or config["key"] not in text):
+                            config["_display"](text)
+                    except Exception:
+                        pass
+                return obj
             except (ValueError, UnicodeError):
                 raise ValueError("接口没有返回有效的 JSON") from None
         except HTTPError as error:
             wait=(error.headers or {}).get("Retry-After","")
-            overflow=over_window(error)
+            # Retry the original non-streaming protocol only on explicit pre-generation rejection.
+            body=None
+            if stream and error.code in (400,422):
+                body = error.read(65536)
+                if b"stream" in body.lower() and any(word in body.lower() for word in
+                        (b"unsupported",b"unknown",b"not support",b"not allowed",b"not permitted",b"unrecognized")):
+                    error.close()
+                    original = {k:v for k,v in payload.items() if k not in ("stream","stream_options")}
+                    return request({**config,"_json_only":True},route,original,until-time.monotonic())
+            overflow=over_window(error,body)
             error.close()
             if overflow:raise ContextExceeded("输入超出模型上下文窗口，请缩小本次范围或减少附件。") from None
             if attempt+1==attempts or error.code not in (429,500,502,503,504):
@@ -134,6 +294,8 @@ def chat(config, messages, timeout):
     output=reasoning.output_limit(config)
     if output:payload["max_tokens"]=output
     reasoning.apply(payload,config)
+    if config.get("_view"):
+        config = dict(config, _display=config["_view"].thought, _count=config["_view"].count)
     response = request(config, "/chat/completions", payload, timeout)
     reasoning.record_context(config,response)
     try:

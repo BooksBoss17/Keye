@@ -1361,3 +1361,88 @@ button.primary:not(:disabled):hover { background: var(--keye-accent-hover); }
 #noBoards p { margin:0; }
 #noBoards .ui-icon { color:var(--keye-accent); width:46px; height:46px; }
 @media(max-height:360px) { #noBoards .ui-icon { display:none; } }
+
+/* The disconnected dock has a single action and no editable controls. */
+#conversation > [hidden], .message-field > [hidden] { display:none; }
+#conversation > #connectAgent {
+  margin:8px 14px 10px;
+  display:grid;
+  place-items:center;
+  min-height:0;
+  border:1.5px dashed #aabfdc;
+  border-radius:10px;
+  background:var(--keye-mist);
+  color:#345782;
+  font-size:14px;
+  font-weight:600;
+  transition:background-color .15s, color .15s, border-color .15s;
+}
+#conversation > #connectAgent[hidden] { display:none; }
+#conversation > #connectAgent:is(:enabled:hover,:focus-visible) {
+  color:var(--keye-accent-ink);
+  border-color:var(--keye-accent);
+  background:#eaf3ff;
+}
+#conversation > #connectAgent:enabled:active { background:#dceaff; }
+@media(prefers-reduced-motion:reduce) {
+  #conversation > #connectAgent { transition:none; }
+}
+.message-field {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  min-width:0;
+  container:message-field / size;
+  border:1px solid var(--keye-field-line);
+  border-radius:6px;
+  background:var(--keye-paper);
+}
+.message-field:focus-within { border-color:var(--keye-accent); outline:1px solid var(--keye-accent); }
+.message-field #message { flex:1; border:0; outline:none; background:transparent; }
+#apiFiles, .api-sent-files { display:flex; align-items:center; gap:6px; min-width:0; }
+#apiFiles {
+  overflow:auto hidden;
+  scrollbar-width:thin;
+  padding:6px 8px 1px;
+  flex:none;
+  overscroll-behavior:contain;
+}
+.api-file {
+  display:inline-flex;
+  align-items:center;
+  min-width:0;
+  max-width:min(100%, 260px);
+  flex:none;
+  padding:3px 8px;
+  color:#235dce;
+  background:#e6efff;
+  border-radius:6px;
+  font-size:12px;
+  line-height:18px;
+  white-space:nowrap;
+  vertical-align:middle;
+}
+.api-file .ui-icon { flex:none; width:15px; height:15px; margin-right:4px; }
+.api-file-name { overflow:hidden; text-overflow:ellipsis; }
+.api-file-type { flex:none; }
+#apiFiles .api-file { padding-right:3px; }
+#apiFiles .api-file button {
+  color:inherit; font:16px/18px system-ui,sans-serif;
+  width:18px; height:18px; min-height:0; margin-left:4px; padding:0; border:0;
+  flex:none; border-radius:50%;
+}
+#apiFiles .api-file button:enabled:hover { background:#cbdfff; color:#134698; }
+#apiFiles .api-file button:focus-visible { outline-offset:0; }
+.api-sent-files { flex-wrap:wrap; justify-content:flex-end; margin:0 0 5px auto; max-width:91%; }
+@container message-field (height < 69px) {
+  #apiFiles { padding-block:2px 0; scrollbar-width:none; }
+  #apiFiles .api-file { padding-block:1px; }
+  .message-field #message { padding-block:1px; }
+}
+@container conversation (height < 132px) {
+  .message-field:has(#apiFiles:not([hidden])) { flex-direction:row; }
+  #apiFiles { max-width:44%; padding:1px 4px; scrollbar-width:none; }
+}
+@container conversation (height < 80px) {
+  #conversation > #connectAgent { margin-block:4px; }
+}

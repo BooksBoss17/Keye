@@ -148,6 +148,22 @@ const ReplyReader = (() => {
     if(!panel.open)panel.showModal();
     paper.scrollTop=0;paper.focus({preventScroll:true});
   }
+  function fileChip(name){
+    const chip=el("span",null,"api-file");
+    chip.title=name;
+    chip.setAttribute("role","listitem");
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("class","ui-icon");
+    svg.setAttribute("aria-hidden","true");
+    const use=document.createElementNS(svg.namespaceURI,"use");
+    use.setAttribute("href","#i-notes");
+    svg.append(use);
+    const dot=name.lastIndexOf(".");
+    const split=dot>0 && name.length-dot<=7 ? dot : name.length;
+    chip.append(svg,el("span",name.slice(0,split),"api-file-name"));
+    if(split<name.length)chip.append(el("span",name.slice(split),"api-file-type"));
+    return chip;
+  }
   function add(row,item,header,location){
     const question=String(item.message||""),reply=String(item.reply||"");
     const stats=item.context?.nativeResult;
@@ -167,7 +183,21 @@ const ReplyReader = (() => {
       stamp.textContent+=" · "+updated.toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
       stamp.title="最后更新 "+updated.toLocaleString("zh-CN");
     }
-    row.append(el("p",previewOf(question),"reader-prompt"),stamp,head);
+    const files=item.context?.apiProfile && item.context.documentAttachments;
+    let prompt=question;
+    if(Array.isArray(files) && files.length && files.every(f=>typeof f?.name==="string")){
+      const group=el("div",null,"api-sent-files");
+      group.setAttribute("role","list");
+      group.setAttribute("aria-label","已发送的附件");
+      for(const f of files)group.append(fileChip(f.name));
+      row.append(group);
+      // Remove only the delivery suffix. A filename typed in the request is user text.
+      const suffix=files.map(f=>f.name).join("\n");
+      if(question===suffix)prompt="";
+      else if(question.endsWith("\n"+suffix))prompt=question.slice(0,-suffix.length-1);
+    }
+    if(prompt)row.append(el("p",previewOf(prompt),"reader-prompt"));
+    row.append(stamp,head);
     if(reply){
       const preview=el("div",null,"reader-preview");
       preview.append(render(previewOf(reply)));
@@ -198,5 +228,5 @@ const ReplyReader = (() => {
     if(origin?.isConnected)origin.focus({preventScroll:true});
     origin=null;
   });
-  return {add,close:()=>{if(panel.open)panel.close()}};
+  return {add,fileChip,close:()=>{if(panel.open)panel.close()}};
 })();

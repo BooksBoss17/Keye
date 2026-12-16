@@ -6,6 +6,8 @@ Only concise targets, never the prompt, credentials or proposed content, go here
 """
 from contextlib import contextmanager
 import hashlib
+import threading
+from collections import deque
 import json
 import time
 
@@ -494,3 +496,155 @@ def edit(store, deck, cmd):
             if row and row["phase"] in ACTIVE:
                 transition(db, deck, task, "waiting" if "feedbackId" in cmd else "failed")
         raise
+
+class ApiView:
+    """Window-local, best-effort display. Never put these objects into feedback or ACP history."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.traces = {}
+
+    def start(self, task):
+        trace = _Trace()
+        with self.lock:
+            self.traces[task] = trace
+            if len(self.traces) > 6:
+                del self.traces[next(iter(self.traces))]
+        return trace
+
+    def render(self, status, args):
+        if not status["options"]["showAgentEdits"]:
+            return {}
+        cursors = args.get("viewSince")
+        page = args.get("draftPage")
+        result = {}
+        for job in status["jobs"]:
+            task = job["id"]
+            with self.lock:
+                trace = self.traces.get(task)
+            if not trace or job["kind"] != "api":
+                continue
+            live = job["phase"] in ("processing","editing")
+            if page is not None:
+                if live and args.get("task") == task:
+                    return trace.slide(args.get("batch"),page)
+                continue
+            since = cursors.get(task) if isinstance(cursors,dict) else None
+            result[task] = trace.read(since,live)
+        return result
+
+
+class _Trace:
+    # The producer only appends short records or swaps a validated immutable document.
+    # Rendering, projecting one slide and serializing happen on a separate HTTP thread.
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.events = deque()
+        self.seq = self.chars = 0
+        self.draft = None
+        self.id = uid()
+        self.closed = False
+        self.generating = ""
+
+    def _append(self, kind, text):
+        if self.closed or not text:
+            return
+        self.generating = ""
+        self.seq += 1
+        self.events.append((self.seq,kind,text))
+        self.chars += len(text)
+        while len(self.events)>4096 or self.chars>196608:
+            self.chars -= len(self.events.popleft()[2])
+
+    def count(self, size, tools):
+        with self.lock:
+            if not self.closed:
+                self.generating = ("正在生成工具参数" if tools else "正在生成答复")+f" · {size:,} 字符"
+
+    def thought(self, text):
+        with self.lock:
+            if isinstance(text,str):
+                self._append("thought",text[-196608:])
+
+    def event(self, label, kind="step"):
+        with self.lock:
+            self._append(kind,label[:180])
+
+    def staged(self, doc, edits, batch, direct=False):
+        try:
+            paths = [e["path"] for e in edits]
+            pid = next((p[1] for p in reversed(paths) if len(p)>1 and p[0]=="slides"),None)
+            with self.lock:
+                if not self.closed:
+                    self.draft = (batch,doc,pid,edits if direct else None)
+                    action = describe(edits)["label"]
+                    location = f"第 {doc['order'].index(pid)+1} 页 · " if pid in doc["order"] else ""
+                    state = "准备核对" if direct else f"已暂存第 {batch} 批"
+                    self._append("draft",f"{state} · {location}{action}（{len(edits)} 项）")
+        except Exception:
+            pass
+
+    def close(self):
+        with self.lock:
+            self.draft = None
+            self.closed = True
+
+    def read(self, cursor, live):
+        with self.lock:
+            seq = self.seq
+            current = cursor == [self.id,seq]
+            rows = [] if current else list(self.events)
+            trimmed = bool(self.events and self.events[0][0]>1)
+            running = live and not self.closed
+            batch = self.draft[0] if running and self.draft else None
+            generating = self.generating if running else ""
+        offset = cursor[1] if (isinstance(cursor,list) and len(cursor)==2 and cursor[0]==self.id
+                               and type(cursor[1]) is int and 0<=cursor[1]<=seq) else 0
+        first = rows[0][0] if rows else 1
+        if offset<first-1:
+            offset=0
+        events = []
+        for index,kind,text in rows:
+            if index<=offset:
+                continue
+            if events and kind=="thought" and events[-1][0]==kind:
+                events[-1][1].append(text)
+            else:
+                events.append((kind,[text]))
+        return dict(cursor=[self.id,seq],reset=not offset,partial=trimmed,running=running,
+                    batch=batch,generating=generating,events=[[kind,"".join(lines)] for kind,lines in events])
+
+    def slide(self, batch, index):
+        with self.lock:
+            snapshot=self.draft
+        if not snapshot or snapshot[0]!=batch or type(index) is not int:
+            return {}
+        _,doc,pid,edits=snapshot
+        if edits is not None:
+            from copy import deepcopy
+            from deck import apply_edits
+            from agent_worker import _restore_layout
+            copied=deepcopy(edits)
+            _restore_layout(doc,copied)
+            doc=apply_edits(doc,doc,copied,authored=True)
+        order=doc["order"]
+        if index==-1:
+            index=order.index(pid) if pid in order else 0
+        if not 0<=index<len(order):
+            return {}
+        page=doc["slides"][order[index]]
+        slide={k:page[k] for k in ("title","background","backdrop","pptTile","pptBackground","order") if k in page}
+        if len(page["order"])>500:
+            return {"skip":True}
+        slide["elements"]={}
+        for key in page["order"]:
+            item=page["elements"][key]
+            if item["type"] in ("component","audio","video"):
+                item={k:item[k] for k in ("x","y","w","h","type","rotation","opacity","name","poster") if k in item}
+            slide["elements"][key]=item
+        if len(json.dumps(slide,ensure_ascii=False))>1500000:
+            return {"skip":True}
+        with self.lock:
+            if snapshot is not self.draft:
+                return {}
+        return dict(index=index,count=len(order),width=doc["width"],height=doc["height"],
+                    web=bool(page.get("webPage")),slide=slide)

@@ -8,6 +8,15 @@ if __name__=="__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     import model_profiles
     config,payload=json.load(sys.stdin.buffer)
+    if config.pop("display",False):
+        def display(text):
+            sys.stdout.buffer.write(json.dumps({"display":text},ensure_ascii=False).encode("utf8")+b"\n")
+            sys.stdout.buffer.flush()
+        def count(size,tools):
+            sys.stdout.buffer.write(json.dumps({"count":[size,tools]}).encode("ascii")+b"\n")
+            sys.stdout.buffer.flush()
+        config["_display"]=display
+        config["_count"]=count
     try:
         result=model_profiles.request(config,"/chat/completions",payload,timeout=300)
         if config.get("key") and config["key"] in json.dumps(result,ensure_ascii=False):

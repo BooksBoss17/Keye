@@ -216,6 +216,7 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
         base = store.state(key)["revision"]
     with store.db() as db:
         deck = store.version(db, key, base)
+    view = (config or {}).get("_view")
     page, scope, adaptive, system, initial_system, content = edit_context(deck, ctx, feedback["message"])
     file_images=[]
     if ctx.get("documentAttachments"):
@@ -225,6 +226,7 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
             raise NativeError("附件的 API 配置已变化，请重新提交。")
         def progress(label, _):
             active()
+            if view:view.event(label)
             with store.db() as db:
                 db.execute("BEGIN IMMEDIATE")
                 agent_activity.transition(db,key,task,"processing",target={"label":label,"slide":ctx["slide"],"objects":[]})
@@ -254,6 +256,7 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
             user["content"] = [{"type":"text","text":user["content"]}, *images]
     def submit(edits, reply):
         active()
+        if view and edits:view.staged(deck,edits,1,direct=True)
         agent_activity.preview(store, key, task, edits)
         active()
         if identity and not model_profiles.is_verified(store,identity):
@@ -267,6 +270,7 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
         if config is not None:
             if identity and not model_profiles.is_verified(store,identity):
                 raise ValueError("模型配置已变更")
+            if view:view.event("分析任务")
             return model_profiles.chat({**config, "_check": active},payload["messages"],timeout)
         req = Request(endpoint.rstrip("/") + "/chat/completions", data=json.dumps(payload).encode(), headers=headers)
         with urlopen(req, timeout=timeout) as response:
@@ -382,11 +386,17 @@ def watch(store, config=None, stop=None, deck_id=None, identity=None):
                     job_config=dict(config)
                     if receiver and "apiEffort" in f["context"]:
                         job_config["effort"]=model_profiles.reasoning.validate(config,f["context"]["apiEffort"])
-                    if native:
-                        from native_agent import process
-                        process(store,deck["id"],f,job_config,identity,stop)
-                    else:
-                        process_one(store, deck["id"], f, config["endpoint"],config["model"],config["key"],config=job_config,identity=identity,stop=stop)
+                    owner=job_config.pop("_views",None)
+                    view=owner.start(f["id"]) if owner else None
+                    if view:job_config["_view"]=view
+                    try:
+                        if native:
+                            from native_agent import process
+                            process(store,deck["id"],f,job_config,identity,stop)
+                        else:
+                            process_one(store, deck["id"], f, config["endpoint"],config["model"],config["key"],config=job_config,identity=identity,stop=stop)
+                    finally:
+                        if view:view.close()
                     failures.pop(f["id"], None)
                 except WorkerStopped:
                     if native:

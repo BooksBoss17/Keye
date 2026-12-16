@@ -201,8 +201,17 @@ def process(store,key,feedback,config,identity,stop):
         agent_activity.check_pending(store,key,task,heartbeat=pulse)
         if pulse:heartbeat=time.monotonic()+10
         if not model_profiles.is_verified(store,identity):raise Conflict("API 配置已变化")
+    view=config.get("_view")
     def progress(label,args):
         active()
+        if view:
+            pid=args.get("page")
+            suffix=""
+            if isinstance(pid,str) and pid in draft.doc["order"]:
+                suffix=f" · 第 {draft.doc['order'].index(pid)+1} 页"
+            elif type(args.get("file")) is int and type(pid) is int:
+                suffix=f" · 附件 {args['file']}，第 {pid} 页"
+            view.event(label+suffix)
         edits=args.get("edits")
         target={"label":label,"slide":args.get("page")or ctx["slide"],"objects":ctx.get("selection",[])}
         if edits:
@@ -259,6 +268,7 @@ def process(store,key,feedback,config,identity,stop):
         if recovery:
             turn.batches=recovery["batches"]
             turn.more=recovery["more"]
+            if view:view.staged(draft.doc,draft.edits,turn.batches)
         try:reply=execute(turn)
         except NativeError as exc:
             if saved.checkpointed:
@@ -269,6 +279,7 @@ def process(store,key,feedback,config,identity,stop):
             if config.get("_loop"):
                 config["_loop"].public.update(question=None,phase=None,plan=[])
     active()
+    if view:view.event("核对修改，准备写入文稿" if draft.edits else "整理答复")
     agent_activity.preview(store,key,task,draft.edits)
     active()
     with store.db()as db:

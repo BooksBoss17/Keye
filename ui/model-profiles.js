@@ -11,11 +11,11 @@ function effortSlider(menu, label, compact=false) {
         <div class="effort-sky"><i></i><i></i></div>
         <div class="effort-marks"></div>
       </div>
-      <div class="effort-knob" aria-hidden="true">
+      <div class="effort-travel" aria-hidden="true"><div class="effort-knob">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 12C9.7 8.8 8 6.8 5.6 6.8a5.2 5.2 0 0 0 0 10.4c4.7 0 8.1-10.4 12.8-10.4a5.2 5.2 0 0 1 0 10.4c-2.4 0-4.1-2-6.4-5.2z"/>
         </svg>
-      </div>
+      </div></div>
       <input type="range" min="0" step="1">
     </div>
     <div class="effort-value"><span aria-hidden="true"></span></div>`;
@@ -26,7 +26,12 @@ function effortSlider(menu, label, compact=false) {
   menu.before(root);
   value.append(menu);
   menu.setAttribute("aria-label",label+"档位");
-  const percent=(index,count)=>count===1?"50%":100*index/(count-1)+"%";
+  const knob=scale.querySelector(".effort-knob");
+  const percent=(index,count)=>count<=1?"50%":100*index/(count-1)+"%";
+  let drag=null;
+  function position(index){
+    scale.style.setProperty("--position",percent(index,marks.childElementCount));
+  }
   function paint(){
     const count=marks.childElementCount, index=menu.selectedIndex-1;
     const title=menu.selectedOptions[0]?.textContent||"模型默认";
@@ -38,10 +43,11 @@ function effortSlider(menu, label, compact=false) {
     range.title=label+" · "+title;
     value.firstElementChild.textContent=compact?(title==="模型默认"?"默认":title.split(" · ")[0]):title;
     menu.title=title+" · 点选档位或恢复模型默认";
-    scale.style.setProperty("--position",percent(Math.max(0,index),count));
+    if(!drag)position(Math.max(0,index));
     for(let i=0;i<count;i++)marks.children[i].classList.toggle("lit",i<index);
   }
   function refresh(){
+    release();
     const count=Math.max(0,menu.options.length-1);
     root.classList.toggle("no-levels",!count);
     range.max=String(Math.max(0,count-1));
@@ -58,29 +64,96 @@ function effortSlider(menu, label, compact=false) {
   }
   function sync(){
     range.disabled=menu.disabled||menu.options.length<2;
+    if(range.disabled)release();
   }
   function choose(index){
     if(range.disabled || menu.selectedIndex===index+1)return;
     menu.selectedIndex=index+1;
     menu.dispatchEvent(new Event("change",{bubbles:true}));
   }
+  // The thumb can travel between marks, but only a snap changes the wire value.
+  // Keep geometry fixed for this gesture; the press animation never changes the hit area.
+  function move(e){
+    if(!drag || drag.id!==e.pointerId)return;
+    const d=drag;
+    const x=Math.min(d.last,Math.max(0,(e.clientX-d.left)/d.pitch));
+    const near=Math.round(x), delta=x-near, distance=Math.abs(delta);
+    const radius=d.snap*(d.latched===near?1.25:1);
+    d.moved ||= Math.abs(e.clientX-d.start)>Math.min(3,d.pitch*.25);
+    if(distance<=radius){
+      d.latched=near;
+      choose(near);
+      position(near);
+    }else{
+      // A fast pointer may cross a mark between two delivered samples.
+      if(d.previous!=null){
+        const crossed=x>d.previous?Math.floor(x):Math.ceil(x);
+        if((x>d.previous && crossed>d.previous) || (x<d.previous && crossed<d.previous))
+          choose(crossed);
+      }
+      d.latched=null;
+      // Ease into the detent without introducing a time delay behind the pointer.
+      const t=Math.min(1,(distance-d.snap)/(d.snap*1.25));
+      position(near+delta*t*t*(3-2*t));
+    }
+    d.previous=x;
+  }
+  function release(e){
+    if(!drag || (e && e.pointerId!==drag.id))return;
+    const d=drag;
+    if(e?.type==="pointerup"){
+      move(e);
+      // A plain track click still selects the nearest level.
+      if(!d.moved || menu.selectedIndex===0)choose(Math.round(d.previous));
+    }
+    drag=null;
+    if(range.hasPointerCapture(d.id))range.releasePointerCapture(d.id);
+    scale.classList.remove("is-pressed");
+    paint();
+  }
+  range.addEventListener("pointerdown",e=>{
+    if(drag || !e.isPrimary || e.button!==0 || range.disabled)return;
+    e.preventDefault();
+    const rect=scale.getBoundingClientRect(), size=knob.offsetWidth;
+    const last=marks.childElementCount-1;
+    const pitch=last>0?Math.max(1,rect.width-size)/last:1;
+    const left=rect.left+size/2;
+    const offset=e.clientX-left-(menu.selectedIndex-1)*pitch;
+    const grab=menu.selectedIndex>0 && Math.abs(offset)<Math.min(size/2,pitch*.34);
+    scale.classList.add("pointer-focus");
+    range.focus({preventScroll:true});
+    range.setPointerCapture(e.pointerId);
+    drag={id:e.pointerId,start:e.clientX,moved:false,last,pitch,left:left+(grab?offset:0),
+          snap:Math.min(.18,(e.pointerType==="touch"?10:7)/pitch)};
+    scale.classList.add("is-pressed");
+    move(e);
+  });
+  range.addEventListener("pointermove",move);
+  for(const type of ["pointerup","pointercancel","lostpointercapture"])
+    range.addEventListener(type,release);
+  window.addEventListener("blur",()=>release());
+  range.addEventListener("blur",()=>{scale.classList.remove("pointer-focus");release();});
   menu.addEventListener("change",paint);
   range.addEventListener("input",event=>{
     event.stopPropagation();
-    choose(range.valueAsNumber);
+    if(drag)range.value=String(Math.max(0,menu.selectedIndex-1));
+    else choose(range.valueAsNumber);
   });
   range.addEventListener("change",event=>event.stopPropagation());
-  // A click on the first mark, from "model default", leaves the numeric input at 0.
-  range.addEventListener("click",()=>choose(range.valueAsNumber));
+  // Assistive activation may arrive without a pointer gesture.
+  range.addEventListener("click",e=>{if(!e.detail && !drag)choose(range.valueAsNumber);});
   range.addEventListener("keydown",e=>{
+    if(drag && e.key==="Escape"){e.stopPropagation();release();return;}
     if(!["Home","End","ArrowDown","ArrowLeft","ArrowUp","ArrowRight","PageUp","PageDown"," "].includes(e.key))return;
     e.stopPropagation();
+    release();
+    scale.classList.remove("pointer-focus");
     if(e.key===" "||(!menu.value && e.key!=="End")){
       e.preventDefault();
       choose(range.valueAsNumber);
     }else if(range.max==="0" && e.key==="End")choose(0);
   });
-  return {refresh,sync};
+  return {refresh,sync,release};
 }
 
 const ModelProfiles = (() => {

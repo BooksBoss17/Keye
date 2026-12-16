@@ -160,7 +160,7 @@ const SessionDock = (() => {
     if(!ready)return "正在检查连接…";
     if(expired)return "提示词已失效。点击「连接模型」重新复制，草稿会保留。";
     if(link?.state==="pairing")return "等待 "+clientName()+" 确认。点击「连接模型」查看进度，草稿会保留。";
-    if(!link)return "点画布下方的「连接模型」开始对话。未连接时，留言只会保存为待办。";
+    if(!link)return "点击画布下方的「连接模型」，选择 Agent 软件或 API 后即可对话。";
     if(link.private && !link.online)return "专用会话已离线。点「连接模型」重新连接。";
     const where=link.private ? "仅在可页内对话。" : clientName()+" · "+chatTitle()+"。";
     return where+(needsPrompt(link.id) ? "写好留言后点「保存并复制」，再把提示发到原聊天。" :
@@ -234,14 +234,13 @@ const SessionDock = (() => {
   async function send(context, message, base, interrupt) {
     if (!ready || !room) throw Error("连接状态尚未确认，请稍后重试");
     const useApi = workerModel && workerDeck===deck;
-    if (!useApi && moved) throw Error("此窗口的绑定已变更，请先选择留言接收方式");
-    if (!useApi && (expired || link?.state==="pairing")) throw Error(emptyChatHint());
+    if (!useApi && (moved || link?.state!=="bound")) throw Error(emptyChatHint());
     if (!useApi && link?.private && !link.online) throw Error("专用会话已离线，请在连接模型里重新连接");
     if (!useApi && link?.host==="WorkBuddy" && link.wakeEnabled && !link.private)
       window.chrome?.webview?.postMessage("workbuddy-delivery-focus");
     const target=link?.id;
     const copy=!interrupt && manualSend() && $("sendLabel").textContent==="保存并复制";
-    const sent=await AgentInbox.send(context, message, base, interrupt, useApi ? "api" : link ? "session:"+link.id : "feedback");
+    const sent=await AgentInbox.send(context, message, base, interrupt, useApi ? "api" : "session:"+link.id);
     if(sent && !useApi && needsPrompt(target) && !interrupt){
       if(copy)await copyReceipt(target,false);
       else toast("已保存，原聊天需手动领取。请查看右侧「对话」");
@@ -668,10 +667,7 @@ const SessionDock = (() => {
     } else if(link?.state==="pairing") {
       pendingControls(body);
     } else {
-      if(moved){
-        body.append(nodes("p","原绑定已在其他窗口变更。可重新配对，或将后续留言发送到此幻灯片的普通待办。","minor"));
-        body.append(action("使用普通待办",()=>{moved=false;renderDock(true);paintDialog();}));
-      }
+      if(moved)body.append(nodes("p","原绑定已在其他窗口变更，请重新连接。","minor"));
       const host=nodes("select");
       host.setAttribute("aria-label","Agent 软件");
       for(const [id,{name}] of Object.entries(agentHosts)){
@@ -711,10 +707,6 @@ const SessionDock = (() => {
       } else {
         pairingControls(body);
       }
-      if(expired && !privateMode)body.append(action("改为本机待办",()=>{
-        expired=false;setupMessage="未连接模型。发送后仅保存为本机待办。";
-        renderDock(true);paintDialog();
-      }));
       if(!link && candidates.length) {
         const group=section(body,"接回此幻灯片的既有会话");
         for(const c of candidates)group.append(action("接回 "+(c.label||c.host),async()=>{
@@ -733,5 +725,6 @@ const SessionDock = (() => {
   }
   return {enter,send,refresh,pollQuery,update,describe,dialog,interruptPreferenceChanged,labels,emptyChatHint,paintStatus,needsPrompt,manualSend,manualTask,addReceiptAction,
     get room(){return room},get marker(){return marker},get history(){return history},get bound(){return link?.state==="bound"},
+    get canChat(){return ready && deck===docId && link?.state==="bound" && (!link.private || !!link.online)},
     get pending(){return link?.state==="pairing"},get expired(){return expired},get ready(){return ready}};
 })();

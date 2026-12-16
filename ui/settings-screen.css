@@ -236,7 +236,7 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
   .prefs .resource-tile { transition:none; }
 }
 
-/* Composer intensity slider. Native input owns all gestures. */
+/* Native range for keyboard and accessibility; the visible thumb also tracks fractional positions. */
 .effort-control {
   --knob: 26px;
   --bar: 22px;
@@ -249,7 +249,7 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
 }
 .effort-track {
   position:absolute; inset-inline:1px; height:var(--bar); border-radius:99px;
-  overflow:hidden; background:#e8ebef; box-shadow:inset 0 0 0 1px #1b2a4312;
+  isolation:isolate; overflow:hidden; background:#e8ebef; box-shadow:inset 0 0 0 1px #1b2a4312;
 }
 .effort-fill {
   position:absolute; inset:0 calc(var(--knob) / 2 - 1px);
@@ -267,22 +267,28 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
   width:min(var(--dot), var(--spacing)); aspect-ratio:1; border-radius:50%; background:#a6adb7;
 }
 .effort-marks i.lit {background:#ffffff83;}
+.effort-travel {
+  position:absolute; left:0; width:calc(100% - var(--knob));
+  transform:translateX(var(--position)); pointer-events:none;
+}
 .effort-knob {
-  position:absolute; left:var(--position); transform:translateX(calc(-1 * var(--position)));
   display:grid; place-items:center; width:var(--knob); height:var(--knob);
   border-radius:50%; background:#fff; color:#123d99;
   box-shadow:0 1px 5px #081f4d2b, 0 0 0 1px #21304b14;
-  transition:box-shadow .16s;
+  transition:box-shadow .12s,transform .12s ease-out;
+}
+.effort-scale:not(.is-pressed) :is(.effort-travel,.effort-fill) {
+  transition:transform .14s cubic-bezier(.2,.8,.25,1);
 }
 .effort-knob svg {display:none; width:59%; height:59%; overflow:visible;}
-.effort-control.is-default :is(.effort-knob,.effort-fill) {visibility:hidden;}
+.effort-control.is-default .effort-scale:not(.is-pressed) :is(.effort-knob,.effort-fill) {visibility:hidden;}
 .effort-control.no-levels .effort-scale {display:none;}
 .effort-control.no-levels .effort-value {justify-content:flex-start;color:var(--keye-muted);}
 .effort-control.no-levels .effort-value::after {display:none;}
 .effort-control .effort-scale input[type=range] {
   position:absolute; inset:0; width:100%; height:100%; appearance:none;
   background:transparent; opacity:0; padding:0; border:0; margin:0;
-  touch-action:pan-y; cursor:pointer; outline:none; z-index:1;
+  touch-action:none; cursor:pointer; outline:none; z-index:1;
 }
 .effort-scale input[type=range]::-webkit-slider-thumb {
   appearance:none; width:var(--knob); height:var(--knob); border:0;
@@ -292,10 +298,19 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
 }
 .effort-scale:has(input:disabled){opacity:.45;}
 .effort-control .effort-scale input:disabled {cursor:default;}
-.effort-scale:has(input:focus-visible) .effort-track,
-.effort-value:has(select:focus-visible) {outline:2px solid #2176e6;outline-offset:2px;}
-.effort-scale:has(input:enabled:hover) .effort-knob {box-shadow:0 1px 6px #18397044,0 0 0 3px #238bff24;}
-.effort-scale:has(input:active) .effort-knob {box-shadow:0 1px 5px #081f4d30,0 0 0 4px #238bff33;}
+.effort-value:has(select:focus-visible),
+.effort-control:has(.effort-scale:not(.pointer-focus) input:focus-visible) .effort-value {
+  outline:1.5px solid var(--keye-text); outline-offset:-1px;
+}
+.effort-scale:not(.is-pressed):has(input:enabled:hover) .effort-knob {
+  box-shadow:0 2px 6px #081f4d38,0 0 0 1px #21304b16;
+}
+.effort-control .effort-scale.is-pressed input[type=range] {cursor:grabbing;}
+.effort-control .effort-scale.is-pressed .effort-knob {
+  transform:scale(.89);
+  box-shadow:0 1px 3px #081f4d40,0 0 0 1px #12264918,inset 0 1px 3px #1c35501a;
+  transition-duration:.08s;
+}
 .effort-scale:has(input:enabled:hover) .effort-track {filter:brightness(.975) saturate(1.1);}
 .effort-value {
   position:relative; min-width:0; flex:none; width:104px; display:flex; align-items:center;
@@ -315,8 +330,10 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
 .effort-control .effort-value select:disabled {cursor:default;}
 .effort-sky {display:none;}
 .effort-control.at-limit .effort-knob svg {display:block;}
-.effort-control.at-limit .effort-marks,
-.effort-control.at-limit .effort-fill {display:none;}
+.effort-control.at-limit .effort-scale:not(.is-pressed) .effort-marks {display:none;}
+.effort-control.at-limit .effort-fill {z-index:1;}
+.effort-control.at-limit .effort-fill::before {left:0; right:auto; background:#e8ebef;}
+.effort-control.at-limit .effort-marks {z-index:2;}
 .effort-control.at-limit .effort-track {background:linear-gradient(102deg,#040f38 0%,#0a256b 32%,#123fa0 68%,#235de2 100%);}
 .effort-control.at-limit .effort-sky {
   display:block; position:absolute; inset:0;
@@ -358,5 +375,6 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
 @keyframes keye-cosmos-glow {0%{transform:translateX(-82%)} 85%,100%{transform:translateX(82%)}}
 @media (prefers-reduced-motion:reduce){
   .effort-sky i,.effort-sky::before {animation:none;}
-  .effort-knob {transition:none;}
+  .effort-control .effort-scale .effort-knob,
+  .effort-control .effort-scale:not(.is-pressed) :is(.effort-travel,.effort-fill) {transition:none;}
 }

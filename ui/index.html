@@ -392,7 +392,8 @@
             </button>
           </div>
           <div id="conversation">
-            <div class="composer">
+            <button id="connectAgent" class="connection" type="button" disabled>连接模型</button>
+            <div class="composer" hidden>
               <div class="feedback-scope">
                 <div id="authoringScope" role="radiogroup" aria-label="修改范围">
                   <label title="自适应 · 根据要求判断修改范围">
@@ -422,15 +423,18 @@
                   <span class="effort-heading">思考强度</span><select id="messageEffort" aria-label="思考强度"></select>
                 </div>
               </div>
-              <textarea
-                id="message"
-                disabled
-                rows="2"
-                aria-label="反馈给 Agent"
-                title="Enter 发送，Ctrl+Enter 换行"
-                aria-keyshortcuts="Control+Enter"
-                placeholder="输入修改要求，或将文件拖到这里"
-              ></textarea>
+              <div class="message-field">
+                <div id="apiFiles" role="list" aria-label="已添加的附件" hidden></div>
+                <textarea
+                  id="message"
+                  disabled
+                  rows="2"
+                  aria-label="反馈给 Agent"
+                  title="Enter 发送，Ctrl+Enter 换行"
+                  aria-keyshortcuts="Control+Enter"
+                  placeholder="输入修改要求，或将文件拖到这里"
+                ></textarea>
+              </div>
               <div class="composer-actions">
                 <input id="feedbackFiles" type="file" multiple hidden />
                 <button id="addFeedbackFiles" type="button" title="添加文件路径" aria-label="添加文件路径">＋ 文件</button>
@@ -440,7 +444,6 @@
                     <circle class="used" cx="10" cy="10" r="8" pathLength="100" transform="rotate(-90 10 10)"></circle>
                   </svg>
                 </button>
-                <button id="connectAgent" class="connection" type="button">连接模型</button>
                 <button id="interruptFeedback" type="button" hidden title="打断当前任务并优先发送这条消息，保留其他排队消息" aria-label="打断并发送">
                   <svg class="ui-icon" viewBox="0 0 18 18" aria-hidden="true">
                     <rect x="2" y="4" width="7" height="10" rx="1.8" fill="currentColor" stroke="none"/>
@@ -449,6 +452,7 @@
                 </button>
                 <button
                   id="sendFeedback"
+                  disabled
                   class="primary"
                   title="发送（Enter）"
                   aria-keyshortcuts="Enter"

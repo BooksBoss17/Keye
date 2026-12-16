@@ -740,13 +740,14 @@ class HTTP(BaseHTTPRequestHandler):
                     document_history.saved(db,key,args["revision"])
                 self.send(200,{})
                 return
-            if path in ("/api/agent/status", "/api/agent/message"):
+            if path in ("/api/agent/status", "/api/agent/message", "/api/agent/draft"):
                 with self.server.worker_lock:
                     worker = self.server.worker
                     profile = self.server.worker_profile if (
                         self.server.worker_model and self.server.worker_deck == args["deck"]
                         and worker and worker.is_alive()) else None
                     name = profile["id"] if profile else ""
+                    view = getattr(self.server,"worker_view",None) if profile else None
                     if path == "/api/agent/message":
                         if profile and args.get("action") != "remove":
                             check(model_profiles.is_verified(store, profile), "模型配置已经变化，请重新连接")
@@ -754,8 +755,19 @@ class HTTP(BaseHTTPRequestHandler):
                         if result.get("awaitingStop"):
                             self.server.stop_requested.set()
                         self.server.incoming_feedback.set()
-                if path == "/api/agent/status":
+                if path != "/api/agent/message":
+                    draft = path == "/api/agent/draft"
                     result = agent_activity.status(store, args["deck"], args["room"], args.get("since"), profile=name)
+                    extra = {}
+                    if view and (draft or "viewSince" in args) and draft == ("draftPage" in args):
+                        try:
+                            extra = view.render(result,args)
+                        except Exception:
+                            pass  # A failed preview must never break status, cancellation or editing.
+                    if draft:
+                        result = extra
+                    elif view and "viewSince" in args:
+                        result["views"] = extra
                 self.send(200, result)
                 return
             dock_actions = {
@@ -841,6 +853,7 @@ class HTTP(BaseHTTPRequestHandler):
                         if self.server.worker_stop:
                             self.server.worker_stop.set()
                         self.server.worker_model = ""
+                        self.server.worker_view = None
                         self.server.worker_deck = None
                     else:
                         identity = args.get("profile")
@@ -859,6 +872,7 @@ class HTTP(BaseHTTPRequestHandler):
                                                          engine=config.get("engine","direct"),contextUsage=None)
                         # A new snapshot per connection also isolates late or cancelled workers.
                         config["_usage_target"]=self.server.worker_effort
+                        self.server.worker_view = config["_views"] = agent_activity.ApiView()
                         self.server.worker_loop=None
                         if config.get("engine")=="native":
                             from native_loop import Interaction
