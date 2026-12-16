@@ -2074,10 +2074,9 @@ function renderChat() {
       if (f.state==="queued" && SessionDock.needsPrompt(f.link)) {
         SessionDock.addReceiptAction(row);
       } else if(f.state==="queued" && ["busy","sent","uncertain","unavailable","dispatching"].includes(f.wake)) {
-        const unavailable = f.host==="WorkBuddy"
-          ? "留言已保留。请打开已绑定的 WorkBuddy 聊天，向上滚动至配对消息或上次可页提醒，保持输入框空闲。也可在原聊天说「领取可页留言」。"
-          : "目标会话当前不可达，留言已保留";
-        row.append(nodes("small",({busy:"聊天忙碌，稍后提醒",sent:"已发唤醒提醒，尚未领取",uncertain:"提醒结果未确认，等待会话领取",unavailable,dispatching:"提醒已提交或正在确认"})[f.wake]));
+        row.append(nodes("small",({busy:"聊天忙碌，稍后提醒",sent:"已发出提醒，等待原聊天领取",
+          uncertain:"提醒结果未确认，等待会话领取",unavailable:"留言已保存，正在重试提醒。请保持原聊天打开。",
+          dispatching:"正在确认提醒是否送达"})[f.wake]));
       }
       return row;
     });
@@ -2161,6 +2160,7 @@ async function sendFeedback(interrupt) {
     message = $("message").value;
   if (!chatAvailable() || feedbackSending || attachingFiles.has(key)) return;
   if (!message.trim() && !(apiFileMode() && draftImages(key).size)) return;
+  if (SessionDock.reviewDraft($("message"))) return;
   if ($("toast").textContent === enterCancelled) $("toast").hidden = true;
   feedbackSending = true;
   paintFiles();
@@ -3741,6 +3741,15 @@ async function addFeedbackFiles(files) {
   }
 }
 $("message").addEventListener("paste",e=>{
+  if(!apiFileMode() && e.clipboardData && !e.clipboardData.files.length){
+    const text=e.clipboardData.getData("text/plain").trim();
+    const match=SessionDock.controlPrompt(text);
+    if(match && match.start===0 && match.end===text.length){
+      e.preventDefault();
+      toast("已配对，连接提示词不用再粘贴。原内容已保留，请直接输入要求。");
+    }
+    return;
+  }
   if(!apiFileMode() || !e.clipboardData?.files.length)return;
   e.preventDefault();
   addFeedbackFiles(Array.from(e.clipboardData.files));

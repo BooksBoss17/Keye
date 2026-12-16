@@ -203,7 +203,10 @@ function transport(){
   assert.equal(reg.context.slide,slide);assert.equal(reg.context.pageNumber,1);assert.equal(reg.revision,before);assert.deepEqual(reg.objects,[]);assert.equal(reg.objectCount,0);
   await a.tool("session_reply",{credential:ca.credential,feedback_id:reg.feedbackId,reply:"已定位框选区域。"});
   const delayed=b.tool("session_receive",{credential:cb.credential,timeout:40});b.cancel(b.seq());assert.deepEqual(await delayed,{status:"cancelled"});
-  await ui.locator("#connectAgent").click();
+  // A bound editor opens its settings from the live connection status.
+  await ui.waitForFunction(()=>SessionDock.manualSend());
+  assert(await ui.locator("#connectAgent").isHidden());
+  await ui.locator("#chatDelivery").click();
   await ui.getByText("接收设置",{exact:true}).click();
   assert.ok((await ui.getByLabel("接续提示词",{exact:true}).inputValue()).includes("studio_session_receive"));
   ui.once("dialog",d=>d.accept());

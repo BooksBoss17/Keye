@@ -139,7 +139,10 @@ function transport(){
     await choose(key);await go();
     const token=await code(),label="课堂测试 "+key;
     if(key==="codex")await agent.tool("pair",{code:token,host:"Claude Code",label},true);
-    const {credential,link}=await agent.tool("pair",{code:token,host,label});
+    const {credential,link,waitSeconds,next}=await agent.tool("pair",{code:token,host,label});
+    assert.equal(waitSeconds,45);
+    assert.match(next,/studio_session_receive/);
+    if(key==="dsh")assert.match(next,/keye_enable_delivery/);
     await control("断开绑定").waitFor();
     assert.equal(await sheet.locator("[aria-current=step]").innerText(),"核对聊天");
     const name=await sheet.locator(".paired-chat").innerText();
@@ -160,6 +163,35 @@ function transport(){
     assert((await chip.getAttribute("title")).includes(label));
     if(key==="codex")assert((await p.locator(".chat-empty").innerText()).includes(label));
     const question="你好 · "+key,reply="已收到 · "+key;
+    const original=await draft.inputValue()||"示例.pdf";
+    await draft.fill(original);
+    const writes=await p.evaluate(()=>window.writes);
+    assert(await draft.evaluate(el=>{
+      const data=new DataTransfer();
+      data.setData("text/plain",window.testClip.replace(/\r?\n/g,"\r\n"));
+      return !el.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,cancelable:true,bubbles:true}));
+    }),"the pairing prompt cannot replace an existing draft");
+    assert.equal(await draft.inputValue(),original);
+    await draft.fill(original+(await clip())+question);
+    await p.locator("#sendFeedback").click();
+    const remove=p.getByRole("button",{name:"移除提示词",exact:true});
+    await remove.waitFor();
+    assert.equal(await p.evaluate(()=>SessionDock.history.some(m=>m.link===undefined||m.state==="queued")),false);
+    await p.getByRole("button",{name:"返回检查",exact:true}).click();
+    assert(await draft.evaluate(el=>el.selectionEnd>el.selectionStart && el.value.slice(el.selectionStart,el.selectionEnd).includes("studio_session_pair")));
+    await p.locator("#sendFeedback").click();await remove.click();
+    assert.equal(await draft.inputValue(),original+"\n"+question);
+    const waiting=agent.tool("receive",{credential,timeout:12});
+    await p.waitForFunction(()=>chatDelivery.textContent.includes("在线接收"));
+    await p.locator("#sendFeedback").click();
+    const first=await waiting;
+    assert.equal(first.message,original+"\n"+question);
+    assert.equal(first.redelivery,false);
+    await agent.tool("ack",{credential,feedback_id:first.feedbackId});
+    const follow=await agent.tool("reply",{credential,feedback_id:first.feedbackId,reply:"附件已收到 · "+key});
+    assert.match(follow.next,/studio_session_receive/);
+    await p.getByText("附件已收到 · "+key,{exact:true}).waitFor();
+    assert.equal(await p.evaluate(()=>window.writes),writes,"no second prompt copied for first receipt");
     await draft.fill(question);await p.locator("#sendFeedback").click();
     await p.waitForFunction(()=>!document.getElementById("message").value);
     const item=await agent.tool("receive",{credential,timeout:0});
@@ -172,6 +204,7 @@ function transport(){
     await control("复制连接提示词").waitFor();await agent.tool("receive",{credential,timeout:0},true);
   }
   report.checks.push("four host identities: match, compose, receive, acknowledge, reply, disconnect");
+  report.checks.push("four first receives: one pairing, protected paste, preserved file and requirements, no second clipboard write");
   for(const [width,height] of [[360,270],[440,395],[820,615]]){
     await p.setViewportSize({width,height});
     await choose("claude");

@@ -378,9 +378,32 @@ h1 {
   h1 { font-size:22px; }
 }
 @media (prefers-reduced-motion: reduce) { .segments::before { transition: none; } }
+#notice {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 8;
+  pointer-events: none;
+  max-width: min(400px, 100vw - 32px);
+  overflow-wrap: anywhere;
+}
 #notice:not(:empty) {
-  padding: 12px 0 0;
-  color: #795320;
+  padding: 10px 15px;
+  border-radius: 9px;
+  background: var(--keye-ink);
+  color: var(--keye-paper);
+  line-height: 1.5;
+  box-shadow: 0 4px 16px #142e502b;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #notice:not(:empty) { animation: home-notice-in 140ms ease-out; }
+}
+@keyframes home-notice-in {
+  from { opacity: 0; transform: translateY(5px); }
 }
 #items {
   display: grid;
@@ -740,7 +763,6 @@ dialog input {
 }
 #hostConfig button { justify-self:start; max-width:100%; }
 #hostConfig button + textarea { margin-top:8px; }
-#notice { overflow-wrap:anywhere; }
 
 .dialog-actions .confirm:not(:disabled):hover { background: var(--keye-accent-hover); }
 .dialog-actions button.danger:hover, #deckMenu button.danger:hover { background: var(--keye-danger-bg); }

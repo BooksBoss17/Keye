@@ -112,6 +112,8 @@ async function run() {
   if(input.action==="stop")return stopTurn();
   if(input.action!=="notify")throw Error("action");
   if(r.thread.status.type!=="idle")return "busy";
+  // An RPC can finish after the pre-submit watchdog already reported a safe retry.
+  if(done)return "unavailable";
   submitted=true;
   const reply=await rpc("turn/start",{threadId:input.thread,input:[{type:"text",text:reminder(input.task),text_elements:[]}]});
   startedTurn=reply?.turn?.id;

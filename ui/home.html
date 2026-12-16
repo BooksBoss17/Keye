@@ -125,7 +125,6 @@
         <button id="batchHide">隐藏显示</button>
         <button id="batchDelete" class="danger">删除</button>
       </div>
-      <div id="notice" role="status"></div>
       <div id="items"></div>
       <div id="empty" hidden>
         <svg aria-hidden="true" viewBox="0 0 80 68" fill="none">
@@ -151,6 +150,7 @@
         <button type="button" id="openFormat" aria-haspopup="dialog" aria-controls="librarySettings">HTMLPPT 格式声明</button>
       </footer>
     </main>
+    <div id="notice" role="status" aria-atomic="true"></div>
     <div id="deckMenu" role="menu" aria-label="幻灯片操作" hidden>
       <button role="menuitem" data-action="open">打开</button>
       <button role="menuitem" data-action="pin">置顶</button>
@@ -253,7 +253,7 @@
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.25.8">
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.25.12">
         <div id="updatePanel" class="prefs-card" hidden>
           <div class="prefs-row">
             <div><strong>软件更新</strong><p id="updateSummary" role="status"></p></div>

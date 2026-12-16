@@ -279,7 +279,8 @@ const AgentActivity = (() => {
     const who = job.actor === "Agent" ? "Agent" : shortName+" · Agent";
     const stopped = job.phase==="cancelled" && handoff?.task===job.id &&
       ({interrupted:"客户端已停止",ended:"旧回合已结束",confirmed:"已手动确认停止",withdrawn:"已撤回未送达的留言"})[handoff.phase];
-    const phase = stopped || (disconnected ? "连接中断，状态待确认" : job.stale ? "暂无新进度，等待确认" : job.phase==="queued" && SessionDock.manualTask(job.id) ? "留言已保存，需原聊天领取" : titles[job.phase]);
+    const queued=job.phase==="queued" && SessionDock.queueHint(job.id);
+    const phase = stopped || (disconnected ? "连接中断，状态待确认" : queued || (job.stale ? "暂无新进度，等待确认" : titles[job.phase]));
     const label = (visible ? who : "Agent")+" "+phase;
     const detail = describe(job);
     const info = rich && !["cancelled","undone","failed"].includes(job.phase) ?

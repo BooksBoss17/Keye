@@ -72,12 +72,19 @@ def window_proofs(store,link_id,first):
 
 def workbuddy(mode, proof, message_id, label=""):
     helper=Path(__file__).with_name("WorkBuddyDelivery.exe")
-    if not helper.is_file() or not proof:
-        return "unavailable"
     try:
-        with subprocess.Popen([str(helper),mode,proof,message_id,label],stdin=subprocess.PIPE,
+        if not helper.is_file() or not proof:
+            return "unavailable"
+        process=subprocess.Popen([str(helper),mode,proof,message_id,label],stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,encoding="ascii",
-                creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)) as child:
+                creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    except OSError as error:
+        # No child was created. The dispatcher must recheck the original queue
+        # before every retry. Never repeat communicate() with an input payload.
+        if mode!="notify":return "unavailable"
+        return "locked" if getattr(error,"winerror",None) in (32,33) else "launch_failed"
+    try:
+        with process as child:
             try:
                 if mode=="notify" and os.name=="nt":
                     import ctypes
@@ -86,7 +93,7 @@ def workbuddy(mode, proof, message_id, label=""):
                 return output.strip() if child.returncode==0 else "uncertain"
             finally:
                 if child.poll() is None:child.kill();child.communicate()
-    except (OSError,subprocess.TimeoutExpired):
+    except (OSError,UnicodeError,subprocess.TimeoutExpired):
         return "uncertain" if mode=="notify" else "unavailable"
 
 
@@ -124,38 +131,91 @@ def stop_workbuddy(store, row):
     return workbuddy_turn.stop(store, row, request)
 
 
-def dispatch_one(store):
+# A long-polling client and its backup window must never race for a queued
+# message. The read-only probe and the locked claim use the same predicates.
+_DUE = """SELECT m.id,m.link,l.thread,l.host,l.proof_hash,l.label,l.wake_endpoint,
+                 CASE WHEN m.wake='unavailable' THEN coalesce(n.failures,0) ELSE 0 END AS failures
+    FROM session_messages m JOIN session_links l ON l.id=m.link
+    LEFT JOIN chat_delivery d ON d.link=m.link
+    LEFT JOIN chat_notices n ON n.task=m.id
+    WHERE l.state='bound' AND ((l.host='Codex' AND l.wake_endpoint=:route)
+        OR (l.host='WorkBuddy' AND l.wake_endpoint='workbuddy:window'))
+      AND m.state='queued' AND m.wake IN ('ready','busy','unavailable') AND m.retry_at<=:now
+      AND (m.wake!='unavailable' OR coalesce(n.failures,0)<:cap)
+      AND NOT (coalesce(d.policy,'')='bridge' AND d.deadline>:now AND
+          (d.reason IN ('starting','resuming') OR
+          (d.waiter!='' AND d.refreshed>:stale AND d.refreshed<=:now+1)))
+      AND NOT EXISTS (SELECT 1 FROM session_messages prior WHERE prior.link=m.link
+        AND prior.rowid<m.rowid AND prior.state IN ('queued','received','offered'))
+      AND NOT EXISTS (SELECT 1 FROM client_stops s WHERE s.link=m.link
+        AND s.phase IN ('requested','running','receipt','manual'))
+    ORDER BY m.rowid LIMIT 1"""
+
+
+def _due(db):
     now=time.time()
+    return db.execute(_DUE,dict(route=endpoint(),now=now,cap=chat_delivery.NOTICE_LIMIT,
+                                stale=now-chat_delivery.STALE)).fetchone()
+
+
+def retry_notice(store, deck, room, link_id, task):
+    """Re-arm only a proven unsent notification. Never create a message."""
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
-        item=db.execute("""
-            SELECT m.id,m.link,l.thread,l.host,l.proof_hash,l.label,l.wake_endpoint FROM session_messages m JOIN session_links l ON l.id=m.link
-             WHERE l.state='bound' AND (l.wake_endpoint=? OR (l.host='WorkBuddy' AND l.wake_endpoint='workbuddy:window')) AND m.state='queued'
-               AND m.wake IN ('ready','busy','unavailable') AND m.retry_at<=?
-               AND NOT EXISTS (SELECT 1 FROM session_messages prior WHERE prior.link=m.link
-                     AND prior.rowid<m.rowid AND prior.state IN ('queued','received','offered'))
-             ORDER BY m.rowid LIMIT 1
-        """,(endpoint(),now)).fetchone()
+        binding=link.require_owner(db,deck,room,link_id)
+        check(binding["state"]=="bound" and binding["host"] in ("WorkBuddy","Codex") and
+              binding["wake_endpoint"]==("workbuddy:window" if binding["host"]=="WorkBuddy" else endpoint()),
+              "原聊天连接已变化，请检查接收设置")
+        signal=chat_delivery.notice(db,binding)
+        check(signal.get("task")==task and signal.get("reason")=="unavailable" and
+              not agent_stops.pending(db,link_id),"接收状态已变化，未重复提醒")
+        db.execute("DELETE FROM chat_notices WHERE task=?",(task,))
+        db.execute("UPDATE session_messages SET wake='ready',retry_at=0 WHERE id=? AND link=?",
+                   (task,link_id))
+        link.touch(db,link_id)
+    return {}
+
+
+def dispatch_one(store):
+    with store.db() as db:
+        if not _due(db):return
+        db.execute("BEGIN IMMEDIATE")
+        item=_due(db)
         if not item:return
         db.execute("UPDATE session_messages SET wake='dispatching' WHERE id=?",(item["id"],))
         agent_stops.bind_turn(db, item)
+        db.execute("""INSERT INTO chat_notices(task,stage,updated) VALUES(?,'dispatching',?)
+                    ON CONFLICT(task) DO UPDATE SET stage=excluded.stage,updated=excluded.updated""",
+                   (item["id"],time.time()))
         link.touch(db,item["link"])
     receipt = {}
-    if item["host"]=="WorkBuddy":
-        proof=window_proofs(store,item["link"],item["proof_hash"])
-        outcome=workbuddy("notify",proof,item["id"],item["label"])
-    else:
-        outcome=invoke("notify",item["thread"],task=item["id"],receipt=receipt)
-    if outcome=="not_loaded":outcome="unavailable"
-    if outcome not in {"sent","busy","unavailable","uncertain"}:outcome="uncertain"
+    outcome="uncertain"
+    try:
+        if item["host"]=="WorkBuddy":
+            proof=window_proofs(store,item["link"],item["proof_hash"])
+            outcome=workbuddy("notify",proof,item["id"],item["label"])
+        else:
+            outcome=invoke("notify",item["thread"],task=item["id"],receipt=receipt)
+    except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired):
+        # An exception after dispatch cannot establish non-delivery.
+        pass
+    safe={"locked","launch_failed","window_missing","not_loaded","unavailable"}
+    stage=outcome if outcome in safe | {"sent","busy","uncertain"} else "uncertain"
+    wake="unavailable" if stage in safe else stage
+    failures=item["failures"]+1 if wake=="unavailable" else 0
+    delay=(1,3,6,12)[min(3,failures-1)] if failures else (3 if item["host"]=="WorkBuddy" else 5)
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         if receipt.get("turn"):
             db.execute("UPDATE client_turns SET turn=? WHERE task=? AND link=?",
                        (receipt["turn"],item["id"],item["link"]))
-        db.execute("UPDATE session_messages SET wake=?,retry_at=? WHERE id=? AND wake='dispatching'",
-                   (outcome,now+(5 if item["host"]=="WorkBuddy" else 12 if outcome=="busy" else 40),item["id"]))
-        link.touch(db,item["link"])
+        now=time.time()
+        changed=db.execute("UPDATE session_messages SET wake=?,retry_at=? WHERE id=? AND wake='dispatching'",
+                           (wake,now+delay,item["id"]))
+        if changed.rowcount:
+            db.execute("UPDATE chat_notices SET failures=?,stage=?,updated=? WHERE task=?",
+                       (failures,stage,now,item["id"]))
+            link.touch(db,item["link"])
 
 
 def watch(store, stop, incoming=None):
@@ -168,13 +228,7 @@ def watch(store, stop, incoming=None):
             if stop.is_set():return
         try:
             chat_delivery.verify_in_editor(store)
-            # Most workspaces never enable wake-up. Keep their shared DB read-only when idle.
-            with store.db() as db:
-                enabled=db.execute("""SELECT 1 FROM session_messages m JOIN session_links l ON m.link=l.id
-                    WHERE m.state='queued' AND m.retry_at<=? AND l.state='bound'
-                    AND (l.wake_endpoint=? OR (l.host='WorkBuddy' AND l.wake_endpoint='workbuddy:window')) LIMIT 1""",
-                    (time.time(),endpoint())).fetchone()
-            if enabled:dispatch_one(store)
+            dispatch_one(store)
         except Exception:
             # A pending message remains readable through MCP even if the notification fails.
             if stop.wait(3):return

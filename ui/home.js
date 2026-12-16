@@ -251,8 +251,15 @@ async function loadHome() {
   items = await api("/api/home");
   render();
 }
+let noticeTimer;
+function showNotice(message) {
+  clearTimeout(noticeTimer);
+  const notice = get("notice");
+  notice.textContent = message;
+  if (message) noticeTimer = setTimeout(() => { notice.textContent = ""; }, 2000);
+}
 function report(error) {
-  get("notice").textContent = error.message || String(error);
+  showNotice(error.message || String(error));
 }
 const menu = get("deckMenu"), manage = get("manage");
 let menuTarget, dialogTarget;
@@ -312,12 +319,12 @@ menu.onclick = (event) => {
     const card = get("items").querySelector('[data-deck="' + item.id + '"]')?.closest("a");
     (card || get("query")).focus({preventScroll: true});
     if (op === "pin") card?.scrollIntoView({block: "nearest"});
-    get("notice").textContent = op === "pin" ? "已置顶" : "已取消置顶";
+    showNotice(op === "pin" ? "已置顶" : "已取消置顶");
   });
   if (action === "folder") return runHomeAction(async () => {
     const result = await api("/api/home/location", {id: item.id});
     if (result.path) {
-      get("notice").textContent = (result.opened ? "已定位" : "") + result.label + "：" + result.path;
+      showNotice((result.opened ? "已定位" : "") + result.label + "：" + result.path);
       return;
     }
     get("locate").dataset.deck = item.id;
@@ -333,7 +340,7 @@ menu.onclick = (event) => {
     get("query").value = "";
     await loadHome();
     get("items").querySelector('[data-deck="' + copy.id + '"]')?.closest("a").focus();
-    get("notice").textContent = "已创建「" + copy.title + "」";
+    showNotice("已创建「" + copy.title + "」");
   });
   if (action === "visibility") return applySelection(item.hidden ? "show" : "hide", [item]);
   showManage(action, [item]);
@@ -348,7 +355,7 @@ get("locateFile").onchange = async event => {
     const [path] = await originalFilePaths([file]);
     const result = await api("/api/home/relink",{id:get("locate").dataset.deck,path,reveal:true});
     get("locate").close();
-    get("notice").textContent = "已定位文件：" + result.path;
+    showNotice("已定位文件：" + result.path);
   } catch (error) { get("locationReason").textContent = error.message; }
 };
 get("saveForLocation").onclick = () => {
@@ -357,7 +364,7 @@ get("saveForLocation").onclick = () => {
   a.download = "";
   get("locate").close();
   a.click();
-  if (!window.chrome?.webview) get("notice").textContent = "请从浏览器下载列表打开文件所在位置。";
+  if (!window.chrome?.webview) showNotice("请从浏览器下载列表打开文件所在位置。");
 };
 function deletionLabel(entries) {
   return entries.some(item => item.recycle_digest) ? "删除生成文件" : "从库中移除";
@@ -406,10 +413,10 @@ function applySelection(action, entries) {
     }))});
     selected.clear();
     await loadHome();
-    get("notice").textContent = action === "delete"
+    showNotice(action === "delete"
       ? "已从库中移除 " + result.removed + " 份幻灯片。" + (result.recycled
         ? result.recycled + " 份生成文件已移入回收站。" : "未删除磁盘文件。")
-      : (action === "hide" ? "已隐藏" : "已恢复显示") + " " + entries.length + " 份幻灯片";
+      : (action === "hide" ? "已隐藏" : "已恢复显示") + " " + entries.length + " 份幻灯片");
   });
 }
 get("cancelManage").onclick = () => manage.close();
@@ -424,7 +431,7 @@ get("manageForm").onsubmit = (event) => {
       await api("/api/edit/" + item.id, {op: "edit", request: crypto.randomUUID(), base: item.revision,
         actor: "主页", edits: [{path: ["title"], value: title}]});
     await loadHome();
-    get("notice").textContent = "已重命名为「" + title + "」";
+    showNotice("已重命名为「" + title + "」");
   });
 };
 function setBusy(value) {
@@ -437,7 +444,7 @@ function setBusy(value) {
 async function openDocument(action, connection) {
   if (busy) return;
   setBusy(true);
-  get("notice").textContent = "正在打开幻灯片…";
+  showNotice("正在打开幻灯片…");
   try {
     const { id } = await action();
     const url=workspaceURL(id);
@@ -585,7 +592,7 @@ if (
   window.chrome?.webview
 ) {
   window.chrome.webview.addEventListener("message", async ({ data }) => {
-    if (data?.type === "file-located") get("notice").textContent = data.error || "已定位导出文件：" + data.path;
+    if (data?.type === "file-located") showNotice(data.error || "已定位导出文件：" + data.path);
     if (data === "flush") {
       window.chrome.webview.postMessage("exit-responding");
       const mayClose = !busy && await KeyeImports.canExit();
@@ -596,7 +603,7 @@ if (
 addEventListener("pageshow", (e) => {
   if (e.persisted) {
     setBusy(false);
-    get("notice").textContent = "";
+    showNotice("");
     loadHome().catch(report);
   }
 });
@@ -900,6 +907,6 @@ workspaceLogin().then(async () => {
   KeyeImports.start({
     open: id => openDocument(() => ({id})),
     refresh: loadHome,
-    notice: message => { get("notice").textContent = message; },
+    notice: showNotice,
   });
 }).catch(report);

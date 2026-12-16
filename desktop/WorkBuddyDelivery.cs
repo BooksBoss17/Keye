@@ -15,6 +15,8 @@ internal static class WorkBuddyDelivery
 {
     static readonly IUIAutomation Uia=(IUIAutomation)new CUIAutomation8();
     const int Edit=50004, Button=50000, Text=50020;
+    // One request per process. After this boundary, never assume it is safe to retry.
+    static bool inputStarted;
     static IUIAutomationElement[] Find(IUIAutomationElement root,int type)
     {
         var cache=Uia.CreateCacheRequest();
@@ -86,6 +88,7 @@ internal static class WorkBuddyDelivery
         if(value==null || !Empty(value.CurrentValue) || Uia.CompareElements(Uia.GetFocusedElement(),composer)==0 ||
             GetForegroundWindow()!=window)return false;
         // One batch contains text only; submission is a separately verified, targeted Invoke.
+        inputStarted=true;
         return SendInput((uint)inputs.Length,inputs,Marshal.SizeOf(typeof(Input)))==inputs.Length;
     }
     static bool KeyeIsForeground()
@@ -97,7 +100,8 @@ internal static class WorkBuddyDelivery
     }
     static bool OpenNamedChat(IUIAutomationElement root,string title,string proof)
     {
-        if(String.IsNullOrWhiteSpace(title) || title.Length>80 || !KeyeIsForeground())return false;
+        if(String.IsNullOrWhiteSpace(title) || title.Length>80 || !KeyeIsForeground() ||
+            title=="当前聊天" || title=="本次聊天" || title=="当前会话" || title=="WorkBuddy")return false;
         // Do not navigate away from a draft or a running task.
         var buttons=Find(root,Button);
         if(buttons.Any(x=>x.CachedName=="停止" && x.CurrentIsOffscreen==0))return false;
@@ -184,6 +188,7 @@ internal static class WorkBuddyDelivery
             if(editor==null || invoke==null)return "unavailable";
             string message="可页有新留言（"+args[2]+"）。请用原凭据调用 studio_session_receive（timeout=0）领取，确认并处理。回写后在本聊天显示问题与完整答复，再结束本轮。若已打断，立即停止。";
             bool resume=Clean(editor.CurrentValue)==message;
+            if(resume)inputStarted=true;
             if(editor.CurrentIsReadOnly!=0 || (!resume && (!Empty(editor.CurrentValue) || send[0].CurrentIsEnabled!=0)))return "busy";
             var previous=GetForegroundWindow();
             if(previous!=proc.MainWindowHandle) {
@@ -193,7 +198,7 @@ internal static class WorkBuddyDelivery
             }
             try {
                 if(!resume && !EnterText(proc.MainWindowHandle,composers[0],message))
-                    return Empty(editor.CurrentValue)?"busy":"uncertain";
+                    return !inputStarted && Empty(editor.CurrentValue)?"busy":"uncertain";
                 for(int i=0;i<40 && (Clean(editor.CurrentValue)!=message || send[0].CurrentIsEnabled==0);i++)Thread.Sleep(50);
                 if(!HasProof(root,args[1]) || send[0].CurrentIsEnabled==0 || Clean(editor.CurrentValue)!=message)return "uncertain";
                 invoke.Invoke();
@@ -202,7 +207,7 @@ internal static class WorkBuddyDelivery
                 if(previous!=proc.MainWindowHandle && GetForegroundWindow()==proc.MainWindowHandle)SetForegroundWindow(previous);
             }
         }
-        return "unavailable";
+        return args[0]=="notify" ? "window_missing" : "unavailable";
     }
     [MTAThread] static int Main(string[] args)
     {
@@ -210,7 +215,9 @@ internal static class WorkBuddyDelivery
             if(Console.IsInputRedirected && Console.ReadLine()!="ready")return 1;
             Console.WriteLine(Deliver(args));
         }
-        catch(Exception) {Console.WriteLine("uncertain");}
+        catch(Exception) {
+            Console.WriteLine(args.Length>0 && args[0]=="notify" && !inputStarted ? "unavailable" : "uncertain");
+        }
         return 0;
     }
 }

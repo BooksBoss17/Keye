@@ -16,6 +16,14 @@ CREATE TABLE IF NOT EXISTS chat_delivery(
  deadline REAL NOT NULL DEFAULT 0, refreshed REAL NOT NULL DEFAULT 0,
  max_wait INTEGER NOT NULL DEFAULT 45
 );
+-- One bounded diagnostic per queued notification. No credentials, paths or chat content.
+CREATE TABLE IF NOT EXISTS chat_notices(
+ task TEXT PRIMARY KEY REFERENCES session_messages(id) ON DELETE CASCADE,
+ failures INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL, updated REAL NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS drop_chat_notice AFTER DELETE ON session_messages BEGIN
+ DELETE FROM chat_notices WHERE task=OLD.id;
+END;
 CREATE TRIGGER IF NOT EXISTS drop_chat_delivery AFTER DELETE ON session_links BEGIN
  DELETE FROM chat_delivery WHERE link=OLD.id;
 END;
@@ -30,6 +38,9 @@ STANDARD = 45
 EXTENDED = 600
 MAX_WAIT = STANDARD
 STALE = 8
+HANDOFF = 12
+NOTICE_LIMIT = 4
+NOTICE_GRACE = 30
 BUSY = "本会话已有接收请求，请等待它完成，不要重复取件。"
 DISPLAY = (
     "请在原聊天的用户可见回复中简述本次提问，完整展示本条答复，保留段落、列表、公式及必要说明。"
@@ -126,8 +137,9 @@ def negotiate(store, link, thread, proof, *, editor=False):
                 result = "unavailable"
         else:
             result = result if result in ("no_thread","no_proof","not_loaded") else "unavailable"
-        db.execute("UPDATE chat_delivery SET reason=?,max_wait=?,deadline=0 WHERE link=?",
-                   (result,row["max_wait"] if editor else MAX_WAIT,link))
+        db.execute("UPDATE chat_delivery SET reason=?,max_wait=?,deadline=? WHERE link=?",
+                   (result,row["max_wait"] if editor else MAX_WAIT,
+                    0 if result=="verified" else time.time()+HANDOFF,link))
         session_link.touch(db,link)
         return result == "verified"
 
@@ -138,17 +150,58 @@ def live(row):
                 now - STALE < row["refreshed"] <= now + 1)
 
 
+def begin_handoff(db, link):
+    # The agent can receive the first request in the same turn as the pairing.
+    # Reserve a short interval before a fallback notifier may take the head.
+    db.execute("""INSERT INTO chat_delivery(link,policy,reason,deadline)
+                  VALUES(?,'bridge','starting',?)""",(link,time.time()+HANDOFF))
+
+
+def notice(db, binding):
+    """Expose delivery of this binding's queued head only, never a prior room."""
+    item=db.execute("""SELECT m.id,m.state,m.wake,r.updated AS enqueued,t.started,
+                   n.stage,n.updated,n.failures FROM session_messages m
+                   LEFT JOIN agent_runs r ON r.deck=? AND r.id=m.id
+                   LEFT JOIN client_turns t ON t.link=m.link AND t.task=m.id
+                   LEFT JOIN chat_notices n ON n.task=m.id
+                   WHERE m.link=? AND m.state IN ('queued','offered','received')
+                   ORDER BY m.rowid LIMIT 1""",(binding["deck"],binding["id"])).fetchone()
+    if not item or item["state"]!="queued":
+        return {}
+    wake=item["wake"]
+    elapsed=time.time()-(item["updated"] or item["started"] or item["enqueued"] or 0)
+    if wake=="uncertain":
+        reason="uncertain"
+    elif (item["failures"] or 0)>=NOTICE_LIMIT and wake=="unavailable":
+        reason="unavailable"
+    elif wake in ("sent","dispatching","ready","unavailable") and elapsed>=NOTICE_GRACE:
+        reason="delayed"
+    elif wake=="unavailable":
+        reason="retrying"
+    else:
+        reason=wake
+    value={"reason":reason,"task":item["id"]}
+    if item["stage"]:
+        value["stage"]=item["stage"]
+    return value
+
+
 def describe(db, binding):
     endpoint=binding["wake_endpoint"]
     if endpoint.startswith("private:"):
         return {"mode":"private"}
+    row=get(db,binding["id"])
+    if row and row["policy"]=="bridge" and (not endpoint or endpoint=="workbuddy:window"):
+        if live(row):
+            return {"mode":"listening","until":row["deadline"],"seconds":row["max_wait"]}
+        if row["reason"] in ("starting","resuming") and row["deadline"]>time.time():
+            return {"mode":"starting","reason":row["reason"]}
     if endpoint:
         if binding["host"]=="Codex":
             import codex_notify
             if endpoint!=codex_notify.endpoint():
                 return {"mode":"manual","reason":"unavailable"}
-        return {"mode":"notify"}
-    row=get(db,binding["id"])
+        return {"mode":"notify",**notice(db,binding)}
     if not row:
         return {"mode":"manual"}
     if row["policy"]=="watch":
@@ -159,6 +212,8 @@ def describe(db, binding):
         return {"mode":"manual"}
     if row["policy"]=="auto":
         reason=row["reason"]
+        if reason in ("no_thread","no_proof","not_loaded","unavailable") and row["deadline"]>time.time():
+            return {"mode":"starting","reason":"starting"}
         if reason=="resuming" and row["deadline"]<=time.time():
             reason="ended"
         if reason in ("checking","editor","verifying"):
@@ -215,7 +270,16 @@ MONITOR = (
 )
 
 
-def pair_result(auto,notify,*,claude=False,monitor=None):
+def pair_result(auto,notify,*,claude=False,monitor=None,bridge=""):
+    if bridge:
+        first=("先在原聊天显示配对编号，告诉用户可以直接在可页留言。"
+               "在本轮立即用本次 credential 调用 studio_session_receive（timeout=45）等候首条留言，"
+               "无需用户再发领取提示。只处理 status=message，先确认再回复。"
+               "超时、取消、打断或出错即结束，勿轮询或重新配对。")
+        if bridge=="DSH":
+            first=("仅在本聊天保管 credential。先用该凭据调用 keye_enable_delivery。成功后报告配对编号并结束本轮，"
+                   "由插件通知取件，不并行等候。仅当本聊天没有该插件时才按下列方式操作。"+first)
+        return {"delivery":"receive","waitSeconds":STANDARD,"next":first+DISPLAY}
     if claude:
         return {"delivery":"receive","waitSeconds":STANDARD,"monitor":monitor,
                 "next":MONITOR+" 启动成功后只等事件，勿另开接收。仅在缺少 Monitor 时，告知用户只能限时接收，"
@@ -232,8 +296,17 @@ def reply_hint(db,binding,queued):
     if binding["wake_endpoint"].startswith("private:"):
         return ""
     following=""
-    if not binding["wake_endpoint"]:
+    row=get(db,binding["id"])
+    if not row and binding["host"]=="WorkBuddy" and binding["wake_endpoint"]=="workbuddy:window":
+        # Upgrade an existing binding only after its original client really answered.
+        begin_handoff(db,binding["id"])
         row=get(db,binding["id"])
+    if row and row["policy"]=="bridge" and binding["wake_endpoint"] in ("","workbuddy:window"):
+        # Never let the window compete with a receive being opened after a reply.
+        following=wait_instructions(STANDARD)
+        db.execute("""UPDATE chat_delivery SET reason='resuming',deadline=?
+                      WHERE link=? AND waiter=''""",(time.time()+HANDOFF,binding["id"]))
+    elif not binding["wake_endpoint"]:
         if row and row["policy"]=="auto":
             following=wait_instructions(MAX_WAIT)
             # The answer is already stored. The agent may still be presenting
@@ -264,12 +337,15 @@ class Wait:
     def open(self,db,binding):
         if not self.timeout:
             return True
-        row=get(db,binding["id"]) if not binding["wake_endpoint"] else None
+        row=get(db,binding["id"]) if binding["wake_endpoint"] in ("","workbuddy:window") else None
+        if not row and binding["host"]=="WorkBuddy" and binding["wake_endpoint"]=="workbuddy:window":
+            begin_handoff(db,binding["id"])
+            row=get(db,binding["id"])
         if row and row["policy"]=="paused":
             return False
         if not row or row["policy"]!="auto":
             check(self.timeout<=STANDARD,"本会话未启用延长接收")
-            if not row or row["policy"]!="once":
+            if not row or row["policy"] not in ("once","bridge"):
                 return True
         if live(row):
             raise Conflict(BUSY)
@@ -286,7 +362,7 @@ class Wait:
         if self.stop is not None and self.stop.is_set():
             return False
         if not self.key:
-            if binding["host"] in ("Codex","Claude Code"):
+            if binding["host"] in ("Codex","Claude Code","DSH","WorkBuddy"):
                 row=get(db,binding["id"])
                 if self.timeout and row and row["policy"]=="paused":
                     return False
@@ -294,7 +370,8 @@ class Wait:
                     raise Conflict(BUSY)
             return True
         row=get(db,self.link)
-        if (not row or binding["id"]!=self.link or binding["wake_endpoint"] or
+        if (not row or binding["id"]!=self.link or
+                (binding["wake_endpoint"] and not (row["policy"]=="bridge" and binding["wake_endpoint"]=="workbuddy:window")) or
                 row["waiter"]!=self.key or not live(row)):
             return False
         if not claim and time.monotonic()>=self.next_beat:

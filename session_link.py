@@ -147,11 +147,15 @@ def pair(store, code, host, label="", thread=""):
     token = secrets.token_urlsafe(32)
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT id,deck,host FROM session_links WHERE code_hash=? AND state='pairing' AND expires>?",
+        row = db.execute("SELECT id,deck,host,wake_endpoint FROM session_links WHERE code_hash=? AND state='pairing' AND expires>?",
                          (digest(code.strip().upper()), int(time.time()))).fetchone()
         check(row, "配对码已使用、过期、作废或不属于此工作区")
         auto=bool(chat_delivery.get(db,row["id"]))
         check(not row["host"] or row["host"]==host,"配对软件不一致，请在可页所选的客户端使用本指令")
+        bridge=host if row["host"]==host and (host=="DSH" or
+            (host=="WorkBuddy" and row["wake_endpoint"]=="workbuddy:window")) else ""
+        if bridge:
+            chat_delivery.begin_handoff(db,row["id"])
         if host=="Claude Code":
             # Only a running Monitor can promote this initial fallback to 'watch'.
             db.execute("INSERT INTO chat_delivery(link,policy) VALUES(?,'once')",(row["id"],))
@@ -164,7 +168,7 @@ def pair(store, code, host, label="", thread=""):
     claude=host=="Claude Code"
     monitor=claude_watch.offer(store,row["id"],token) if claude else None
     return {"link": row["id"], "deck": row["deck"], "credential": token,
-            **chat_delivery.pair_result(auto,notified,claude=claude,monitor=monitor)}
+            **chat_delivery.pair_result(auto,notified,claude=claude,monitor=monitor,bridge=bridge)}
 
 
 def disconnect(store, deck, room, link, pending_only=False):
@@ -216,7 +220,7 @@ def status(store, deck, room, since=None, include_recoverable=False):
     validate_room(room)
     with store.db() as db:
         db.execute("BEGIN")
-        rows = db.execute("SELECT id,state,expires,host,label,thread,version,wake_endpoint FROM session_links WHERE deck=? AND room=? ORDER BY rowid",
+        rows = db.execute("SELECT id,deck,state,expires,host,label,thread,version,wake_endpoint FROM session_links WHERE deck=? AND room=? ORDER BY rowid",
                           (deck, room)).fetchall()
         live = next((r for r in reversed(rows) if r["state"] == "bound" or
                      (r["state"] == "pairing" and r["expires"] > time.time())), None)
@@ -227,7 +231,7 @@ def status(store, deck, room, since=None, include_recoverable=False):
             marker += ":on" if online else ":off"
         delivery=chat_delivery.describe(db,live) if live and live["state"]=="bound" else None
         if delivery:
-            marker += ":" + delivery["mode"]+":"+delivery.get("reason","")
+            marker += ":" + delivery["mode"]+":"+delivery.get("reason","")+":"+delivery.get("stage","")
         result = {"marker": marker, "link": None if not live else {
             k: live[k] for k in ("id","state","expires","host","label","thread")}}
         if delivery:
@@ -274,6 +278,17 @@ def send(store, deck, room, link, request, message, base, context):
         return send_locked(db, store, deck, room, link, request, message, base, context, deferred=bool(pending))
 
 
+def contains_connection_prompt(text):
+    """Match generated control instructions, including a prompt after an attachment path."""
+    if "studio_session_receive" not in text:
+        return False
+    pairing=("只把这份幻灯片绑定到当前 " in text and "studio_session_pair" in text and
+             re.search(r"code=CP-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}，host=",text))
+    receipt=("请在这个已绑定的原聊天中使用原 credential 调用 classpage 的 studio_session_receive" in text or
+             ("继续本聊天已配对的可页 #" in text and "用对应的原 credential 调用 classpage" in text))
+    return bool(pairing or (receipt and "studio_session_ack" in text and "studio_session_reply" in text))
+
+
 def send_locked(db, store, deck, room, link, request, message, base, context, *, deferred=False):
     check(isinstance(request,str) and 0<len(request)<=100, "缺少发送请求标识")
     check(isinstance(message,str) and 0<len(message.strip())<=8000, "留言为空或过长")
@@ -285,6 +300,9 @@ def send_locked(db, store, deck, room, link, request, message, base, context, *,
     if old:
         check(old["payload_hash"] == key_hash, "请求 ID 已用于其他留言")
         return {"id":old["id"]}
+    if not row["wake_endpoint"].startswith("private:"):
+        check(not contains_connection_prompt(message),
+              "这段提示词只供客户端聊天使用。留言尚未发送，请移除提示词并保留你的要求。")
     context = message_context(db, context)
     doc = store.version(db,deck,base)
     slide_id = context.get("slide")

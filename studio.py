@@ -783,13 +783,14 @@ class HTTP(BaseHTTPRequestHandler):
                 "/api/session/recover": session_link.recover,
                 "/api/session/send": session_link.send,
                 "/api/session/wake": codex_notify.configure,
+                "/api/session/retry-notice": codex_notify.retry_notice,
                 "/api/session/listen": chat_delivery.set_policy,
             }
             if path in dock_actions:
                 result=dock_actions[path](store, **args)
                 if path in ("/api/agent/cancel", "/api/agent/stop"):
                     self.server.stop_requested.set()
-                if path in ("/api/session/send", "/api/agent/stop"):
+                if path in ("/api/session/send", "/api/session/retry-notice", "/api/agent/stop"):
                     self.server.incoming_feedback.set()
                 self.send(200,result)
                 return
