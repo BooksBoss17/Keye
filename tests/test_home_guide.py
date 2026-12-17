@@ -77,6 +77,10 @@ class HomeGuideTests(unittest.TestCase):
         pages = deck["slides"]
         cover = pages["p1"]
         self.assertEqual(cover["steps"], [])
+        self.assertEqual({key: obj["entryMotion"] for key, obj in cover["elements"].items()
+                          if "entryMotion" in obj}, {"teaching": "stackBack", "sales": "stackFront"})
+        self.assertFalse(any("entryMotion" in obj for page in pages.values() if page is not cover
+                             for obj in page["elements"].values()))
         self.assertEqual(cover["order"][:3], ["scene", "teaching", "sales"])
         self.assertTrue(all(e["type"] in ("image", "text") for e in cover["elements"].values()))
         self.assertNotIn("点播放", cover["elements"]["how"]["text"])

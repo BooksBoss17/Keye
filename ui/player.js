@@ -563,6 +563,38 @@ window.Classpage = (() => {
       canvas.append(box);
     }
   }
+  // Decorative image entrances never consume a click or change layer geometry.
+  function enterStack(canvas, slide) {
+    if (!slide.order.some(id => slide.elements[id].entryMotion) ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const animations = [];
+    for (const layer of canvas.children) {
+      const id = layer.dataset.object, obj = slide.elements[id];
+      if (obj?.type !== "image" || !layer.firstElementChild) continue;
+      const front = obj.entryMotion === "stackFront";
+      if (!front && obj.entryMotion !== "stackBack") continue;
+      // A user-authored animation takes precedence over the decorative entrance.
+      if (slide.steps.some(step => step.target === id)) continue;
+      const [x, y, turn] = front ? [-26, -14, -1.35] : [22, 6, 0.8];
+      const pose = k => `translate(${x*k}px,${y*k}px) rotate(${turn*k}deg) scale(${1-0.014*k})`;
+      animations.push(layer.firstElementChild.animate([
+        {transform:pose(1), easing:"cubic-bezier(.22,.64,.34,1)"},
+        {transform:pose(-0.11), offset:0.59, easing:"cubic-bezier(.32,0,.23,1)"},
+        {transform:pose(0)}
+      ], {id:"stack-entry", duration:680, delay:front ? 145 : 45, fill:"backwards"}));
+    }
+    if (!animations.length) return;
+    function settle() {
+      canvas.removeEventListener("pointerdown", settle, true);
+      for (const animation of animations) animation.cancel();
+      animations.length = 0;
+    }
+    // Start editing at the authored position even during the first fraction of a second.
+    canvas.addEventListener("pointerdown", settle, true);
+    Promise.allSettled(animations.map(animation => animation.finished)).then(settle);
+    return settle;
+  }
+
   function enabled(slide, s, manual) {
     if (s.effect !== "component") return true;
     const mode = slide.elements[s.target]?.playbackMode;
@@ -916,9 +948,12 @@ window.Classpage = (() => {
       cancel = () => {};
     stage.classList.add("show-stage");
     controls.classList.add("show-controls");
-    let canvas = el("div"),
+    // Center the canvas before attaching it. Otherwise the board's slide-out
+    // transition also animates the first layout from translate(0, 0).
+    let canvas = el("div", "slide-canvas"),
       underlay = null,
       transitionAnimation = null,
+      settleEntry = null,
       finishMorph = null;
     const status = el("span","show-progress"),
       notes = el("aside", "speaker-notes");
@@ -1005,6 +1040,8 @@ window.Classpage = (() => {
     function draw(change, instant = false, rewind = null) {
       const retained = new Set();
       if (change || instant) ink.end();
+      settleEntry?.();
+      settleEntry = null;
       cancel();
       if (change || instant) {triggered.clear();triggerPositions.clear();}
       if (change) {
@@ -1044,7 +1081,7 @@ window.Classpage = (() => {
               .map((r) => r.cssText)
               .join("\n");
           shadow.append(style, old);
-          canvas = el("div");
+          canvas = el("div", "slide-canvas");
           stage.insertBefore(canvas, notes);
         }
       }
@@ -1075,6 +1112,7 @@ window.Classpage = (() => {
       if (change || instant) ink.mount(canvas, deck.order[page], scale);
       noteBody.textContent = current().notes || current().title;
       cancel = animate(canvas, current(), step, instant, instant, blocks, retained);
+      if (change) settleEntry = enterStack(canvas, current());
       for(const group of triggered.values()) cancel.triggerGroup(group,true);
       const stepNumber=blocks.slice(1,step+1).filter(g=>g.length).length;
       const position=el("b"), divider=el("i","progress-divider"), progress=el("small");
@@ -1455,6 +1493,7 @@ window.Classpage = (() => {
       saved.clear();
       clearTimeout(advanceTimer);
       ink.end();
+      settleEntry?.();
       boards.dispose();
       stage.classList.remove("board-active");
       cancel();
@@ -1523,5 +1562,5 @@ window.Classpage = (() => {
     }
     start();
   }
-  return { styleCanvas, mount, renderObject, groups, timeline, enabled, animate, fit, play, playOffline };
+  return { styleCanvas, mount, enterStack, renderObject, groups, timeline, enabled, animate, fit, play, playOffline };
 })();

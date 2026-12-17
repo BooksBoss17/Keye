@@ -108,6 +108,8 @@ steps 数组元素包含 target、effect、trigger、duration 和 delay。click 
 
 ## 动画与互动组件
 
+图片可用可选字段 `entryMotion` 标记叠页入场。`stackBack` 先滑入，`stackFront` 稍后跟进。进入编辑画布或放映页面时播放一次，缩略图与减少动态效果模式保持静止。此效果不占用 `steps`，为同一对象添加动画步骤后优先使用该步骤。未识别此字段的播放器仍按图片原位显示。
+
 Agent 创作的公式以 Office Math XML 为源。原生对象使用 `type: "formula"` 与 `omml` 字段；分式使用 `m:f`、`m:num`、`m:den`，根元素声明 `xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"`。可从 `studio_catalog(section="authoring")` 返回的 `formulaExample` 复制完整对象。组件中用 `<script type="application/omml+xml">…</script>` 内嵌同样的 XML；代码也可调用 `container.replaceChildren(window.studioFormula(xml))`。网页显示层从 OMML 生成 MathML，以浏览器原生数学排版显示分子、分母。
 
 创作指引适用于客户端发起的任务，沿用现行 HTMLPPT 文件格式。新建文稿返回 `authoring.canvas`、创作指引及结构示例。`studio_inspect` 返回实际画布尺寸。编辑器留言的 `context.scope` 缺省为 `page`，`scene` 使用同样的页面边界，`deck` 允许按文稿内路径安排多页。自适应使用 `scope=deck` 并附带 `adaptive=true`，按要求选择最小修改范围。`context.selection` 是发送时在 `context.slide` 选中的图层 ID 列表，关闭附带选中图层后为空。绑定会话通过 `studio_session_receive` 读取冻结的范围、画布和选区，再通过原留言回执提交修改。

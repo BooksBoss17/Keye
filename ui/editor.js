@@ -956,8 +956,11 @@ function selectionPaint() {
 }
 // Keep a small set of detached, non-playing pages for repeated comparisons.
 const recentPages = new Map();
-let mountedDoc = null;
+let mountedDoc = null, settleEntry = null;
 function paint() {
+  const entering = mountedDoc !== docId || mountedPage !== pageId;
+  settleEntry?.();
+  settleEntry = null;
   EditorPreview.reset();
   const canvas = $("canvas"),
     key = pageId,
@@ -989,6 +992,7 @@ function paint() {
     canvas.replaceChildren(cached.fragment);
   } else Classpage.mount(canvas, S.deck, slide(), source, false, false, true, {deck:docId,page:pageId});
   EditorPreview.mount(canvas);
+  if (entering) settleEntry = Classpage.enterStack(canvas, slide());
   canvas.classList.toggle("selecting-area",areaMode);
   mountedDoc = docId;
   canvasStamp = stamp;
