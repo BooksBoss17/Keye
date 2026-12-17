@@ -30,7 +30,7 @@ function createPresentationBoards(deck, stage, changeMode, blocked) {
   pane.setAttribute("aria-label","黑板");
   rail.setAttribute("aria-label","切换黑板");
   status.setAttribute("aria-live","polite");
-  let index=0, active=false, added=false;
+  let index=0, active=false, added=false, firstVisit=true;
   const add=icon(control("添加黑板","board-add",()=>append(true)),'<path d="M5 12h14M12 5v14"/>');
   const up=icon(control("上一块黑板","board-up",()=>go(index-1)),'<path d="M6 15l6-6 6 6"/>');
   const down=icon(control("下一块黑板","board-down",()=>go(index+1)),'<path d="M6 9l6 6 6-6"/>');
@@ -106,7 +106,10 @@ function createPresentationBoards(deck, stage, changeMode, blocked) {
     if(value){
       if(!sheets.length)append(false);
       else go(index,true);
-      if(!ink.enabled)ink.select("pen");
+      if(firstVisit) {
+        ink.select("pen");
+        firstVisit=false;
+      }
       back.focus({preventScroll:true});
     }else{
       ink.end();

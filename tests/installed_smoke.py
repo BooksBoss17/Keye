@@ -88,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
                      "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
         assert (root/relative).is_file(),relative
-    assert replies[1]["serverInfo"]["version"]=="1.26.0"
+    assert replies[1]["serverInfo"]["version"]=="1.26.4"
     assert not replies[4].get("isError")
     catalog=json.loads(replies[4]["content"][0]["text"])
     assert {r["id"].split("@")[0] for r in catalog}=={"three","orbit-controls","gltf-loader","echarts","matter-js","d3"}

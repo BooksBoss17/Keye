@@ -77,7 +77,31 @@ function workspaceURL(id) {
   return url;
 }
 
-function originalFilePaths(files, withGrant = false) {
+// Ask the owner process before refreshing a file or prompting to leave a draft.
+async function focusExistingDeck(key, reserve = false) {
+  if (!window.keyeWindowRouting) return false;
+  const host = window.chrome.webview;
+  const id = crypto.randomUUID().replaceAll("-", "");
+  return new Promise((resolve, reject) => {
+    const finish = (error, focused) => {
+      clearTimeout(timer);
+      host.removeEventListener("message", receive);
+      if (error) reject(error); else resolve(focused);
+    };
+    const receive = ({data}) => {
+      if (data?.type === "deck-focus" && data.id === id) finish(null, data.focused);
+    };
+    const timer = setTimeout(() => finish(Error("窗口暂时没有响应，请稍后重新打开")), 5000);
+    host.addEventListener("message", receive);
+    try { host.postMessage("focus-deck:" + id + ":" + key + (reserve ? ":reserve" : ":check")); }
+    catch (error) { finish(error); }
+  });
+}
+function reportDeckWindow(event, id, path = "") {
+  if (window.keyeWindowRouting) window.chrome.webview.postMessage("deck-" + event + ":" + id + ":" + path);
+}
+
+function originalFilePaths(files, withGrant = false, opening = false) {
   return new Promise((resolve,reject) => {
     const desktop = window.chrome.webview;
     const id = crypto.randomUUID().replaceAll("-", "");
@@ -91,7 +115,7 @@ function originalFilePaths(files, withGrant = false) {
     }
     const timer = setTimeout(() => finish("无法获取原文件路径，可粘贴文件的完整路径"), 10000);
     desktop.addEventListener("message", receive);
-    try { desktop.postMessageWithAdditionalObjects("file-paths:"+id, files); }
+    try { desktop.postMessageWithAdditionalObjects("file-paths:"+id+(opening && window.keyeWindowRouting ? ":open" : ""), files); }
     catch { finish("请更新 WebView2 Runtime，或粘贴文件的完整路径"); }
   });
 }
@@ -101,7 +125,9 @@ async function openHtmlFile(file) {
   const headers = { "X-Studio-Open": "1" };
   if (window.chrome?.webview?.postMessageWithAdditionalObjects && new URLSearchParams(location.search).has("desktop")) {
     // Older desktop hosts can still import when the path bridge is unavailable.
-    const result = await originalFilePaths([file], true).catch(() => null);
+    const selected = originalFilePaths([file], true, true);
+    const result = await (window.keyeWindowRouting ? selected : selected.catch(() => null));
+    if (result?.focused) return {focused:true};
     if (result?.paths?.[0]) headers["X-Studio-Source"] = encodeURIComponent(result.paths[0]);
     if (result?.grant) headers["X-Keye-Open"] = result.grant;
   }

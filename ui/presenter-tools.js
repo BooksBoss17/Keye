@@ -1,6 +1,7 @@
 // The player is also bundled into offline presentations. Keep the icons self-contained.
 const presenterPaths = {
   prev:"m14.5 5-7 7 7 7", next:"m9.5 5 7 7-7 7",
+  pointer:"M4 2.5 20 13l-7 .6 3.7 6.4-3.2 1.8-3.7-6.4L5 20Z",
   pen:"m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5Zm10-10 4 4M4 16l4 4",
   erase:"M8 20 3 15a2 2 0 0 1 0-3l9-9a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-8 8H8Zm-1-12 9 9m-4 3h9",
   caret:"m6 9 6 6 6-6",
@@ -136,7 +137,7 @@ function lensMapURL() {
   return presenterLensMap;
 }
 
-function presenterLens(stage, controls, button, activate) {
+function presenterLens(stage, controls, button, onChange) {
   const tools = document.createElement("div"), lens = document.createElement("div");
   tools.className = "lens-tools";
   lens.className = "slide-lens";
@@ -201,11 +202,10 @@ function presenterLens(stage, controls, button, activate) {
   };
   lens.append(closeButton);
   function setOpen(open) {
-    if (open) {
-      activate();
-      if (!image.hasAttribute("href")) image.setAttribute("href", lensMapURL());
-    }
+    if (open === !lens.hidden) return;
+    if (open && !image.hasAttribute("href")) image.setAttribute("href", lensMapURL());
     lens.hidden = !open;
+    onChange(open);
     drag = null;
     toggle.setAttribute("aria-pressed", String(open));
     resize();

@@ -114,6 +114,7 @@ body {
 .bar-row i {
   height: 0.65em;
 }
+.show-stage, .show-controls { -webkit-touch-callout:none; }
 .show-stage {
   position: absolute;
   inset: 0;
@@ -169,6 +170,7 @@ body {
   --ink-color:#ff5555; display:flex; align-items:center; padding-inline:7px;
   margin-inline:2px; border-inline:1px solid #b3cfff38; gap:2px;
 }
+.ink-tools > button[data-icon=pointer] svg { fill:currentColor; stroke-width:1.25; }
 .ink-tools > button[data-icon=pen] { position:relative; }
 .ink-tools > button[data-icon=pen]::after {
   content:""; position:absolute; bottom:2px; width:18px; height:3px; border-radius:3px;
@@ -246,7 +248,7 @@ body {
   .show-controls:not(.controls-right) { --tool:32px; --gap:2px; }
   .show-controls:not(.controls-right) .ink-tools { padding-inline:3px; margin:0; }
 }
-@media (max-height:520px) {
+@media (max-height:560px) {
   .show-controls.controls-right:not(.controls-collapsed) { --tool:30px; --gap:2px; width:46px; right:6px; padding:4px; }
   .controls-right .ink-tools { margin:0; padding:3px 0; }
   .controls-right .ink-tools > button[data-icon=caret] { height:18px; }
@@ -254,9 +256,9 @@ body {
   .show-controls .ink-settings { padding:8px; }
   .ink-settings label,.ink-clear-track,.ink-palette + .ink-choices { margin-top:6px; }
 }
-@media (max-height:424px) {
+@media (max-height:456px) {
   .show-controls.controls-right:not(.controls-collapsed) {
-    --tool:clamp(18px,calc((100dvh - 108px) / 9),30px);
+    --tool:clamp(16px,calc((100dvh - 112px) / 10),30px);
     --gap:1px;
   }
   .controls-right .ink-tools { gap:1px; padding:2px 0; }

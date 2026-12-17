@@ -192,22 +192,6 @@ main {
   background: var(--keye-tint); color: var(--keye-accent); border-radius: 6px;
 }
 .compatibility p { margin: 4px 0 0 30px; }
-.format-example {
-  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center;
-  gap: 6px 16px; padding: 9px 14px; margin-top: 10px; border-radius: 8px;
-  background: var(--keye-tint); color: var(--keye-accent-ink); font-size: 13px;
-}
-.format-example input {
-  margin: 0; padding: 0; height: 26px; min-width: 0; border: none; cursor: pointer;
-  accent-color: var(--keye-accent);
-}
-.format-example output { min-width: 9em; font-variant-numeric: tabular-nums; text-align: right; font-weight: 650; }
-.prefs .intro-example {
-  display: inline; margin: 0; padding: 0; border: 0; background: transparent;
-  font: inherit; color: var(--keye-accent-ink); font-weight: 600; cursor: pointer;
-  text-decoration: underline dotted; text-underline-offset: 3px;
-}
-.prefs .intro-example:hover { text-decoration-style: solid; }
 .about-license { border-top: 1px solid var(--keye-line); padding-top: 8px; margin-top: 13px; }
 .format-details { margin-top: 8px; }
 :is(.format-details, .about-license) summary {
@@ -217,8 +201,6 @@ main {
 .source-address { display: flex; align-items: stretch; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .source-address input { flex: 1 0 260px; max-width: 100%; min-width: 0; color: var(--keye-ink); font-size: 13px; }
 @media (max-width: 705px) {
-  .format-example { grid-template-columns: 1fr auto; }
-  .format-example input { grid-row: 2; grid-column: 1/-1; }
   .source-address input { flex-basis: 100%; }
 }
 @media (max-width: 510px) {
@@ -227,8 +209,6 @@ main {
   .product-intro { display: block; padding: 10px; }
   .product-intro img { width: 42px; height: 42px; float: left; margin: 0 8px 4px 0; }
   .compatibility p { margin-left: 0; }
-  .format-example { grid-template-columns: minmax(0,1fr); }
-  .format-example output { min-width: 0; text-align: left; }
 }
 #copyStatus { margin-right: auto; color: var(--keye-muted); font-size: 13px; }
 main header,

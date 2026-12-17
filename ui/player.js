@@ -1215,8 +1215,8 @@ window.Classpage = (() => {
         if(!e.repeat)navigateKey("ArrowRight");
       }
     };
-    const lens = presenterLens(stage, controls, button, () => ink.deactivate());
-    ink.tools.addEventListener("click", () => { if (ink.enabled) lens.close(); });
+    const lens = presenterLens(stage, controls, button, ink.setLensActive);
+    ink.tools.addEventListener("click", lens.close);
     const menu = presenterMenu(stage, deck, () => page, goToPage, () => requestExit(opts.close || dispose), button);
     function openMenu(x, y) {
       if (deciding || boards.active) return;
@@ -1420,6 +1420,7 @@ window.Classpage = (() => {
       if (!e.target.closest("audio,video,button,.speaker-notes") &&
           (current().pptAdvanceClick!==false || nextIndex()>=0)) next();
     };
+    const releaseHoldGuard = guardPresenterHold(stage, controls);
     stage.addEventListener("click", click);
     function localPlayback(event) {
       if (!canvas.contains(event.target)) return;
@@ -1462,6 +1463,7 @@ window.Classpage = (() => {
       transitionAnimation?.cancel();
       underlay?.remove();
       document.removeEventListener("keydown", key);
+      releaseHoldGuard();
       stage.removeEventListener("click", click);
       stage.removeEventListener("studio-local-playback", localPlayback);
       stage.removeEventListener("wheel", wheel);

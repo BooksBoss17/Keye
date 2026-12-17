@@ -39,7 +39,7 @@ internal sealed class DesktopApplication : ApplicationContext
         icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         tray = new NotifyIcon {Icon = icon, Text = "可页", ContextMenuStrip = menu};
         updates = new Updates(() => caller, BroadcastUpdate, () => RequestClose(null, true, true));
-        var open = menu.Items.Add("打开主页", null, delegate { OpenHome(); });
+        var open = menu.Items.Add("打开主页", null, delegate { OpenHome(newWindow: true); });
         open.Font = new Font(menu.Font, FontStyle.Bold);
         menu.Items.Add("检查更新", null, delegate {
             if (closing || stopping) return;
@@ -137,18 +137,30 @@ internal sealed class DesktopApplication : ApplicationContext
         return 0;
     }
 
-    void OpenHome()
+    void OpenHome(bool newWindow = false)
     {
         if (closing || stopping) return;
-        var found = windows.LastOrDefault(w => w.IsHome && !w.Presenting);
+        var found = newWindow ? null : windows.LastOrDefault(w => w.IsHome && !w.Presenting);
         if (found != null) found.BringForward();
         else OpenWindow(new string[0]);
+    }
+
+    // Resolve on the UI thread before creating a backend or refreshing a working file.
+    internal bool FocusExisting(StudioWindow source, string key, string path = null)
+    {
+        foreach (var w in windows)
+            if (w.FocusPresentation(key, path)) return true;
+        foreach (var w in windows)
+            if (w != source && w.FocusEditor(key, path)) return true;
+        return false;
     }
 
     void OpenWindow(string[] files)
     {
         if (stopping) return;
-        if (files.Length == 1 && !File.Exists(files[0])) {
+        string path = files.Length == 1 ? Path.GetFullPath(files[0]) : null;
+        if (path != null && FocusExisting(null, null, path)) return;
+        if (path != null && !File.Exists(path)) {
             Program.Alert("找不到选定幻灯片。");
             if (windows.Count == 0) Finish();
             return;
@@ -166,6 +178,7 @@ internal sealed class DesktopApplication : ApplicationContext
             w.Location = new Point(Math.Max(area.Left,Math.Min(area.Right-w.Width,centered.X+offset)),
                 Math.Max(area.Top,Math.Min(area.Bottom-w.Height,centered.Y+offset)));
         }
+        w.StartupPath = path;
         windows.Add(w);
         w.FormClosed += delegate {
             windows.Remove(w);
@@ -178,7 +191,13 @@ internal sealed class DesktopApplication : ApplicationContext
                 if (environment == null)
                     environment = CoreWebView2Environment.CreateAsync(null, Path.Combine(scratch, "webview"));
                 await backend.Start(home, files);
-                if (!w.IsDisposed) await w.LoadPage(await environment, backend.Deck, null);
+                if (w.IsDisposed) return;
+                if (!String.IsNullOrEmpty(backend.Deck) && FocusExisting(w, backend.Deck)) {
+                    w.CloseApproved();
+                    return;
+                }
+                w.OpeningKey = backend.Deck;
+                await w.LoadPage(await environment, backend.Deck, null);
             } catch (Exception ex) {
                 if (w.IsDisposed) return;
                 if (environment != null && environment.IsFaulted) environment = null;

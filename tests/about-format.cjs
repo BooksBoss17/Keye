@@ -90,19 +90,10 @@ async function check(p) {
     assert.match(await license.innerText(),/第三方组件和素材沿用各自的许可/);
     if (full) await snap("license-"+width);
     await license.locator("summary").click();
-    await p.click("#trySales");
+    assert(!about.includes("试算销售额"));
+    assert.equal(await dialog.locator("#trySales, .intro-example").count(), 0);
+    await p.click("#librarySettings-tab-format");
     await selected("format");
-    assert.equal(await active(),"exampleUnits");
-    const sample=dialog.locator("#exampleUnits");
-    await sample.evaluate(n=>n.value=120);
-    await kb.press("ArrowRight");
-    assert.equal(await p.locator("#exampleSales").innerText(),"130 件 · 6,500 元");
-    const visible=await sample.evaluate(n=>{
-      const rect=n.getBoundingClientRect(), main=n.closest(".prefs-main").getBoundingClientRect();
-      return rect.top>=main.top && rect.bottom<=main.bottom;
-    });
-    assert(visible,"sales slider in view");
-    if(full) await snap("sales-"+width);
     await p.click("#librarySettings-tab-about");
     await selected("about");
     if (full) assert.equal(await main.evaluate(n=>n.scrollTop),0);
@@ -118,14 +109,8 @@ async function check(p) {
     await measure("format");
     const format=await p.locator('[data-page=format]').innerText();
     for(const keyword of ["向上兼容 HTML","向下兼容 PPT","WPS","PPTX","黑板","浏览器","离线放映"]) assert(format.includes(keyword),keyword);
-    const slider = p.locator("#exampleUnits");
-    await slider.focus();await kb.press("End");
-    assert.equal(await p.locator("#exampleSales").innerText(),"200 件 · 10,000 元");
-    await kb.press("Home");assert.equal(await slider.getAttribute("aria-valuetext"),"0 件");
-    const rect=await slider.boundingBox();
-    await p.mouse.move(rect.x+8,rect.y+rect.height/2);
-    await p.mouse.down(); await p.mouse.move(rect.x+rect.width*.74,rect.y+rect.height/2,{steps:10}); await p.mouse.up();
-    assert(Number(await slider.inputValue())>=130);
+    assert(!format.includes("把 PPT 报表变成交互演示"));
+    assert.equal(await dialog.locator(".format-example, #exampleUnits, #exampleSales").count(), 0);
     await p.click(".format-details summary");
     assert.match(await p.locator(".format-details p").innerText(), /FORMAT\.md/);
     await p.waitForFunction(() => {

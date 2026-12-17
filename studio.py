@@ -952,6 +952,10 @@ class HTTP(BaseHTTPRequestHandler):
                 from save_as import refresh_working_file
                 warning = refresh_working_file(store,key)
                 state = store.state(key, opened=True)
+                if self.server.save_secret:
+                    with store.db() as db:
+                        source = db.execute("SELECT path FROM source_locations WHERE deck=?", (key,)).fetchone()
+                        state["desktopPath"] = source[0] if source else ""
                 if warning:
                     state["fileWarning"] = warning
                 self.send(200,state)

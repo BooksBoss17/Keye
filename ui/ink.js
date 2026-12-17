@@ -406,6 +406,8 @@ function createPresenterInk(deck, finishTransition, initialColor = "#ff5555") {
   function toggleTool(tool) {
     select(mode === tool ? "" : tool);
   }
+  const pointer = button("指针", () => select(""));
+  presenterIcon(pointer, "pointer", "指针");
   const pen = button("画笔", () => toggleTool("pen"));
   const erase = button("擦除", () => toggleTool("erase"));
   presenterIcon(pen,"pen","画笔");
@@ -519,7 +521,7 @@ function createPresenterInk(deck, finishTransition, initialColor = "#ff5555") {
   }),"close","关闭笔迹设置");
   heading.append(caption,dismiss);
   panel.append(heading,penOptions,eraseOptions);
-  tools.append(pen, settings, erase, eraseSettings, panel);
+  tools.append(pointer, pen, settings, erase, eraseSettings, panel);
   function select(tool) {
     end();
     mode = tool;
@@ -531,6 +533,7 @@ function createPresenterInk(deck, finishTransition, initialColor = "#ff5555") {
     layer.hidden = !tool && !pages.has(page);
     if (tool && wasHidden) repaint();
     layer.dataset.tool = tool;
+    pointer.setAttribute("aria-pressed", String(!tool));
     pen.setAttribute("aria-pressed", String(tool === "pen"));
     erase.setAttribute("aria-pressed", String(tool === "erase"));
     panel.hidden = true;
@@ -611,6 +614,9 @@ function createPresenterInk(deck, finishTransition, initialColor = "#ff5555") {
   }
   select("");
   return { tools, mount, resize, end, edits, select, whitePNG, get dirty() { return touched.size > 0; }, get enabled() { return !!mode; },
-    deactivate() { select(""); },
+    setLensActive(open) {
+      if (open) select("");
+      pointer.setAttribute("aria-pressed", String(!mode && !open));
+    },
     closeSettings() { panel.hidden = true; updateSettingsButton(); } };
 }

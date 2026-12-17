@@ -215,6 +215,7 @@ const KeyeImports = (() => {
 
   function leaveProgress() {
     if (!foreground) return;
+    if (window.keyeWindowRouting) window.chrome.webview.postMessage("import-finished");
     foreground.dialog.close();
     foreground.dialog.remove();
     foreground = null;
@@ -345,8 +346,14 @@ const KeyeImports = (() => {
     try {
       // The desktop signs the user's selection. Browsers send bounded file slices
       // in one request, never base64 or an arbitrarily supplied filesystem path.
-      const native = desktop && window.chrome.webview.postMessageWithAdditionalObjects
-        ? await originalFilePaths(valid, true).catch(() => null) : null;
+      const opening = single && mode === "open";
+      const selected = desktop && window.chrome.webview.postMessageWithAdditionalObjects
+        ? originalFilePaths(valid, true, opening) : null;
+      const native = selected && await (opening && window.keyeWindowRouting ? selected : selected.catch(() => null));
+      if (native?.focused) {
+        if (panel === foreground) leaveProgress();
+        return;
+      }
       const signed = native?.grants?.length === valid.length && native.grants.every(Boolean);
       const items = valid.map((file, i) => signed
         ? {name:file.name, path:native.paths[i], grant:native.grants[i]}

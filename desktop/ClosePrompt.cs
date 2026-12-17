@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 internal sealed class ClosePrompt : Form
@@ -19,7 +20,46 @@ internal sealed class ClosePrompt : Form
         };
         button.FlatAppearance.BorderColor = primary ? blue : Color.FromArgb(191,210,235);
         button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(25,79,174) : Color.FromArgb(238,245,255);
+        if (SystemInformation.HighContrast) {
+            button.FlatStyle = FlatStyle.System;
+        } else {
+            button.FlatAppearance.BorderSize = 0;
+            button.FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(20,64,144) : Color.FromArgb(219,233,255);
+            button.Paint += RoundEdges;
+        }
         return button;
+    }
+
+    // Keep the native text, focus cues, press feedback and full click target.
+    static void RoundEdges(object sender, PaintEventArgs e)
+    {
+        var button = (Button)sender;
+        float scale = button.ClientSize.Height / 38f;
+        float diameter = 18 * scale;
+        float left = scale / 2;
+        float right = button.ClientSize.Width - left - diameter;
+        float bottom = button.ClientSize.Height - left - diameter;
+        var graphics = e.Graphics;
+        var state = graphics.Save();
+        try {
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            using (var path = new GraphicsPath())
+            using (var outside = new SolidBrush(button.Parent.BackColor))
+            using (var border = new Pen(button.Focused ? Color.FromArgb(36,99,206) : button.FlatAppearance.BorderColor, scale)) {
+                path.AddArc(left, left, diameter, diameter, 180, 90);
+                path.AddArc(right, left, diameter, diameter, 270, 90);
+                path.AddArc(right, bottom, diameter, diameter, 0, 90);
+                path.AddArc(left, bottom, diameter, diameter, 90, 90);
+                path.CloseFigure();
+                using (var mask = (GraphicsPath)path.Clone()) {
+                    // Keep the outer antialiased edge beyond the button's clip.
+                    mask.AddRectangle(Rectangle.Inflate(button.ClientRectangle, 2, 2));
+                    graphics.FillPath(outside, mask);
+                }
+                graphics.DrawPath(border, path);
+            }
+        } finally { graphics.Restore(state); }
     }
 
     internal ClosePrompt()

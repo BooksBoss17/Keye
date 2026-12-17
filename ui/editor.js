@@ -468,10 +468,22 @@ async function edit(edits, base) {
 }
 let openingTicket = 0;
 async function openDeck(id, leftCurrent=false) {
+  const stay = () => {
+    if ($("dialog").open) $("dialog").close();
+    return false;
+  };
+  if (docId && window.keyeWindowRouting && (id === docId || await focusExistingDeck(id))) return stay();
   if (!leftCurrent && docId && id !== docId && !await requestLeave()) return false;
+  // A second window may have opened the target while the save dialog was up.
+  if (docId && await focusExistingDeck(id, true)) return stay();
   if (historyPanel.matches(":popover-open")) historyPanel.hidePopover();
   const ticket = ++openingTicket;
-  const state = await api("/api/open/" + id, {});
+  let state;
+  try { state = await api("/api/open/" + id, {}); }
+  catch (error) {
+    if (ticket === openingTicket) reportDeckWindow("failed", id);
+    throw error;
+  }
   if (ticket !== openingTicket) return;
   ++refreshTicket;
   if (areaMode) updateAreaTool(false);
@@ -479,6 +491,7 @@ async function openDeck(id, leftCurrent=false) {
   boardIndex=0;
   AgentActivity.reset();
   docId = id;
+  reportDeckWindow("opened", id, state.desktopPath);
   inspector = "chat";
   followChat = true;
   setAuthoringScope("auto");
@@ -551,7 +564,7 @@ $("file").onchange = async (e) => {
     return KeyeImports.add(files, "open", files.length === 1);
   try {
     const res = await openHtmlFile(files[0]);
-    if (await openDeck(res.id)) toast("幻灯片已导入");
+    if (!res.focused && await openDeck(res.id)) toast("幻灯片已导入");
   } catch (err) {
     toast(err.message);
   }

@@ -310,7 +310,8 @@ async function runHomeAction(action) {
 async function playFromHome(item) {
   // Open through the normal file refresh path. A library card may be stale.
   const id = item.id;
-  const {deck, revision, fileWarning} = await api("/api/open/" + id, {});
+  if (await focusExistingDeck(id)) return;
+  const {deck, revision, fileWarning, desktopPath} = await api("/api/open/" + id, {});
   const first = deck.order[0];
   if (!first) throw Error("这份文稿还没有可播放的幻灯片");
   if (fileWarning && !confirm(fileWarning + "。要播放库中的版本吗？")) return;
@@ -330,6 +331,7 @@ async function playFromHome(item) {
       resume();
     };
     desktop.addEventListener("message", onClose);
+    reportDeckWindow("play", id, desktopPath);
     desktop.postMessage("present:" + id + ":" + first);
     return;
   }
@@ -497,7 +499,12 @@ async function openDocument(action, connection) {
   setBusy(true);
   showNotice("正在打开幻灯片…");
   try {
-    const { id } = await action();
+    const { id, focused } = await action();
+    if (focused) {
+      setBusy(false);
+      showNotice("");
+      return;
+    }
     const url=workspaceURL(id);
     if(connection && connection.mode!=="direct"){
       url.searchParams.set("connect",connection.mode);
@@ -524,22 +531,11 @@ get("newDeck").onclick = () => {
 get("cancelNew").onclick = () => get("create").close();
 get("openStatement").onclick = () => homePreferences.open("about");
 get("openFormat").onclick = () => homePreferences.open("format");
-get("trySales").onclick = () => {
-  homePreferences.open("format");
-  const slider = get("exampleUnits");
-  slider.focus({preventScroll:true});
-  slider.closest(".format-example").scrollIntoView({block:"center"});
-};
 for (const details of document.querySelectorAll(".format-details, .about-license")) {
   details.ontoggle = () => {
     if (details.open) details.scrollIntoView({block:"nearest"});
   };
 }
-get("exampleUnits").oninput = event => {
-  const units = event.target.valueAsNumber;
-  event.target.setAttribute("aria-valuetext", units + " 件");
-  get("exampleSales").value = units + " 件 · " + (units * 50).toLocaleString("zh-CN") + " 元";
-};
 get("githubProject").onclick = async e => {
   if (!window.chrome?.webview || !new URLSearchParams(location.search).has("desktop")) return;
   e.preventDefault();
@@ -643,6 +639,10 @@ if (
   window.chrome?.webview
 ) {
   window.chrome.webview.addEventListener("message", async ({ data }) => {
+    if (data === "deck-redirected") {
+      setBusy(false);
+      showNotice("");
+    }
     if (data?.type === "file-located") showNotice(data.error || "已定位导出文件：" + data.path);
     if (data === "flush") {
       window.chrome.webview.postMessage("exit-responding");

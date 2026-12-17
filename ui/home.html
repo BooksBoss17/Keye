@@ -269,7 +269,7 @@
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.26.0">
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.26.4">
         <div id="updatePanel" class="prefs-card" hidden>
           <div class="prefs-row">
             <div><strong>软件更新</strong><p id="updateSummary" role="status"></p></div>
@@ -306,7 +306,7 @@
         <h3>与 Agent 协同创作</h3>
         <p>你和 Agent 可以同时编辑同一份幻灯片。让它统一整份文稿的风格，或只重排当前页。想改某一处，点选元素或框出区域，告诉它怎么改。</p>
         <h3>把静态内容变成可交互的演示</h3>
-        <p>HTMLPPT 能直接运行 Agent 写的交互程序。放映时，拖动图表上的滑杆<button id="trySales" class="intro-example" type="button" aria-controls="exampleUnits">试算销售额</button>，<span class="term">旋转三维模型</span>查看产品结构。还可以用画笔圈出重点，或打开黑板讲解。</p>
+        <p>HTMLPPT 能直接运行 Agent 写的交互程序。放映时，可以拖动滑杆调整图表数据，也可以<span class="term">旋转三维模型</span>查看产品结构。还可以用画笔圈出重点，或打开黑板讲解。</p>
         <details class="about-license">
           <summary>开源与许可　·　BooksBoss17（GitHub 账号）　·　AGPL-3.0-only</summary>
           <p>可页公开源码和格式规范。你可以在本地保存、修改和分享自己的幻灯片。</p>
@@ -333,13 +333,6 @@
             <h3><span aria-hidden="true">↓</span>向下兼容 PPT</h3>
             <p>可页默认直接将 PPT、PPTX 转为 HTMLPPT，无需安装办公软件。特殊对象可能保留为预览，部分效果会用相近效果替代。已安装 WPS 演示时，也可在幻灯片库设置中选择兼容转换。</p>
           </section>
-        </div>
-        <h3>把 PPT 报表变成交互演示</h3>
-        <p>让 Agent 为报表加上计算逻辑，放映时就能像下面这样拖动滑块，试算销售额。</p>
-        <div class="format-example" role="group" aria-label="销售额交互示例">
-          <label for="exampleUnits">示例 · 单价 50 元</label>
-          <input type="range" id="exampleUnits" min="0" max="200" step="10" value="120" aria-label="示例销量" aria-valuetext="120 件" />
-          <output for="exampleUnits" id="exampleSales">120 件 · 6,000 元</output>
         </div>
         <h3>放映与分享</h3>
         <p>播放器能直接运行动画和交互组件，黑板与批注可随文稿保存。可页导出的 <code>.htmlppt</code> 和 <code>.html</code> 结构相同，前者方便继续编辑，后者方便用浏览器离线放映。</p>

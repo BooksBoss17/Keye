@@ -18,7 +18,22 @@ internal sealed class StudioWindow : Form
     private TaskCompletionSource<bool> presentationExit;
     private readonly bool player;
     private readonly StudioWindow editor;
-    private readonly WebView2 web = new WebView2();
+    private readonly WebView2 web;
+
+    // Only the presentation and its WebView opt out of tablet press-and-hold.
+    private const int WM_TABLET_QUERYSYSTEMGESTURESTATUS = 0x02CC;
+    private const int TABLET_DISABLE_PRESSANDHOLD = 0x00000001;
+
+    private sealed class PresentationView : WebView2
+    {
+        protected override void WndProc(ref System.Windows.Forms.Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == WM_TABLET_QUERYSYSTEMGESTURESTATUS)
+                m.Result = new IntPtr(m.Result.ToInt64() | TABLET_DISABLE_PRESSANDHOLD);
+        }
+    }
+
     private readonly Label loading = new Label();
     private CoreWebView2Environment environment;
     private StudioWindow presentation;
@@ -30,6 +45,52 @@ internal sealed class StudioWindow : Form
     private bool choosingFolder;
     private bool configuringHost;
     private string presentationKey;
+    internal string StartupPath, OpeningKey;
+    private string editorKey, editorPath, playPath;
+    private ulong openingNavigation;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window, int command);
+
+    private void RestoreIfMinimized()
+    {
+        // SW_RESTORE keeps a previously maximized workspace maximized.
+        if (WindowState == FormWindowState.Minimized) ShowWindow(Handle, 9);
+    }
+
+    private static string DeckKey(string url)
+    {
+        return Regex.Match(new Uri(url).Query, @"[?&]deck=([0-9a-f]{32})(?:&|$)").Groups[1].Value;
+    }
+
+    private static bool SamePath(string path, string other)
+    {
+        return !String.IsNullOrEmpty(path) && String.Equals(path, other, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal bool FocusPresentation(string key, string path)
+    {
+        if (IsDisposed || !Presenting || presentation.Disposing) return false;
+        bool sameDeck = !String.IsNullOrEmpty(key) && presentation.presentationKey == key;
+        if (!sameDeck && !SamePath(path, presentation.playPath)) return false;
+        RestoreIfMinimized();
+        presentation.BringForward();
+        SetForegroundWindow(presentation.Handle);
+        return true;
+    }
+
+    internal bool FocusEditor(string key, string path)
+    {
+        if (IsDisposed || Disposing || canClose) return false;
+        if ((!String.IsNullOrEmpty(key) && (key == editorKey || key == OpeningKey)) ||
+            SamePath(path, editorPath) || SamePath(path, StartupPath)) {
+            BringForward();
+            SetForegroundWindow(Handle);
+            return true;
+        }
+        return false;
+    }
+
     private readonly string route;
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
@@ -57,12 +118,15 @@ internal sealed class StudioWindow : Form
             return;
         }
         base.WndProc(ref m);
+        if (player && m.Msg == WM_TABLET_QUERYSYSTEMGESTURESTATUS)
+            m.Result = new IntPtr(m.Result.ToInt64() | TABLET_DISABLE_PRESSANDHOLD);
     }
 
     internal StudioWindow(Backend backend, bool player, StudioWindow editor, DesktopApplication application)
     {
         this.backend = backend;
         this.player = player;
+        web = player ? new PresentationView() : new WebView2();
         this.editor = editor;
         this.application = application;
         profile = editor == null ? "workspace-" + Guid.NewGuid().ToString("N") : editor.profile;
@@ -177,6 +241,10 @@ internal sealed class StudioWindow : Form
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(script.ReadToEnd());
             if (IsDisposed) return;
         }
+        else {
+            await core.AddScriptToExecuteOnDocumentCreatedAsync("if(window===window.top)window.keyeWindowRouting=true;");
+            if (IsDisposed) return;
+        }
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsStatusBarEnabled = false;
         core.ProcessFailed += (s,e) => {
@@ -186,7 +254,18 @@ internal sealed class StudioWindow : Form
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.IsZoomControlEnabled = !player;
         core.NewWindowRequested += (s,e) => { e.Handled = true; };
-        core.NavigationStarting += (s,e) => { if (!Allowed(e.Uri, true)) e.Cancel = true; };
+        core.NavigationStarting += (s,e) => {
+            if (!Allowed(e.Uri, true)) { e.Cancel = true; return; }
+            if (player || !Allowed(e.Uri, false)) return;
+            var key = DeckKey(e.Uri);
+            if (key.Length > 0 && application.FocusExisting(this, key)) {
+                e.Cancel = true;
+                if (loaded) core.PostWebMessageAsString("deck-redirected");
+                return;
+            }
+            openingNavigation = e.NavigationId;
+            OpeningKey = key;
+        };
         core.PermissionRequested += (s,e) => { e.State = CoreWebView2PermissionState.Deny; };
         core.WebMessageReceived += Message;
         core.DownloadStarting += SaveDownload;
@@ -202,6 +281,15 @@ internal sealed class StudioWindow : Form
         core.DocumentTitleChanged += (s,e) => { if (core.DocumentTitle.Length > 0) Text = core.DocumentTitle; };
 #endif
         core.NavigationCompleted += (s,e) => {
+            if (!player && e.NavigationId == openingNavigation) {
+                OpeningKey = null;
+                if (e.IsSuccess) {
+                    string key = DeckKey(core.Source);
+                    if (editorKey != key) editorPath = null;
+                    editorKey = key;
+                    if (key.Length == 0 && !new Uri(core.Source).Query.Contains("&import=")) StartupPath = null;
+                } else StartupPath = null;
+            }
             if (!e.IsSuccess) {
                 if (e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) {
                     foreach (Control control in loading.Controls) control.Hide();
@@ -335,6 +423,30 @@ internal sealed class StudioWindow : Form
         string msg;
         try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
         if (!player) {
+            // The editor can switch files in place with history.replaceState.
+            var lookup = Regex.Match(msg, @"^focus-deck:([0-9a-f]{32}):([0-9a-f]{32}):(check|reserve)$");
+            if (lookup.Success) {
+                string key = lookup.Groups[2].Value;
+                bool focused = application.FocusExisting(this, key);
+                if (!focused && lookup.Groups[3].Value == "reserve") OpeningKey = key;
+                web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {
+                    type="deck-focus", id=lookup.Groups[1].Value, focused
+                }));
+                return;
+            }
+            var report = Regex.Match(msg, @"^deck-(opened|play|failed):([0-9a-f]{32}):(.*)$");
+            if (report.Success) {
+                string key = report.Groups[2].Value, path = report.Groups[3].Value;
+                if (report.Groups[1].Value == "play") { playPath = path; return; }
+                if (OpeningKey == key) OpeningKey = null;
+                StartupPath = null;
+                if (report.Groups[1].Value == "opened") {
+                    editorKey = key;
+                    editorPath = path;
+                } else if (editorKey == key) editorKey = editorPath = null;
+                return;
+            }
+            if (msg == "import-finished") { StartupPath = null; return; }
             if(msg.StartsWith("keye-update:",StringComparison.Ordinal)){
                 if (msg.Length<=64 && pendingSave==null && IsHome && e.Source==web.CoreWebView2.Source)
                     application.OnHomeCommand(this,msg.Substring("keye-update:".Length));
@@ -459,7 +571,7 @@ internal sealed class StudioWindow : Form
                 }));
                 return;
             }
-            Match pathsRequest = Regex.Match(msg, "^file-paths:([a-f0-9]{32})$");
+            Match pathsRequest = Regex.Match(msg, "^file-paths:([a-f0-9]{32})(:open)?$");
             if (pathsRequest.Success) {
                 string[] paths = null;
                 string error = null;
@@ -481,7 +593,9 @@ internal sealed class StudioWindow : Form
                 }
                 string grant = grants != null && grants.Length == 1 ? grants[0] : null;
                 web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(new {
-                    type="file-paths", id=pathsRequest.Groups[1].Value, paths, error, grant, grants
+                    type="file-paths", id=pathsRequest.Groups[1].Value, paths, error, grant, grants,
+                    focused=error == null && pathsRequest.Groups[2].Success && paths.Length == 1 &&
+                        (application.FocusExisting(this, null, paths[0]) || SamePath(paths[0],editorPath))
                 }));
                 return;
             }
@@ -495,12 +609,18 @@ internal sealed class StudioWindow : Form
             }
             Match request = Regex.Match(msg, "^present:([0-9a-f]{32}):([a-zA-Z0-9_-]{1,80})$");
             if (!request.Success) return;
+            if (!Presenting && application.FocusExisting(this, request.Groups[1].Value)) {
+                web.CoreWebView2.PostWebMessageAsString("presentation-ended");
+                return;
+            }
             if (presentation != null) {
                 presentation.EnterFullscreen(Screen.FromControl(this));
                 presentation.Activate();
                 return;
             }
             var child = new StudioWindow(backend,true,this,application);
+            child.playPath = request.Groups[1].Value == editorKey ? editorPath : playPath;
+            playPath = null;
             presentation = child;
             string presenterOwner = e.Source;
             child.FormClosed += delegate {
@@ -587,7 +707,7 @@ internal sealed class StudioWindow : Form
     internal void BringForward()
     {
         if (IsDisposed) return;
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        RestoreIfMinimized();
         Show();
         Activate();
         if (loaded) web.Focus();

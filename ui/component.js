@@ -40,10 +40,57 @@ function slideNavigationKey(event, pointerRange = null) {
   return key;
 }
 
+// Also serialized into the two sandboxed slide frames. Keep this self-contained.
+// Observe contacts without cancelling the strokes, sliders or drags they drive.
+function guardPresenterHold(...roots) {
+  const events = new AbortController();
+  const listen = (name, handler) => {
+    for (const root of roots) root.addEventListener(name, handler, {capture:true, signal:events.signal});
+  };
+  const contactInput = e => e.pointerType === "touch" || e.pointerType === "pen" ||
+    e.sourceCapabilities?.firesTouchEvents;
+  let press;
+  function near(e) {
+    return press && (press.up == null || e.timeStamp - press.up < 750) &&
+      Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 24;
+  }
+  listen("pointerdown", e => {
+    if (!e.isPrimary) return;
+    // A driver can emit a secondary mouse down while the finger is still resting.
+    if (e.button === 2 && near(e) && press.up == null) return;
+    press = contactInput(e) && e.button === 0
+      ? {id:e.pointerId, x:e.clientX, y:e.clientY, start:e.timeStamp} : null;
+  });
+  function finish(e) {
+    if (press && e.pointerId === press.id) press.up = e.timeStamp;
+  }
+  listen("pointerup", finish);
+  listen("pointercancel", finish);
+  listen("contextmenu", e => {
+    // Some WebViews report a MouseEvent after the contact has ended.
+    if (!contactInput(e) && !(e.button === 2 && near(e))) return;
+    if (near(e)) press.menu = true;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  });
+  listen("click", e => {
+    if (!e.detail || !near(e)) return;
+    const held = press.menu || (e.currentTarget !== window &&
+      (press.up ?? e.timeStamp) - press.start >= 500);
+    press = null;
+    if (!held) return;
+    // Releasing a stationary long press must not advance the slide.
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  });
+  return () => events.abort();
+}
+
 /* Interactive content runs in a document with a separate, opaque origin. */
 const StudioComponent = (() => {
   // Register after the embedded page has installed its own keyboard handlers.
-  const frameNavigation = `addEventListener("load", () => {
+  const frameNavigation = `(${guardPresenterHold.toString()})(window);
+  addEventListener("load", () => {
     const navigationKey = ${slideNavigationKey.toString()};
     let pointerRange = null;
     addEventListener("pointerdown", event => {
