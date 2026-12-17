@@ -502,7 +502,16 @@ internal sealed class StudioWindow : Form
             }
             var child = new StudioWindow(backend,true,this);
             presentation = child;
-            child.FormClosed += delegate { presentation=null; if (!IsDisposed) { Activate(); web.Focus(); } };
+            string presenterOwner = e.Source;
+            child.FormClosed += delegate {
+                presentation = null;
+                if (IsDisposed || Disposing || web.IsDisposed) return;
+                Activate();
+                web.Focus();
+                var owner = web.CoreWebView2;
+                if (owner != null && Allowed(owner.Source, false) && owner.Source == presenterOwner)
+                    owner.PostWebMessageAsString("presentation-ended");
+            };
             child.Show(this);
             try { await child.LoadPage(environment,request.Groups[1].Value,request.Groups[2].Value); }
             catch (Exception ex) { if (!child.IsDisposed) { Program.Alert(ex.Message); child.Close(); } }

@@ -153,6 +153,7 @@
     <div id="notice" role="status" aria-atomic="true"></div>
     <div id="deckMenu" role="menu" aria-label="幻灯片操作" hidden>
       <button role="menuitem" data-action="open">打开</button>
+      <button role="menuitem" data-action="play">播放</button>
       <button role="menuitem" data-action="pin">置顶</button>
       <button role="menuitem" data-action="copy">复制副本</button>
       <button role="menuitem" data-action="rename">重命名</button>
@@ -253,7 +254,7 @@
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.25.16">
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.25.20">
         <div id="updatePanel" class="prefs-card" hidden>
           <div class="prefs-row">
             <div><strong>软件更新</strong><p id="updateSummary" role="status"></p></div>
@@ -378,6 +379,11 @@
         <button id="startUpdate" type="button" class="confirm">立即更新</button>
       </div>
     </dialog>
+    <dialog id="homePlayer" aria-label="幻灯片放映">
+      <div id="homeStage"></div>
+      <div id="homeControls" role="toolbar" aria-label="放映控制"></div>
+    </dialog>
+    <script src="/web-storage.js"></script>
     <script src="/home.js"></script>
     <script src="/updates.js"></script>
   </body>

@@ -34,7 +34,12 @@ async function action(name,key,expected,shot,keyboard=false){
   assert.equal(await btn.innerText(),expected);
   if(shot){await btn.hover();await pause(110);await screen(shot)}
   if(keyboard){
-    assert.equal(key,'pin');await p.keyboard.press('ArrowDown');
+    assert.equal(key,'pin');
+    await p.keyboard.press('ArrowDown');
+    const play=p.locator('#deckMenu [data-action="play"]');
+    assert.equal(await play.innerText(),'播放');
+    assert(await play.evaluate(el=>document.activeElement===el));
+    await p.keyboard.press('ArrowDown');
     assert(await btn.evaluate(el=>document.activeElement===el));await p.keyboard.press('Enter');
   }else await btn.click();
   await p.locator('#deckMenu').waitFor({state:'hidden'});
@@ -49,7 +54,7 @@ async function first(){
   await screen("home");ok("one visible unread guide with poster");
   await card(guide).click();
   await p.locator('#canvas [data-object=head]').waitFor();
-  assert.equal(await p.locator('#thumbs .thumb').count(),14);
+  assert.equal(await p.locator('#thumbs .thumb').count(),15);
   await p.click("#connectAgent");
   await p.locator('#sessionSheet').waitFor();
   const host=p.locator('#sessionSheet select[aria-label="Agent 软件"]');

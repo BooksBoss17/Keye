@@ -306,12 +306,62 @@ async function runHomeAction(action) {
     setBusy(false);
   }
 }
+async function playFromHome(item) {
+  // Open through the normal file refresh path. A library card may be stale.
+  const id = item.id;
+  const {deck, revision, fileWarning} = await api("/api/open/" + id, {});
+  const first = deck.order[0];
+  if (!first) throw Error("这份文稿还没有可播放的幻灯片");
+  if (fileWarning && !confirm(fileWarning + "。要播放库中的版本吗？")) return;
+
+  async function resume() {
+    const focused = document.activeElement?.closest("a.card")?.querySelector("[data-deck]")?.dataset.deck;
+    await loadHome().catch(report);
+    if (focused === id && document.activeElement === document.body)
+      get("items").querySelector('[data-deck="' + id + '"]')?.closest("a")?.focus({preventScroll:true});
+  }
+
+  const desktop = new URLSearchParams(location.search).has("desktop") && window.chrome?.webview;
+  if (desktop) {
+    const onClose = ({data}) => {
+      if (data !== "presentation-ended") return;
+      desktop.removeEventListener("message", onClose);
+      resume();
+    };
+    desktop.addEventListener("message", onClose);
+    desktop.postMessage("present:" + id + ":" + first);
+    return;
+  }
+
+  await loadRenderer();
+  const toolbarRight = await SettingsScreen.toolbarRight().catch(() => false);
+  const wrap = get("homePlayer");
+  // Escape belongs to the presenter, including its save/discard prompt.
+  wrap.oncancel = event => event.preventDefault();
+  wrap.showModal();
+  try {
+    const stop = Classpage.play(deck, key => "/asset/" + key, get("homeStage"), get("homeControls"), {
+      deckId: id, page: 0, toolbarRight,
+      inkQuestion: "将笔迹更改保存到幻灯片库吗？",
+      saveInk: (edits, request) => api("/api/presentation-ink/" + id, {base:revision, edits, request}),
+      close() {
+        stop();
+        wrap.close();
+        resume();
+      },
+    });
+  } catch (error) {
+    wrap.close();
+    throw error;
+  }
+}
 menu.onclick = (event) => {
   const action = event.target.closest("button")?.dataset.action;
   if (!action || !menuTarget) return;
   const {item, anchor} = menuTarget;
   closeMenu(true);
   if (action === "open") return location.assign(anchor.href);
+  if (action === "play") return runHomeAction(() => playFromHome(item));
   if (action === "pin") return runHomeAction(async () => {
     const op = item.pin_order ? "unpin" : "pin";
     await api("/api/home/manage", {action: op, items: [{id: item.id}]});

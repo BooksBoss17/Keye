@@ -604,6 +604,23 @@ dialog input {
 #deckMenu button:hover, #deckMenu button:focus-visible { background: var(--keye-hover); }
 #deckMenu button + button { margin-top:3px; }
 #deckMenu button:focus-visible, .segments button:focus-visible { outline:2px solid var(--keye-focus); outline-offset:-2px; }
+#deckMenu [data-action="play"] { color: var(--keye-accent); }
+#deckMenu [data-action="play"]:is(:hover,:focus-visible) { color: var(--keye-accent-hover); }
+#homePlayer {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  background: #101c30;
+}
+body:has(#homePlayer[open]) { overflow: hidden; }
 #deckMenu [data-action="delete"]:hover { background:var(--keye-danger-bg); }
 #deckMenu [data-action="delete"] { color: var(--keye-danger); border-top: 1px solid var(--keye-line); }
 @media (min-width: 1800px) {

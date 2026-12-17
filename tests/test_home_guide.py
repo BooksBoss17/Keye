@@ -34,7 +34,7 @@ class HomeGuideTests(unittest.TestCase):
         self.assertNotIn("只读问答", pages["p4"]["notes"])
         self.assertIn("识图",pages["p4"]["notes"])
         self.assertNotRegex(pages["p4"]["notes"],"BeMarkdown|允许发送图片|OCR")
-        for n in (2, 3, 4, 5, 6, 7, 11, 12, 13):
+        for n in (2, 3, 4, 5, 6, 7, 8, 12, 13, 14):
             page = pages["p" + str(n)]
             scene = page["elements"]["scene"]
             self.assertEqual([step["action"] for step in page["steps"]], scene["actions"])
@@ -44,7 +44,7 @@ class HomeGuideTests(unittest.TestCase):
         for n, words in ((2, ["仅在可页内对话", "开启专用会话"]),
                          (3, ["复制连接提示词", "核对编号", "去写留言"]),
                          (4, ["可页内置 Agent", "保存并测试", "自定义模型 API"]),
-                         (5, ["去写留言", "已领取", "不用再发配对提示词", "提醒待确认"]), (7, ["文本框"])):
+                         (5, ["去写留言", "已领取", "不用再发配对提示词", "提醒待确认"])):
             page = pages["p" + str(n)]
             text = page["elements"]["scene"]["html"] + page["elements"]["tip"]["text"]
             for word in words:
@@ -58,12 +58,49 @@ class HomeGuideTests(unittest.TestCase):
         for fallback in ("自动通知", "保存并复制", "重试提醒"):
             self.assertIn(fallback, pages["p5"]["notes"])
 
+    def test_canvas_edit_exercises(self):
+        pages = guide_package()["deck"]["slides"]
+        cases = [(6, ("点一下", "300 万元", "320 万元")),
+                 (7, ("Ctrl", "Shift", "空白处", "框选", "两个数字")),
+                 (8, ("Alt", "划区识别", "圈选区域", "初速度"))]
+        for number, words in cases:
+            page = pages["p" + str(number)]
+            scene = page["elements"]["scene"]
+            self.assertNotRegex(str(page), "图层|文本框|插入公式")
+            for word in (*words, "再练一次", "studioSaveState"):
+                self.assertTrue(word in scene["html"], (number, word))
+            self.assertEqual(scene["playbackMode"], "hybrid")
+            self.assertEqual(len(page["steps"]), 3)
+
+    def test_teaching_edit_leads_into_live_lab(self):
+        deck = guide_package()["deck"]
+        pages = deck["slides"]
+        cover = pages["p1"]
+        self.assertEqual(cover["steps"], [])
+        self.assertEqual(cover["order"][:3], ["scene", "teaching", "sales"])
+        self.assertTrue(all(e["type"] in ("image", "text") for e in cover["elements"].values()))
+        self.assertNotIn("点播放", cover["elements"]["how"]["text"])
+        teaching, sales = (cover["elements"][k] for k in ("teaching", "sales"))
+        self.assertIn("传送带", teaching["name"])
+        self.assertIn("销售额", sales["name"])
+        self.assertNotEqual(teaching["asset"], sales["asset"])
+        self.assertLess(teaching["y"], sales["y"])
+        self.assertGreater(teaching["y"] + teaching["h"], sales["y"])
+        lesson = pages["p8"]["elements"]["scene"]
+        lab = pages["p9"]["elements"]["experiment"]
+        self.assertEqual(deck["order"][7:10], ["p8", "p9", "p10"])
+        for word in ("仅当前页", "2 改成 3 m/s", "折返时间从 1 秒变为 1.5 秒", lab["name"]):
+            self.assertIn(word, lesson["html"])
+        self.assertIn('"mode": "opposite"', lab["html"])
+        self.assertIn('"values": {"u": 3, "b": 4}', lab["html"])
+        self.assertIn("第 11 页", pages["p5"]["elements"]["scene"]["html"])
+
     def test_guide_office_charts(self):
         deck = guide_package()["deck"]
         pages = deck["slides"]
         self.assertNotRegex(str(pages), "电池|渡船|音乐厅|票价|日落之后")
-        for page, terms in [("p10", ("季度目标", "预算项目", "点选月份")),
-                            ("p14", ("月增长率", "销售预测", "进取"))]:
+        for page, terms in [("p11", ("季度目标", "预算项目", "点选月份")),
+                            ("p15", ("月增长率", "销售预测", "进取"))]:
             obj = pages[page]["elements"]["scene"]
             self.assertEqual(obj["playbackMode"], "hybrid")
             self.assertEqual([s["action"] for s in pages[page]["steps"]], obj["actions"])
@@ -73,9 +110,9 @@ class HomeGuideTests(unittest.TestCase):
     def test_two_interactive_labs_before_charts(self):
         pack = guide_package()
         deck = pack["deck"]
-        self.assertEqual(deck["order"], ["p" + str(i) for i in range(1, 15)])
-        for key, controls in [("p8", ("反向滑入", "显示划痕", "function sideView()", "The MIT License")),
-                              ("p9", ("动态平衡", "力三角形", "变化图", "试一试"))]:
+        self.assertEqual(deck["order"], ["p" + str(i) for i in range(1, 16)])
+        for key, controls in [("p9", ("反向滑入", "显示划痕", "function sideView()", "The MIT License")),
+                              ("p10", ("动态平衡", "力三角形", "变化图", "试一试"))]:
             scene = deck["slides"][key]["elements"]["experiment"]
             self.assertEqual(scene["playbackMode"], "interactive")
             self.assertEqual((scene["w"], scene["h"]), (deck["width"], deck["height"]))
@@ -102,13 +139,16 @@ class HomeGuideTests(unittest.TestCase):
         db = Store(self.path)
         [row] = db.home_items()
         key = row["id"]
-        self.assertEqual((row["title"], row["pages"], row["revision"]), ("可页上手指南", 14, 0))
+        self.assertEqual((row["title"], row["pages"], row["revision"]), ("可页上手指南", 15, 0))
         self.assertIsNone(row["source_path"])
         self.assertIsNone(row["opened_ms"])
         self.assertTrue(row["unread_guide"])
         self.assertEqual(db.portable(key), guide_package())
         self.assertFalse(db.file_location(key)["imported"])
-        self.assertTrue(db.cover(key)['page']['elements']['scene']['poster'])
+        for layer in ("scene", "teaching", "sales"):
+            image = db.cover(key)["page"]["elements"][layer]
+            self.assertEqual(image["type"], "image")
+            self.assertIn(image["asset"], guide_package()["assets"])
         db.state(key, opened=True)
         self.assertFalse(db.home_items()[0]["unread_guide"])
         db.transact(key, dict(op="edit", request=uid(), actor="测试", base=0,
@@ -154,7 +194,7 @@ class HomeGuideTests(unittest.TestCase):
             list(pool.map(lambda _:db.initialize_home(once), range(10)))
         self.assertEqual(len(calls),1)
         self.assertEqual(len(db.library()),1)
-        self.assertEqual(len(db.portable(db.library()[0]["id"])["assets"]),15)
+        self.assertEqual(len(db.portable(db.library()[0]["id"])["assets"]),18)
 
     def test_corrupt_guide_does_not_leave_partial_assets_or_block_retry(self):
         db=Store(self.path)
