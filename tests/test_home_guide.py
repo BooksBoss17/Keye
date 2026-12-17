@@ -34,7 +34,7 @@ class HomeGuideTests(unittest.TestCase):
         self.assertNotIn("只读问答", pages["p4"]["notes"])
         self.assertIn("识图",pages["p4"]["notes"])
         self.assertNotRegex(pages["p4"]["notes"],"BeMarkdown|允许发送图片|OCR")
-        for n in (2, 3, 4, 5, 6, 7, 9, 10, 11):
+        for n in (2, 3, 4, 5, 6, 7, 11, 12, 13):
             page = pages["p" + str(n)]
             scene = page["elements"]["scene"]
             self.assertEqual([step["action"] for step in page["steps"]], scene["actions"])
@@ -44,12 +44,56 @@ class HomeGuideTests(unittest.TestCase):
         for n, words in ((2, ["仅在可页内对话", "开启专用会话"]),
                          (3, ["复制连接提示词", "核对编号", "去写留言"]),
                          (4, ["可页内置 Agent", "保存并测试", "自定义模型 API"]),
-                         (5, ["自动通知", "保存并复制"]), (7, ["文本框"])):
+                         (5, ["去写留言", "已领取", "不用再发配对提示词", "提醒待确认"]), (7, ["文本框"])):
             page = pages["p" + str(n)]
             text = page["elements"]["scene"]["html"] + page["elements"]["tip"]["text"]
             for word in words:
                 self.assertIn(word, text)
         self.assertNotIn("登记并复制配对提示词", pages["p3"]["elements"]["scene"]["html"])
+        self.assertIn("创建桌面快捷方式", pages["p1"]["notes"])
+        self.assertIn("虚线框", pages["p3"]["elements"]["scene"]["html"])
+        self.assertIn("WorkBuddy", pages["p3"]["elements"]["scene"]["html"])
+        self.assertIn("自动复制", pages["p3"]["elements"]["scene"]["html"])
+        self.assertNotIn("保存并复制", pages["p5"]["elements"]["tip"]["text"])
+        for fallback in ("自动通知", "保存并复制", "重试提醒"):
+            self.assertIn(fallback, pages["p5"]["notes"])
+
+    def test_guide_office_charts(self):
+        deck = guide_package()["deck"]
+        pages = deck["slides"]
+        self.assertNotRegex(str(pages), "电池|渡船|音乐厅|票价|日落之后")
+        for page, terms in [("p10", ("季度目标", "预算项目", "点选月份")),
+                            ("p14", ("月增长率", "销售预测", "进取"))]:
+            obj = pages[page]["elements"]["scene"]
+            self.assertEqual(obj["playbackMode"], "hybrid")
+            self.assertEqual([s["action"] for s in pages[page]["steps"]], obj["actions"])
+            for label in (*obj["actions"], *terms, "studioSaveState", "studioTakeControl"):
+                self.assertIn(label, obj["html"])
+
+    def test_two_interactive_labs_before_charts(self):
+        pack = guide_package()
+        deck = pack["deck"]
+        self.assertEqual(deck["order"], ["p" + str(i) for i in range(1, 15)])
+        for key, controls in [("p8", ("反向滑入", "显示划痕", "function sideView()", "The MIT License")),
+                              ("p9", ("动态平衡", "力三角形", "变化图", "试一试"))]:
+            scene = deck["slides"][key]["elements"]["experiment"]
+            self.assertEqual(scene["playbackMode"], "interactive")
+            self.assertEqual((scene["w"], scene["h"]), (deck["width"], deck["height"]))
+            self.assertIn(scene["poster"], pack["assets"])
+            for word in controls:
+                self.assertIn(word, scene["html"])
+            self.assertNotRegex(scene["html"], "第 4 题|原卷|校本练习|水平恒力")
+
+    def test_shortcut_default_is_separate_from_agent_opt_ins(self):
+        iss = (SOURCE / "desktop/setup/studio.iss").read_text("utf-8-sig")
+        entries = iss.split("[Tasks]", 1)[1].split("[", 1)[0].splitlines()
+        choices = {row.split(";", 1)[0].split(": ", 1)[1]: row
+                   for row in entries if row.startswith("Name: ")}
+        self.assertNotIn("unchecked", choices["desktopicon"])
+        for host in ("workbuddy", "dsh", "codex", "claude"):
+            self.assertIn("unchecked", choices[host])
+        self.assertIn("UsePreviousTasks=no", iss)
+        self.assertIn(r'Name: "{userdesktop}\可页"; Filename: "{app}\Keye.exe"; Tasks: desktopicon', iss)
 
     def test_installer_and_editable_copy(self):
         self.install()
@@ -58,7 +102,7 @@ class HomeGuideTests(unittest.TestCase):
         db = Store(self.path)
         [row] = db.home_items()
         key = row["id"]
-        self.assertEqual((row["title"], row["pages"], row["revision"]), ("可页上手指南", 12, 0))
+        self.assertEqual((row["title"], row["pages"], row["revision"]), ("可页上手指南", 14, 0))
         self.assertIsNone(row["source_path"])
         self.assertIsNone(row["opened_ms"])
         self.assertTrue(row["unread_guide"])
@@ -110,7 +154,7 @@ class HomeGuideTests(unittest.TestCase):
             list(pool.map(lambda _:db.initialize_home(once), range(10)))
         self.assertEqual(len(calls),1)
         self.assertEqual(len(db.library()),1)
-        self.assertEqual(len(db.portable(db.library()[0]["id"])["assets"]),13)
+        self.assertEqual(len(db.portable(db.library()[0]["id"])["assets"]),15)
 
     def test_corrupt_guide_does_not_leave_partial_assets_or_block_retry(self):
         db=Store(self.path)
@@ -172,4 +216,3 @@ class HomeGuideTests(unittest.TestCase):
         upgraded.manage_items("pin",[dict(id=key)])
         self.assertTrue(upgraded.home_items()[0]["pin_order"])
         self.assertEqual(upgraded.home_items()[0]["title"],"旧库")
-

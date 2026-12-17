@@ -6,7 +6,7 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.25.15
+AppVersion=1.25.16
 AppMutex=Keye.Desktop.Editor
 DefaultDirName={userdesktop}\可页
 DefaultGroupName={#Product}
@@ -41,7 +41,7 @@ Name: codex; Description: "Codex"; GroupDescription: "为以下 Agent 额外登�
 Name: dsh; Description: "DeepSeek Harness 桌面版"; GroupDescription: "为以下 Agent 额外登记可页 MCP（已有登记自动保留）"; Check: HasDSH; Flags: unchecked
 Name: workbuddy; Description: "WorkBuddy"; GroupDescription: "为以下 Agent 额外登记可页 MCP（已有登记自动保留）"; Check: HasWorkBuddy; Flags: unchecked
 Name: claude; Description: "Claude Code（本机）"; GroupDescription: "为以下 Agent 额外登记可页 MCP（已有登记自动保留）"; Check: HasClaudeCode; Flags: unchecked
-Name: desktopicon; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"; Flags: unchecked
+Name: desktopicon; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"
 
 [Dirs]
 Name: "{app}\转换文件"
@@ -262,7 +262,7 @@ DirDoesntExistTitle=新建安装文件夹
 DirDoesntExist=以下文件夹尚不存在。%n%n%1%n%n是否创建这个文件夹？
 ErrorCreatingDir=无法创建安装文件夹“%1”
 WizardSelectTasks=选择附加选项
-SelectTasksDesc=按需选择 Agent 和桌面快捷方式。
+SelectTasksDesc=桌面快捷方式默认勾选，可按需取消。
 WizardReady=准备安装
 ReadyMemoDir=安装位置
 ReadyMemoTasks=附加选项
@@ -285,5 +285,5 @@ ExitSetupTitle=退出安装
 ExitSetupMessage=安装尚未完成，确定退出吗？
 WelcomeLabel1=安装可页
 WelcomeLabel2=请先关闭正在运行的可页。下一步可选择安装位置。安装程序会检查运行环境，并按需联网补装。
-SelectTasksLabel2=选择需要接入的 Agent。配置生效后，在可页中生成配对提示词并粘贴到目标聊天。
+SelectTasksLabel2=需要时再勾选 Agent。已有登记会保留，也可以安装后在可页里连接。
 FinishedLabel=可页已安装。请在所选 Agent 中重新加载工具；若未显示，可正常退出并重新打开该 Agent。WorkBuddy 首次接入请在自定义连接器中信任 classpage。

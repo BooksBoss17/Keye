@@ -49,7 +49,7 @@ async function first(){
   await screen("home");ok("one visible unread guide with poster");
   await card(guide).click();
   await p.locator('#canvas [data-object=head]').waitFor();
-  assert.equal(await p.locator('#thumbs .thumb').count(),12);
+  assert.equal(await p.locator('#thumbs .thumb').count(),14);
   await p.click("#connectAgent");
   await p.locator('#sessionSheet').waitFor();
   const host=p.locator('#sessionSheet select[aria-label="Agent 软件"]');
