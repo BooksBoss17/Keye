@@ -81,6 +81,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS requests(deck TEXT, id TEXT, payload TEXT, response TEXT, PRIMARY KEY(deck,id));
             CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY,deck TEXT,context TEXT,message TEXT,state TEXT,reply TEXT);
             CREATE TABLE IF NOT EXISTS workspace_options(name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
+            -- A delivery receipt outlives its editable/deletable copy.
+            CREATE TABLE IF NOT EXISTS guide_deliveries(
+                digest TEXT PRIMARY KEY, deck TEXT NOT NULL UNIQUE, refreshed INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS opened_decks(seq INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL UNIQUE, opened_ms INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS pinned_decks(seq INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL UNIQUE);
             CREATE TRIGGER IF NOT EXISTS remove_deck_pin AFTER DELETE ON decks BEGIN
@@ -318,17 +321,23 @@ class Store:
         db.execute("INSERT INTO versions VALUES(?,0,?,?)", (key, dump(deck), actor))
         return key
 
-    def initialize_home(self, example_factory):
-        # Never bind the installer-owned file as an editable source. The copy,
-        # its assets and the first-run marker must commit or roll back together.
+    def initialize_home(self, example_factory, *, guide_digest=None):
+        """Deliver a changed bundled guide once, including to pre-existing libraries."""
         with self.db() as db:
-            if db.execute("SELECT 1 FROM workspace_options WHERE name='home_initialized'").fetchone():
+            def delivered():
+                if guide_digest is not None:
+                    return db.execute("SELECT 1 FROM guide_deliveries WHERE digest=?", (guide_digest,)).fetchone()
+                return db.execute("SELECT 1 FROM workspace_options WHERE name='home_initialized'").fetchone()
+
+            if delivered():
                 return
             db.execute("BEGIN IMMEDIATE")
-            if not db.execute("INSERT OR IGNORE INTO workspace_options VALUES ('home_initialized',1)").rowcount:
+            if delivered():  # Another window may have completed delivery while we waited.
                 return
-            if (db.execute("SELECT 1 FROM decks LIMIT 1").fetchone() or
-                    db.execute("SELECT 1 FROM file_changes LIMIT 1").fetchone()):
+            first = db.execute("INSERT OR IGNORE INTO workspace_options VALUES ('home_initialized',1)").rowcount
+            existing = (not first or db.execute("SELECT 1 FROM decks LIMIT 1").fetchone() is not None
+                        or db.execute("SELECT 1 FROM file_changes LIMIT 1").fetchone() is not None)
+            if existing and guide_digest is None:
                 return
             sample = example_factory()
             deck = sample.get("deck", sample)
@@ -338,7 +347,24 @@ class Store:
                 for mime, data in decode_assets(sample["assets"]):
                     self.asset(mime, data, connection=db)
             self.verify_assets(db, deck)
-            self.insert_deck(db, deck, "内置教程" if "deck" in sample else "内置示例")
+            key = self.insert_deck(db, deck, "内置教程" if "deck" in sample else "内置示例")
+            if guide_digest is not None:
+                if existing:
+                    # Archive only an untouched bundled original. A matching title is
+                    # never sufficient. Edits, pins, file links and active rooms win.
+                    db.execute("""
+                        UPDATE deck_listing SET hidden=1 WHERE hidden=0 AND deck IN (
+                          SELECT d.id FROM decks d JOIN versions v ON v.deck=d.id AND v.revision=0
+                          WHERE d.id<>? AND d.revision=0 AND v.actor='内置教程'
+                            AND json_extract(v.body,'$.title')='可页上手指南'
+                            AND NOT EXISTS (SELECT 1 FROM pinned_decks WHERE deck=d.id)
+                            AND NOT EXISTS (SELECT 1 FROM working_files WHERE deck=d.id)
+                            AND NOT EXISTS (SELECT 1 FROM source_locations WHERE deck=d.id)
+                            AND NOT EXISTS (SELECT 1 FROM feedback WHERE deck=d.id)
+                            AND NOT EXISTS (SELECT 1 FROM session_links WHERE deck=d.id AND state IN ('bound','pairing'))
+                            AND NOT EXISTS (SELECT 1 FROM editor_room_leases WHERE deck=d.id)
+                        )""", (key,))
+                db.execute("INSERT INTO guide_deliveries VALUES (?,?,?)", (guide_digest, key, int(existing)))
 
     def create(self, deck, fingerprint=None, *, actor="导入"):
         if deck.get("format") == "classpage/1":
@@ -372,6 +398,9 @@ class Store:
                 SELECT d.id, d.revision, json_extract(v.body,'$.title') AS title,
                        json_array_length(v.body,'$.order') AS pages, h.opened_ms,
                        (h.opened_ms IS NULL AND v.actor='内置教程' AND v.revision=0) AS unread_guide,
+                       (h.opened_ms IS NULL AND v.revision=0 AND d.id=(
+                            SELECT deck FROM guide_deliveries WHERE refreshed=1 ORDER BY rowid DESC LIMIT 1
+                       )) IS TRUE AS updated_guide,
                        coalesce(pin.seq,0) AS pin_order,
                        d.rowid AS created_order, v.rowid AS modified_order,
                        m.created_ms, m.modified_ms, coalesce(m.hidden,0) AS hidden,

@@ -62,9 +62,19 @@ internal class UpdateChecks {
         var pref=new Updates.Options{later=101,skip="1.23.1"};
         Assert(!pref.Show("1.23.2",false,100)&&pref.Show("1.23.2",false,101),"later");
         Assert(!pref.Show("1.23.1",false,105)&&pref.Show("1.23.1",true,104),"manual check after skip");
-        pref.disabled=true;Assert(!pref.Due(DateTime.UtcNow.Ticks),"disabled automatic check");
+        pref.disabled=true;Assert(!pref.Enabled(true) && !pref.Enabled(false),"disabled automatic check");
         pref.disabled=false;pref.last=DateTime.UtcNow.Ticks;
-        Assert(!pref.Due(pref.last+1)&&pref.Due(pref.last+TimeSpan.TicksPerDay),"daily limit");
+        Assert(pref.Enabled(true) && !pref.Enabled(false),"startup ignores the previous daily timestamp");
+        pref.intervalMinutes=30;pref.disabled=true;
+        Assert(!pref.Enabled(true) && pref.Enabled(false),"independent interval check");
+        Assert(!Updates.Options.ValidInterval(-1) && !Updates.Options.ValidInterval(1)
+               && !Updates.Options.ValidInterval(Int32.MaxValue) && Updates.Options.ValidInterval(1440),"bounded interval");
+        Assert(!pref.FetchAutomatically("1.23.2"),"notification only by default");
+        pref.autoDownload=true;pref.paused="1.23.2";
+        Assert(!pref.FetchAutomatically("1.23.2") && pref.FetchAutomatically("1.23.3"),"pause survives a periodic check");
+        Assert(!pref.FetchAutomatically(pref.skip),"skip also suppresses automatic download");
+        pref.laterVersion="1.23.3";pref.later=DateTime.UtcNow.AddHours(1).Ticks;
+        Assert(!pref.FetchAutomatically("1.23.3") && pref.FetchAutomatically("1.24.0"),"snooze is per version");
         using(var f=File.Open(pkg,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
             UpdateProtocol.CheckPackage(f,r);
             f.Position=0;f.WriteByte(1);

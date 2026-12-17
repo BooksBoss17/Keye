@@ -165,6 +165,106 @@ class HomeGuideTests(unittest.TestCase):
         self.assertEqual(db.library(),[])
         self.assertEqual(hashlib.sha256(GUIDE.read_bytes()).hexdigest(),GUIDE_SHA256)
 
+    def test_first_launch_after_update_delivers_to_a_previously_emptied_library(self):
+        db = Store(self.path)
+        db.initialize_home(guide_package)
+        db.delete(db.library()[0]["id"], 0)
+        with db.db() as conn:
+            conn.execute("DROP TABLE guide_deliveries")  # 1.25 library, old boolean marker only
+        before = self.path.read_bytes()
+        self.install()
+        self.assertEqual(self.path.read_bytes(), before)
+
+        def launch():
+            command = [sys.executable, "-B", "-X", "utf8", str(SOURCE / "studio.py"),
+                       "--home", str(self.home), "--desktop", "serve"]
+            result = subprocess.run(command, input=b"", capture_output=True, timeout=35)
+            self.assertEqual(result.returncode, 0, result.stderr[-350:])
+            self.assertIn(b'"url"', result.stdout)
+
+        launch()
+        [item] = db.home_items()
+        self.assertTrue(item["updated_guide"])
+        self.assertEqual(db.portable(item["id"]), guide_package())
+        db.delete(item["id"], 0)
+        launch()
+        self.assertEqual(db.home_items(), [])
+
+    def test_upgrade_keeps_personal_edits_and_delivers_even_after_deletion(self):
+        db = Store(self.path)
+        # Legacy installations only wrote the boolean marker.
+        db.initialize_home(guide_package)
+        first = db.library()[0]["id"]
+        db.transact(first, dict(op="edit", request=uid(), actor="练习", base=0,
+                               edits=[{"path":["title"], "value":"练习用"}]))
+        personal = db.portable(first)
+        other = db.create(blank("可页上手指南"))
+        db.initialize_home(guide_package, guide_digest="a" * 64)
+        newest, = [row for row in db.home_items() if row["updated_guide"]]
+        self.assertTrue(newest["unread_guide"])
+        self.assertFalse(newest["hidden"])
+        self.assertEqual(db.portable(newest["id"]), guide_package())
+        self.assertEqual(db.portable(first), personal)
+        self.assertEqual({r["id"] for r in db.home_items() if not r["hidden"]}, {newest["id"], first, other})
+        db.state(newest["id"], opened=True)
+        self.assertFalse(any(x["updated_guide"] for x in db.home_items()))
+        db.delete(newest["id"], 0)
+        db.initialize_home(self.fail, guide_digest="a" * 64)
+        self.assertEqual(len(db.library()), 2)
+        db.initialize_home(guide_package, guide_digest=GUIDE_SHA256)
+        latest, = [r for r in db.home_items() if r["updated_guide"]]
+        self.assertNotEqual(latest["id"], newest["id"])
+        self.assertEqual(db.portable(first), personal)
+        self.assertEqual(len(db.library()), 3)
+        db.initialize_home(self.fail, guide_digest="a" * 64)
+
+    def test_guide_delivery_archives_only_untouched_originals(self):
+        db = Store(self.path)
+        db.initialize_home(guide_package)
+        first = db.library()[0]["id"]
+        db.state(first, opened=True)
+        previous = db.portable(first)
+        db.initialize_home(guide_package, guide_digest="a" * 64)
+        second = next(x["id"] for x in db.home_items() if x["updated_guide"])
+        db.manage_items("pin", [{"id":second}])
+        db.initialize_home(guide_package, guide_digest=GUIDE_SHA256)
+        rows = {r["id"]:r for r in db.home_items()}
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(rows[first]["hidden"])
+        self.assertEqual(db.portable(first), previous)
+        self.assertTrue(rows[second]["pin_order"])
+        self.assertFalse(rows[second]["hidden"])
+        self.assertEqual(sum(r["updated_guide"] for r in rows.values()), 1)
+
+    def test_empty_legacy_library_gets_new_guide_once_after_concurrent_launch(self):
+        db = Store(self.path)
+        db.initialize_home(guide_package)
+        db.delete(db.library()[0]["id"], 0)
+        with db.db() as conn:
+            conn.execute("DROP TABLE guide_deliveries")
+        db = Store(self.path)
+        with ThreadPoolExecutor(5) as pool:
+            list(pool.map(lambda _:db.initialize_home(guide_package, guide_digest=GUIDE_SHA256), range(10)))
+        [row] = db.home_items()
+        self.assertTrue(row["updated_guide"])
+        self.assertIsNone(row["source_path"])
+        self.assertEqual(db.portable(row["id"]),guide_package())
+        db.delete(row["id"], 0)
+        db.initialize_home(self.fail, guide_digest=GUIDE_SHA256)
+        self.assertEqual(db.library(), [])
+
+    def test_upgrade_guide_failure_is_atomic_and_retryable(self):
+        db = Store(self.path)
+        db.initialize_home(guide_package)
+        rows = db.home_items()
+        invalid = guide_package()
+        invalid["assets"][list(invalid["assets"])[-1]] = "data:image/png;base64,YQ=="
+        with self.assertRaises(ValueError):
+            db.initialize_home(lambda: invalid, guide_digest=GUIDE_SHA256)
+        self.assertEqual(rows, db.home_items())
+        db.initialize_home(guide_package, guide_digest=GUIDE_SHA256)
+        self.assertEqual(len(db.library()), 2)
+
     def test_old_library_and_previously_emptied_library(self):
         db=Store(self.path)
         key=db.create(blank("自带文稿"))

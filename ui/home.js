@@ -121,7 +121,7 @@ function card(item) {
   meta.append(
     node("span", item.pages + " 页"),
     node("span", "·"),
-    node("span", item.unread_guide ? "点击开始学习" :
+    node("span", item.updated_guide ? "新版指南 · 点击开始学习" : item.unread_guide ? "点击开始学习" :
       time == null ? "暂无" + timeKind + "时间" : timeKind + "于 " + openedLabel(time)),
   );
   a.append(preview, title, meta);
@@ -178,7 +178,8 @@ function render() {
     visible.sort((a,b) => (b[time]||0)-(a[time]||0) || b[order]-a[order]);
   }
   // Stable sort leaves the user's selected ordering intact below the pins.
-  visible.sort((a, b) => (b.pin_order || 0) - (a.pin_order || 0));
+  visible.sort((a, b) => (b.pin_order || 0) - (a.pin_order || 0) ||
+    (b.updated_guide || 0) - (a.updated_guide || 0));
   const visibleIds = new Set(visible.map(item => item.id));
   for (const id of selected) if (!visibleIds.has(id)) selected.delete(id);
   updateBatchBar();

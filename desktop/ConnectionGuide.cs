@@ -78,9 +78,9 @@ internal sealed class ConnectionGuide : Form
     static readonly string root=AppDomain.CurrentDomain.BaseDirectory;
 
     internal static bool Supported(string host){return host=="codex" || host=="dsh" || host=="workbuddy" || host=="claude";}
-    internal static void Launch(string host){
-        if(!Supported(host))throw new ArgumentException("未知的 Agent 软件");
-        Process.Start(new ProcessStartInfo(Path.Combine(root,"Keye.exe"),"--guide "+host){UseShellExecute=false});
+    internal static async void Launch(string host){
+        try { await OpenInApplication(host,"manual"); }
+        catch(Exception ex) { Program.Alert(ex.Message); }
     }
     internal static void Dismiss(string host){
         System.Threading.EventWaitHandle close;
@@ -107,14 +107,22 @@ internal sealed class ConnectionGuide : Form
             }
         }
     }
-    internal static async Task<bool> PrepareForPrompt(string host) {
-        if(!Supported(host))throw new ArgumentException("未知的 Agent 软件");
-        var info=new ProcessStartInfo(Path.Combine(root,"Keye.exe"),"--prepare-guide "+host){
-            UseShellExecute=false,WorkingDirectory=root};
-        using(var p=Process.Start(info)){
-            await Task.Run(()=>p.WaitForExit());
-            return p.ExitCode==0;
-        }
+    internal static Task<bool> PrepareForPrompt(string host){
+        return OpenInApplication(host,"prepare");
+    }
+
+    // Keep the guide's existing STA message loop and per-client mutex without
+    // launching a second copy of the desktop executable.
+    internal static Task<bool> OpenInApplication(string host,string mode){
+        var answer=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread=new System.Threading.Thread(new System.Threading.ThreadStart(delegate {
+            try { answer.TrySetResult(ShowFor(host,mode)); }
+            catch(Exception ex) { answer.TrySetException(ex); }
+        }));
+        thread.IsBackground=true;
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        return answer.Task;
     }
     ConnectionGuide(string host,string mode){
         this.host=host;this.mode=mode;

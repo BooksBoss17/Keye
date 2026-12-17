@@ -27,7 +27,7 @@ import webbrowser
 
 from deck import Conflict, apply_edits, blank, check, uid
 from authoring import animation_review, brief, canvas
-from example import guide_package
+from example import GUIDE_SHA256, guide_package
 from portable import ROOT, export_suffix, filename, import_ppt, offline, read_html
 from ppt_fonts import FONTS, font_css
 from store import Store, dump
@@ -1259,7 +1259,7 @@ def main():
     if args.action == "init-home":
         # Setup never migrates an existing library or opens a running editor.
         if not path.exists():
-            Store(path).initialize_home(guide_package)
+            Store(path).initialize_home(guide_package, guide_digest=GUIDE_SHA256)
         return
     store = Store(path)
     if args.action == "mcp":
@@ -1288,7 +1288,7 @@ def main():
     # file directly. Seed before that import, without changing the open target.
     if not args.presentation_file:
         try:
-            store.initialize_home(guide_package)
+            store.initialize_home(guide_package, guide_digest=GUIDE_SHA256)
         except (OSError, ValueError) as exc:
             print(f"未能载入内置教程：{exc}", file=sys.stderr)
     target = import_path(store, args.open, reopen=True,

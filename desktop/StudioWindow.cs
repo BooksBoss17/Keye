@@ -13,7 +13,9 @@ using Microsoft.Web.WebView2.WinForms;
 internal sealed class StudioWindow : Form
 {
     private readonly Backend backend;
-    private Updates updates;
+    private readonly DesktopApplication application;
+    private readonly string profile;
+    private TaskCompletionSource<bool> presentationExit;
     private readonly bool player;
     private readonly StudioWindow editor;
     private readonly WebView2 web = new WebView2();
@@ -57,11 +59,13 @@ internal sealed class StudioWindow : Form
         base.WndProc(ref m);
     }
 
-    internal StudioWindow(Backend backend, bool player, StudioWindow editor)
+    internal StudioWindow(Backend backend, bool player, StudioWindow editor, DesktopApplication application)
     {
         this.backend = backend;
         this.player = player;
         this.editor = editor;
+        this.application = application;
+        profile = editor == null ? "workspace-" + Guid.NewGuid().ToString("N") : editor.profile;
         route = player ? "/show.html" : "/";
         Text = player ? "可页播放器" : "可页";
         MinimumSize = new Size(480, 320);
@@ -159,7 +163,11 @@ internal sealed class StudioWindow : Form
     {
         environment = env;
         presentationKey = deck;
-        await web.EnsureCoreWebView2Async(env);
+        // Cookies on loopback are not scoped to a port. Share only with this
+        // window's presenter, never with another workspace's local service.
+        var options = env.CreateCoreWebView2ControllerOptions();
+        options.ProfileName = profile;
+        await web.EnsureCoreWebView2Async(env,options);
         if (IsDisposed) return;
         var core = web.CoreWebView2;
         // The player and its sandboxed slide frames share this policy. Keep it
@@ -171,7 +179,10 @@ internal sealed class StudioWindow : Form
         }
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsStatusBarEnabled = false;
-        core.ProcessFailed += (s,e) => { if (pendingSave != null) pendingSave.TrySetResult(false); };
+        core.ProcessFailed += (s,e) => {
+            if (pendingSave != null) pendingSave.TrySetResult(false);
+            if (presentationExit != null) presentationExit.TrySetResult(false);
+        };
         core.Settings.AreDevToolsEnabled = false;
         core.Settings.IsZoomControlEnabled = !player;
         core.NewWindowRequested += (s,e) => { e.Handled = true; };
@@ -204,6 +215,7 @@ internal sealed class StudioWindow : Form
                 core.Settings.IsZoomControlEnabled = !editing;
                 core.Settings.IsPinchZoomEnabled = !editing;
                 if (editing) web.ZoomFactor = 1.0;
+                else application.OnHomeCommand(this, "ready");
             }
             loading.Hide();
             web.Focus();
@@ -323,23 +335,11 @@ internal sealed class StudioWindow : Form
         string msg;
         try { msg = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
         if (!player) {
-#if !KEYE_PREVIEW
             if(msg.StartsWith("keye-update:",StringComparison.Ordinal)){
-                var core=web.CoreWebView2;
-                if(!Allowed(core.Source,false) || e.Source!=core.Source || pendingSave!=null ||
-                   Regex.IsMatch(new Uri(core.Source).Query,@"[?&]deck=[^&]+"))return;
-                if(updates==null){
-                    updates=new Updates(this,delegate(string data){
-                        if(!IsDisposed && !web.IsDisposed && Allowed(core.Source,false)
-                           && !Regex.IsMatch(new Uri(core.Source).Query,@"[?&]deck=[^&]+"))
-                            core.PostWebMessageAsJson(data);
-                    });
-                    FormClosed+=delegate{updates.Dispose();};
-                }
-                updates.Handle(msg.Substring("keye-update:".Length));
+                if (msg.Length<=64 && pendingSave==null && IsHome && e.Source==web.CoreWebView2.Source)
+                    application.OnHomeCommand(this,msg.Substring("keye-update:".Length));
                 return;
             }
-#endif
             if(msg=="workbuddy-delivery-focus") { backend.AllowWindowDelivery(); return; }
             // WebView2 can lose focus while the user is confirming a guide in another process.
             // Only accept the editor's bounded, one-use pairing prompt. Never read the clipboard.
@@ -500,7 +500,7 @@ internal sealed class StudioWindow : Form
                 presentation.Activate();
                 return;
             }
-            var child = new StudioWindow(backend,true,this);
+            var child = new StudioWindow(backend,true,this,application);
             presentation = child;
             string presenterOwner = e.Source;
             child.FormClosed += delegate {
@@ -518,6 +518,7 @@ internal sealed class StudioWindow : Form
             return;
         }
         if (msg == "presenter-ready") presenterReady = true;
+        else if (msg == "keep-presenting" && presentationExit != null) presentationExit.TrySetResult(false);
         else if (msg == "exit") { canClose = true; BeginInvoke(new Action(Close)); }
         else if (msg.StartsWith("save-screenshot:", StringComparison.Ordinal) && !savingScreenshot) {
             savingScreenshot = true;
@@ -573,10 +574,87 @@ internal sealed class StudioWindow : Form
         }
     }
 
-    protected override async void OnFormClosing(FormClosingEventArgs e)
+    internal bool Presenting { get { return presentation != null && !presentation.IsDisposed; } }
+
+    internal bool IsHome {
+        get {
+            var core = web.IsDisposed ? null : web.CoreWebView2;
+            return !player && loaded && core != null && Allowed(core.Source,false)
+                   && !Regex.IsMatch(new Uri(core.Source).Query,@"[?&]deck=[^&]+");
+        }
+    }
+
+    internal void BringForward()
+    {
+        if (IsDisposed) return;
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Show();
+        Activate();
+        if (loaded) web.Focus();
+    }
+
+    internal void SendHomePreference(string mode)
+    {
+        SendToHome(new JavaScriptSerializer().Serialize(new {type="keye-desktop", closeMode=mode}));
+    }
+
+    internal void SendToHome(string json)
+    {
+        try {
+            if (IsHome) web.CoreWebView2.PostWebMessageAsJson(json);
+        } catch (InvalidOperationException) {
+            // A closing or navigating window receives the next snapshot at ready.
+        }
+    }
+
+    internal async Task<bool> EndPresentation()
+    {
+        if (!Presenting) return true;
+        var show = presentation;
+        if (show.savingScreenshot) return false;
+        show.BringForward();
+        if (!show.presenterReady) {
+            show.Close();
+            return !Presenting;
+        }
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        show.presentationExit = answer;
+        try {
+            show.web.CoreWebView2.PostWebMessageAsString("exit-for-shutdown");
+            return await answer.Task;
+        } finally { show.presentationExit = null; }
+    }
+
+    internal async Task<bool> CanCloseWorkspace(bool installing)
+    {
+        if (choosingFolder || choosingCopy || savingScreenshot || configuringHost || pendingSave != null) return false;
+        if (!loaded) return !installing;
+        pendingSave=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        exitResponding=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try {
+            if (!IsHome) BringForward();
+            web.CoreWebView2.PostWebMessageAsString("flush");
+            var task=pendingSave.Task;
+            var first=await Task.WhenAny(task,exitResponding.Task,Task.Delay(5000));
+            if (first==task || first==exitResponding.Task) return await task;
+            if (installing) return false;
+            return MessageBox.Show(this,"编辑器未响应。仍要关闭窗口吗？","可页",
+                MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+        } catch (InvalidOperationException) { return IsDisposed; }
+        finally { pendingSave=null; exitResponding=null; }
+    }
+
+    internal void CloseApproved()
+    {
+        canClose = true;
+        Close();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
-        if (e.Cancel || canClose || e.CloseReason == CloseReason.WindowsShutDown) return;
+        if (e.Cancel || canClose || e.CloseReason == CloseReason.WindowsShutDown ||
+            e.CloseReason == CloseReason.ApplicationExitCall) return;
         if (player) {
             if (savingScreenshot) { e.Cancel = true; return; }
             if (presenterReady && !web.IsDisposed) {
@@ -585,37 +663,17 @@ internal sealed class StudioWindow : Form
             }
             return;
         }
-        if (presentation != null && !presentation.IsDisposed) {
-            e.Cancel = true;
-            presentation.Activate();
+        e.Cancel = true;
+        if (Presenting) {
+            presentation.BringForward();
             presentation.Close();
-            return;
-        }
-        if (!loaded) return;
-        e.Cancel=true;
-        if (pendingSave != null) return;
-        pendingSave=new TaskCompletionSource<bool>();
-        exitResponding=new TaskCompletionSource<bool>();
-        bool saved=false;
-        try {
-            web.CoreWebView2.PostWebMessageAsString("flush");
-            var task=pendingSave.Task;
-            var first=await Task.WhenAny(task,exitResponding.Task,Task.Delay(5000));
-            if (first==task || first==exitResponding.Task) saved=await task;
-            else if(updates!=null && updates.Installing)saved=false;
-            else saved=MessageBox.Show(this,"编辑器未响应。仍要关闭窗口吗？","可页",
-                MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes;
-        } catch (InvalidOperationException) { }
-        finally { pendingSave=null; exitResponding=null; }
-        if (IsDisposed) return;
-        if(updates!=null && updates.Installing){
-            if(!saved || configuringHost || choosingFolder || choosingCopy || savingScreenshot){
-                updates.Deferred();return;
-            }
-            if(!updates.StartInstaller())return;
-        }
-        if (!saved) return;
-        canClose=true;
-        BeginInvoke(new Action(Close));
+        } else application.CloseWindow(this);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        base.OnFormClosed(e);
+        if (presentationExit != null) presentationExit.TrySetResult(true);
+        if (pendingSave != null) pendingSave.TrySetResult(false);
     }
 }

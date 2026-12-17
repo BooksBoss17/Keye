@@ -71,6 +71,13 @@
         </button>
         <button id="concealed"><svg aria-hidden="true"><use href="#eye-off" /></svg>已隐藏</button>
       </nav>
+      <div id="updateDock" hidden>
+        <button type="button" id="updateAction" aria-expanded="false" aria-controls="updateDetails">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M12 3v12m-5-5 5 5 5-5"/></svg>
+          <span>更新可页</span>
+        </button>
+        <section id="updateDetails" aria-label="新版本信息" hidden></section>
+      </div>
       <footer>
         <svg aria-hidden="true"><use href="#storage" /></svg>
           <span>本机幻灯片库<br />项目作者（GitHub 账号）<br />BooksBoss17</span>
@@ -163,10 +170,18 @@
     </div>
     <dialog id="librarySettings" class="prefs">
       <section data-page="library" data-title="幻灯片库" data-scope="本机主页">
-        <h3>浏览方式</h3>
+        <h3>主页与窗口</h3>
         <div class="prefs-card">
           <label class="prefs-row">主页默认视图<select id="homeLayout"><option value="grid">卡片</option><option value="list">列表</option></select></label>
           <div class="prefs-row"><span>当前排序</span><span id="sortSummary"></span></div>
+          <label class="prefs-row" id="closeModeRow" hidden>
+            <span>关闭最后一个窗口时</span>
+            <select id="closeMode">
+              <option value="ask">每次都询问</option>
+              <option value="tray">关闭窗口挂后台</option>
+              <option value="exit">关闭可页</option>
+            </select>
+          </label>
         </div>
         <p class="prefs-note">可在主页切换排序，下次打开会沿用上次的选择。</p>
         <p id="layoutStatus" role="status"></p>
@@ -254,13 +269,29 @@
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.25.20">
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.26.0">
         <div id="updatePanel" class="prefs-card" hidden>
           <div class="prefs-row">
             <div><strong>软件更新</strong><p id="updateSummary" role="status"></p></div>
             <button id="checkUpdate" type="button">检查更新</button>
           </div>
+          <div id="settingsUpdate" hidden></div>
           <label class="prefs-row"><span>启动时自动检查更新</span><input type="checkbox" id="automaticUpdate" /></label>
+          <label class="prefs-row"><span>定时检查更新<small>可页运行时生效，挂在后台也会检查。</small></span>
+            <select id="updateInterval">
+              <option value="0">关闭</option>
+              <option value="15">每 15 分钟</option>
+              <option value="30">每 30 分钟</option>
+              <option value="60">每小时</option>
+              <option value="120">每 2 小时</option>
+              <option value="240">每 4 小时</option>
+              <option value="480">每 8 小时</option>
+              <option value="720">每 12 小时</option>
+              <option value="1440">每 24 小时</option>
+            </select>
+          </label>
+          <label class="prefs-row"><span>自动在后台下载更新<small>下载完成后由你确认安装和重启。</small></span>
+            <input type="checkbox" id="autoDownload" /></label>
           <label class="prefs-row"><span>使用公共下载加速（GH-Proxy）<small>开启后会向第三方请求公开发行文件，失败时回到 GitHub。</small></span><input type="checkbox" id="accelerateUpdate" /></label>
         </div>
         <div class="product-intro">
@@ -366,19 +397,20 @@
     <script src="/resource-gallery.js"></script>
     <script src="/settings-screen.js"></script>
     <script src="/model-profiles.js"></script>
-    <dialog id="updateDialog" aria-labelledby="updateHeading" aria-describedby="updateMessage">
-      <div class="update-title"><img src="/studio-mark.png" width="42" height="42" alt="" />
-        <div><h2 id="updateHeading">发现新版本</h2><p id="updateVersion"></p></div>
+    <template id="releaseCard">
+      <div class="release-summary">
+        <strong class="release-heading"></strong>
+        <span class="release-size"></span>
       </div>
-      <p id="updateNotes"></p>
-      <div id="updateProgress" hidden><progress max="100" aria-label="安装包下载进度"></progress><span></span></div>
-      <p id="updateMessage" role="status"></p>
-      <div class="dialog-actions">
-        <button id="skipUpdate" type="button">跳过此版本</button>
-        <button id="laterUpdate" type="button">稍后提醒</button>
-        <button id="startUpdate" type="button" class="confirm">立即更新</button>
+      <p class="release-notes" tabindex="0"></p>
+      <progress max="100" aria-label="安装包下载进度" hidden></progress>
+      <p class="release-message"></p>
+      <div class="release-actions">
+        <button type="button" data-update="skip">跳过此版本</button>
+        <button type="button" data-update="later">稍后提醒</button>
+        <button type="button" data-update="primary">下载更新</button>
       </div>
-    </dialog>
+    </template>
     <dialog id="homePlayer" aria-label="幻灯片放映">
       <div id="homeStage"></div>
       <div id="homeControls" role="toolbar" aria-label="放映控制"></div>

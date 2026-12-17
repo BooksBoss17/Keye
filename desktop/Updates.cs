@@ -12,24 +12,42 @@ using Release=UpdateProtocol.Release;
 internal sealed class Updates : IDisposable {
     internal sealed class Options {
         public bool disabled {get;set;}
+        public int intervalMinutes {get;set;}
+        public bool autoDownload {get;set;}
         public bool accelerator {get;set;}
+        public string paused {get;set;}
         public string skip {get;set;}
+        public string laterVersion {get;set;}
         public long later {get;set;}
         public long last {get;set;}
         public string highest {get;set;}
-        internal bool Due(long now){
-            return !disabled && (now>=later || later-now>TimeSpan.TicksPerDay) &&
-                (now<last || now-last>=TimeSpan.TicksPerDay);
+
+        internal static bool ValidInterval(int minutes) {
+            return minutes==0 || minutes==15 || minutes==30 || minutes==60 ||
+                   minutes==120 || minutes==240 || minutes==480 || minutes==720 || minutes==1440;
         }
-        internal bool Show(string v,bool manual,long now){
-            return manual || (!disabled && v!=skip && (now>=later || later-now>TimeSpan.TicksPerDay));
+
+        internal bool Enabled(bool startup) {
+            return startup ? !disabled : intervalMinutes>0 && ValidInterval(intervalMinutes);
+        }
+
+        internal bool Show(string v,bool manual,long now) {
+            return manual || (v!=skip && (laterVersion!=null && laterVersion!=v ||
+                                           now>=later || later-now>TimeSpan.TicksPerDay));
+        }
+
+        internal bool FetchAutomatically(string version) {
+            return autoDownload && version!=paused && Show(version,false,DateTime.UtcNow.Ticks);
         }
     }
+
     readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=65536};
     readonly string folder=UpdateProtocol.Folder;
     readonly string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
-    readonly Form owner;
+    readonly Func<Form> owner;
+    readonly Action install;
     readonly Action<string> post;
+    readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
     internal bool Installing {get;private set;}
     Options options;
     string current,stage="idle",notice="",source="";
@@ -38,55 +56,102 @@ internal sealed class Updates : IDisposable {
     byte[] signed;
     CancellationTokenSource download;
     readonly CancellationTokenSource life=new CancellationTokenSource();
-    bool busy,manual,disposed;
-    long attempted;
-    internal Updates(Form window,Action<string> send){
-        owner=window;post=send;
+    bool busy,manual,disposed,started,initial,confirming;
+    internal Updates(Func<Form> window,Action<string> send,Action requestInstall){
+        owner=window;post=send;install=requestInstall;
         current=UpdateProtocol.AppVersion(root);
         options=Read();
+        timer.Tick+=Tick;
     }
     Options Read(){
         try{
             var p=Path.Combine(folder,"preferences.json");
-            if(File.Exists(p) && new FileInfo(p).Length<=4096)
-                return json.Deserialize<Options>(File.ReadAllText(p))??new Options();
+            if(File.Exists(p) && new FileInfo(p).Length<=4096){
+                var value=json.Deserialize<Options>(File.ReadAllText(p)) ?? new Options();
+                if(!Options.ValidInterval(value.intervalMinutes))value.intervalMinutes=0;
+                return value;
+            }
         }catch(Exception){}
         return new Options();
     }
     void Save(){UpdateProtocol.Store(Path.Combine(folder,"preferences.json"),Encoding.UTF8.GetBytes(json.Serialize(options)));}
-    bool Installed(){
+    internal bool Installed(){
         return String.Equals(root,UpdateProtocol.InstallRoot(),StringComparison.OrdinalIgnoreCase)
             && File.Exists(Path.Combine(root,"setup","KeyeUpdate.exe"));
     }
-    void Publish(bool show){
-        if(disposed || owner.IsDisposed)return;
-        post(json.Serialize(new {type="keye-update",current,stage,notice,source,percent,show,
-           automatic=!options.disabled,acceleration=options.accelerator,
-           version=release==null?"":release.version,notes=release==null?"":release.notes,
-           bytes=release==null?0:release.bytes}));
+    // A process-owned timer also works with no windows. Navigating home or
+    // launching another window cannot start a second check or download.
+    internal void Start(){
+        if(started || disposed || !Installed())return;
+        started=true;
+        initial=options.Enabled(true);
+        timer.Interval=3500;
+        if(initial)timer.Start();else Schedule();
     }
-    void State(string value,string text,bool show=false){stage=value;notice=text;Publish(show);}
+    void Schedule(){
+        timer.Stop();
+        if(!started || disposed)return;
+        if(initial && options.Enabled(true)){
+            timer.Interval=3500;
+        }else{
+            initial=false;
+            if(!options.Enabled(false))return;
+            timer.Interval=checked(options.intervalMinutes*60000);
+        }
+        timer.Start();
+    }
+    void Tick(object sender,EventArgs e){
+        bool startup=initial;
+        initial=false;
+        Schedule();
+        if(!Installing && !confirming && !disposed && options.Enabled(startup)) Check(false);
+    }
+    internal string TrayText {
+        get {
+            if(stage=="downloading")return "可页 · 正在下载 "+release.version+" · "+percent+"%";
+            if(stage=="ready")return "可页 · "+release.version+" 已下载，打开主页安装";
+            if(stage=="available")return "可页 · 发现新版 "+release.version+"，打开主页更新";
+            if(stage=="checking")return "可页 · 正在检查更新";
+            if(stage=="installing")return "可页 · 正在准备更新";
+            return String.IsNullOrEmpty(notice) ? "可页" : "可页 · "+notice;
+        }
+    }
+    internal string Snapshot(bool explicitCheck=false){
+        return json.Serialize(new {type="keye-update",current,stage,notice,source,percent,
+            manual=explicitCheck,automatic=!options.disabled,interval=options.intervalMinutes,
+            autoDownload=options.autoDownload,acceleration=options.accelerator,
+            version=release==null?"":release.version,notes=release==null?"":release.notes,
+            bytes=release==null?0:release.bytes});
+    }
+    void Publish(bool explicitCheck=false){
+        if(!disposed)post(Snapshot(explicitCheck));
+    }
+    void State(string value,string text,bool explicitCheck=false){stage=value;notice=text;Publish(explicitCheck);}
     internal static bool Newer(string local,string highest,string remote){
         var number=UpdateProtocol.Number(remote);
         if(!String.IsNullOrEmpty(highest) && number<UpdateProtocol.Number(highest))throw new InvalidDataException();
         return number>UpdateProtocol.Number(local);
     }
+
     void Check(bool force) {
-        if(busy){if(force && stage=="checking")manual=true;Publish(force && stage=="downloading");return;}
-        options=Read();
-        if(!force && (!options.Due(DateTime.UtcNow.Ticks) || DateTime.UtcNow.Ticks-attempted<TimeSpan.TicksPerHour)){Publish(false);return;}
+        if(busy){
+            if(force && stage=="checking")manual=true;
+            Publish(force);
+            return;
+        }
+        if(force && initial){initial=false;Schedule();}
         manual=force;
         RunCheck();
     }
+
     async void RunCheck(){
         busy=true;
+        var previous=stage;
+        bool autoStart=false;
         try{
             using(UpdateProtocol.Lock(folder)){
                 options=Read();
-                if(!manual && !options.Due(DateTime.UtcNow.Ticks)){Publish(false);return;}
-                attempted=DateTime.UtcNow.Ticks;
-                release=null;signed=null;source="";
-                State("checking","正在检查更新…");
+                State("checking","正在检查更新…",manual);
                 Release next=null;byte[] data=null;
                 var token=life.Token;
                 foreach(bool proxy in (options.accelerator?new[]{false,true}:new[]{false})){
@@ -101,85 +166,152 @@ internal sealed class Updates : IDisposable {
                 options.last=DateTime.UtcNow.Ticks;
                 options.highest=next.version;
                 Save();
-                if(!newer){State("current","已是最新版本 "+current);return;}
+                if(!newer || !options.Show(next.version,manual,options.last)){
+                    release=null;signed=null;percent=0;source="";
+                    if(!newer)State("current","已是最新版本 "+current,manual);
+                    else State("idle",next.version==options.skip?"已跳过此版本，手动检查可再次查看。":"已暂缓提醒。");
+                    return;
+                }
+                bool same=release!=null && release.sha256==next.sha256 && release.version==next.version;
+                if(!same){percent=0;source="";}
                 release=next;signed=data;
-                State("available","发现新版本 "+next.version,options.Show(next.version,manual,DateTime.UtcNow.Ticks));
+                bool cached=false;
+                var package=UpdateDownload.PackagePath(folder,release);
+                if(File.Exists(package)){
+                    // Re-open a verified download after restarting without silently
+                    // starting a replacement transfer if the cache is damaged.
+                    cached=await Task.Run(delegate {
+                        try {
+                            using(var input=File.OpenRead(package))UpdateProtocol.CheckPackage(input,next);
+                            return true;
+                        } catch(IOException){return false;}
+                          catch(InvalidDataException){return false;}
+                          catch(UnauthorizedAccessException){return false;}
+                    });
+                    if(disposed)return;
+                }
+                if(cached){
+                    percent=100;
+                    State("ready","更新已下载并验证，安装时将重启可页。",manual);
+                }else{
+                    autoStart=options.FetchAutomatically(next.version);
+                    State(options.paused==next.version?"paused":"available",
+                          options.paused==next.version?"已暂停，可继续下载。":"发现新版本 "+next.version,manual);
+                }
             }
-        }catch(InvalidDataException){State("error","无法验证更新信息，已停止。");}
-        catch(Exception){State("error","暂时无法检查更新，请稍后再试。");}
-        finally{busy=false;}
+        }catch(InvalidDataException){CheckFailed(previous,"无法验证更新信息，已停止。");}
+        catch(Exception){CheckFailed(previous,"暂时无法检查更新，请稍后再试。");}
+        finally{busy=false;manual=false;}
+        if(autoStart && !disposed && !Installing)Download();
+    }
+
+    void CheckFailed(string previous,string message){
+        // A transient check failure must not invalidate a verified download.
+        State(release!=null && (previous=="ready" || previous=="available" || previous=="paused" || previous=="failed")
+              ? previous : "error", message, manual);
     }
     async void Download(){
-        busy=true;
-        percent=0;source="";
+        if(disposed || busy || release==null || !Installed())return;
+        busy=true;percent=0;source="";
         download=CancellationTokenSource.CreateLinkedTokenSource(life.Token);
+        var currentDownload=download;
         try{
             var token=download.Token;
             using(UpdateProtocol.Lock(folder)){
                 options=Read();
                 if(!Newer(current,options.highest,release.version))throw new InvalidDataException();
-                State("downloading","正在下载…",true);
-                var timer=Stopwatch.StartNew();
+                if(options.paused==release.version){options.paused=null;Save();}
+                State("downloading","正在后台下载更新…");
+                var clock=Stopwatch.StartNew();
                 var progress=new Progress<Tuple<long,bool>>(item=>{
-                    if(stage!="downloading")return;
-                    percent=(int)(100*item.Item1/release.bytes);
+                    if(disposed || download!=currentDownload || stage!="downloading")return;
+                    percent=(int)Math.Min(99,100*item.Item1/release.bytes);
                     source=item.Item2?"GH-Proxy":"GitHub";
-                    Publish(false);
+                    Publish();
                 });
                 await Task.Run(()=>UpdateDownload.Fetch(release,folder,options.accelerator,token,(n,proxy)=>{
-                    if(n==0 || timer.ElapsedMilliseconds>=240){
-                        timer.Restart();
+                    if(n==0 || clock.ElapsedMilliseconds>=240){
+                        clock.Restart();
                         ((IProgress<Tuple<long,bool>>)progress).Report(Tuple.Create(n,proxy));
                     }
                 }));
                 token.ThrowIfCancellationRequested();
                 percent=100;
-                State("ready","签名和安装包已验证。请先保存文稿并关闭其他可页窗口。",true);
+                State("ready","签名和安装包已验证，确认安装后将重启可页。");
             }
         }catch(InvalidDataException){State("failed","安装包校验失败，已阻止安装。请重新下载。");}
-        catch(Exception){State("failed",download.IsCancellationRequested?"已暂停，稍后可继续下载。":"下载未完成，请检查网络和磁盘空间后重试。");}
+        catch(Exception){
+            if(download.IsCancellationRequested){
+                if(!disposed){
+                    options.paused=release.version;
+                    try{Save();}catch(IOException){}catch(UnauthorizedAccessException){}
+                    State("paused","已暂停，可继续下载。");
+                }
+            }else State("failed","下载未完成，请检查网络和磁盘空间后重试。");
+        }
         finally{busy=false;download.Dispose();download=null;}
     }
+
     internal void Handle(string action){
-        if(disposed || Installing)return;
+        if(disposed || Installing || confirming)return;
         try{
-            if(action=="ready" || action=="auto" || action=="check"){
-                if(!Installed())return;
-                if(action=="ready" || (action=="auto" && (stage=="ready" || stage=="failed"))){Publish(false);return;}
-                Check(action=="check");return;
+            if(action=="ready"){if(Installed())Publish();return;}
+            if(action=="check"){
+                if(Installed())Check(true);
+                return;
             }
             if(action=="cancel"){if(download!=null)download.Cancel();return;}
-            if(busy){Publish(false);return;}
-            if(action=="enable" || action=="disable" || action=="proxy" || action=="direct" ||
-                (release!=null && (action=="skip" || action=="later"))){
+            if(busy){Publish();return;}
+            int minutes=0;
+            bool interval=action.StartsWith("interval:",StringComparison.Ordinal)
+                && int.TryParse(action.Substring(9),out minutes) && Options.ValidInterval(minutes);
+            if(interval || action=="enable" || action=="disable" || action=="proxy" || action=="direct" ||
+               action=="auto-download" || action=="ask-download" ||
+               (release!=null && (action=="skip" || action=="later"))){
                 using(UpdateProtocol.Lock(folder)){
                     options=Read();
+                    if(interval)options.intervalMinutes=minutes;
                     if(action=="enable" || action=="disable")options.disabled=action=="disable";
                     if(action=="proxy" || action=="direct")options.accelerator=action=="proxy";
+                    if(action=="auto-download" || action=="ask-download")options.autoDownload=action=="auto-download";
                     if(action=="skip")options.skip=release.version;
-                    if(action=="later")options.later=DateTime.UtcNow.AddDays(1).Ticks;
+                    if(action=="later"){
+                        options.laterVersion=release.version;
+                        options.later=DateTime.UtcNow.AddDays(1).Ticks;
+                    }
                     Save();
                 }
+                if(interval || action=="enable" || action=="disable")Schedule();
                 if(action=="skip" || action=="later"){
-                    release=null;signed=null;
+                    release=null;signed=null;percent=0;source="";
                     State("idle",action=="skip"?"已跳过此版本，手动检查可再次查看。":"将在明天再次提醒。");
-                }else Publish(false);
+                }else if(action=="auto-download" && stage=="available" && options.FetchAutomatically(release.version)){
+                    Download();
+                }else Publish();
                 return;
             }
             if(release==null || !Installed())return;
-            if(action=="download" && (stage=="available" || stage=="failed"))Download();
+            if(action=="download" && (stage=="available" || stage=="failed" || stage=="paused"))Download();
             if(action=="install" && stage=="ready"){
-                if(MessageBox.Show(owner,"可页将关闭当前窗口，安装 "+release.version+" 并重新打开。请先保存文稿并关闭其他可页窗口。",
-                    "安装更新",MessageBoxButtons.OKCancel,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
+                var window=owner();
+                if(window==null || window.IsDisposed)return;
+                // The native dialog pumps messages. Keep timers and other
+                // windows from changing the release during confirmation.
+                confirming=true;
+                try {
+                    if(MessageBox.Show(window,"安装 "+release.version+" 会关闭所有可页窗口并重启。未保存的文稿会先询问你，是否继续？",
+                        "安装更新",MessageBoxButtons.OKCancel,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
+                } finally {confirming=false;}
+                if(disposed || window.IsDisposed)return;
                 Installing=true;
                 State("installing","正在等待可页安全退出…");
-                owner.Close();
+                install();
             }
-        }catch(Exception){options=Read();State("error","操作未完成，请确认没有其他窗口在更新后重试。");}
+        }catch(Exception){options=Read();CheckFailed(stage,"操作未完成，请稍后重试。");}
     }
     internal void Deferred(){
         Installing=false;
-        State("ready","当前窗口还有未完成的操作，完成后请再试。",true);
+        State("ready","还有未完成的操作，完成后请再试。");
     }
     internal bool StartInstaller(){
         try{
@@ -200,6 +332,7 @@ internal sealed class Updates : IDisposable {
         }catch(Exception){Deferred();return false;}
     }
     public void Dispose(){
-        disposed=true;life.Cancel();life.Dispose();
+        if(disposed)return;
+        disposed=true;timer.Stop();timer.Dispose();life.Cancel();life.Dispose();
     }
 }

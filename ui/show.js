@@ -10,10 +10,11 @@
   if (!state.ok) throw Error("幻灯片读取失败 (" + state.status + ")");
   const {deck,revision} = await state.json();
   document.title = deck.title + " · 可页放映";
+  let closing = false;
   const dispose = Classpage.play(deck, key => "/asset/" + key,
     document.getElementById("stage"), document.getElementById("controls"), {
       deckId:id, toolbarRight, page: Math.max(0, deck.order.indexOf(query.get("slide"))),
-      close: () => host.postMessage("exit"),
+      close: () => { closing = true; host.postMessage("exit"); },
       inkQuestion: query.has("editor") ? "将笔迹更改保存到幻灯片库吗？" : "将笔迹更改保存到当前幻灯片文件吗？",
       saveInk: async (edits,request) => {
         const response = await fetch("/api/presentation-ink/" + id, {method:"POST",
@@ -34,7 +35,16 @@
         host.postMessage(["save-screenshot",board?"board-"+page:page,...coordinates].join(":"));
       }),
     });
-  host.addEventListener("message", ({data}) => { if (data === "request-exit") dispose.requestExit(); });
+  host.addEventListener("message", ({data}) => {
+    if (data === "request-exit") dispose.requestExit();
+    if (data === "exit-for-shutdown") {
+      dispose.requestExit();
+      const question = document.querySelector("dialog.ink-exit[open]");
+      const stay = () => { if (!closing) host.postMessage("keep-presenting"); };
+      if (question) question.addEventListener("close", stay, {once:true});
+      else stay();
+    }
+  });
   host.postMessage("presenter-ready");
   addEventListener("pagehide", dispose, {once:true});
 })().catch(error => {

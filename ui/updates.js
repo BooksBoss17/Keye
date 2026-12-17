@@ -3,85 +3,154 @@
   const bridge = window.chrome?.webview;
   if (!bridge || !new URLSearchParams(location.search).has("desktop")) return;
   const byId = name => document.getElementById(name);
-  const panel = byId("updatePanel"), check = byId("checkUpdate"), summary = byId("updateSummary");
-  const automatic = byId("automaticUpdate"), accelerate = byId("accelerateUpdate");
-  const dialog = byId("updateDialog"), start = byId("startUpdate"), skip = byId("skipUpdate");
-  const later = byId("laterUpdate"), progress = byId("updateProgress");
-  const send = name => bridge.postMessage("keye-update:" + name);
-  let stage = "", deferred = false;
-  function showWhenFree() {
-    if (!deferred || dialog.open || !["available","ready","failed","downloading"].includes(stage)) return;
-    if (document.visibilityState !== "visible" || busy || batch ||
-        document.querySelector("dialog[open]:not(#librarySettings)") ||
-        (byId("librarySettings").open && !panel.getClientRects().length)) return;
-    deferred = false;
-    dialog.showModal();
-    later.focus();
+  const dock = byId("updateDock"), action = byId("updateAction"), details = byId("updateDetails");
+  const settings = byId("settingsUpdate"), panel = byId("updatePanel"), check = byId("checkUpdate");
+  const automatic = byId("automaticUpdate"), interval = byId("updateInterval");
+  const autoDownload = byId("autoDownload"), accelerator = byId("accelerateUpdate");
+  const closeMode = byId("closeMode");
+  const send = command => bridge.postMessage("keye-update:" + command);
+  let stage = "idle", leaveTimer, focusBack = false;
+
+  function position() {
+    if (details.hidden) return;
+    const box = action.getBoundingClientRect();
+    const left = Math.max(10, Math.min(box.left, innerWidth - details.offsetWidth - 10));
+    const bottom = Math.max(10, innerHeight - box.top + 8);
+    details.style.setProperty("--update-left", left + "px");
+    details.style.setProperty("--update-bottom", Math.min(bottom, Math.max(10, innerHeight - 175)) + "px");
   }
-  function dismiss() {
-    deferred = false;
-    if (stage === "installing") return;
-    if (stage === "downloading") { send("cancel"); return; }
-    if (dialog.open) dialog.close();
-    send("later");
+  function reveal() {
+    clearTimeout(leaveTimer);
+    if (dock.hidden || focusBack || document.querySelector("dialog[open]")) return;
+    details.hidden = false;
+    action.setAttribute("aria-expanded", "true");
+    position();
   }
-  document.addEventListener("visibilitychange", showWhenFree);
-  document.addEventListener("close", () => setTimeout(showWhenFree, 0), true);
-  dialog.addEventListener("cancel", e => { e.preventDefault(); dismiss(); });
-  later.onclick = dismiss;
-  skip.onclick = () => { deferred = false; dialog.close(); send("skip"); };
-  start.onclick = () => {
+  function hide() {
+    clearTimeout(leaveTimer);
+    details.hidden = true;
+    action.setAttribute("aria-expanded", "false");
+  }
+  function leave() {
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => {
+      if (!dock.matches(":hover") && !details.contains(document.activeElement)) hide();
+    }, 220);
+  }
+  action.addEventListener("pointerenter", reveal);
+  // A native confirmation can blur WebView while the pointer stays on the
+  // action. Re-entry won't fire in that case.
+  window.addEventListener("focus", () => { if (action.matches(":hover")) reveal(); });
+  action.addEventListener("pointermove", () => { if (details.hidden) reveal(); });
+  details.addEventListener("pointerenter", reveal);
+  dock.addEventListener("pointerleave", leave);
+  details.addEventListener("pointerleave", leave);
+  dock.addEventListener("focusin", e => {
+    if (e.target !== action || action.matches(":focus-visible")) reveal();
+  });
+  dock.addEventListener("focusout", e => {
+    if (!dock.contains(e.relatedTarget)) hide();
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || details.hidden) return;
+    e.preventDefault();
+    if (details.contains(document.activeElement)) {
+      focusBack = true;
+      action.focus({preventScroll:true});
+      focusBack = false;
+    }
+    hide();
+  });
+  document.addEventListener("pointerdown", e => { if (!dock.contains(e.target)) hide(); });
+  window.addEventListener("blur", hide);
+  window.addEventListener("resize", position);
+  byId("updateDock").closest(".sidebar").addEventListener("scroll", position);
+
+  function perform() {
     if (stage === "ready") {
-      if (busy) { byId("updateMessage").textContent = "当前任务还未结束，请稍后再试。"; return; }
+      if (busy || batch) {
+        showNotice("请先完成当前操作，再安装更新。");
+        return;
+      }
       send("install");
-    } else send("download");
+    } else if (stage === "downloading") send("cancel");
+    else if (["available","paused","failed"].includes(stage)) send("download");
+  }
+  action.onclick = () => {
+    if (stage === "downloading") reveal();
+    else perform();
   };
+  const cards = [details, settings].map(root => {
+    root.append(byId("releaseCard").content.cloneNode(true));
+    const find = selector => root.querySelector(selector);
+    const buttons = {};
+    for (const button of root.querySelectorAll("[data-update]")) {
+      const key = button.dataset.update;
+      buttons[key] = button;
+      button.onclick = key === "primary" ? perform : () => send(key);
+    }
+    return {heading: find(".release-heading"), size: find(".release-size"), notes: find(".release-notes"),
+      message: find(".release-message"), bar: find("progress"), ...buttons};
+  });
+
   automatic.onchange = () => send(automatic.checked ? "enable" : "disable");
-  accelerate.onchange = () => send(accelerate.checked ? "proxy" : "direct");
-  check.onclick = () => {
-    if (["available","ready","failed","downloading"].includes(stage)) {
-      deferred = true; showWhenFree();
-    } else send("check");
-  };
+  interval.onchange = () => send("interval:" + interval.value);
+  autoDownload.onchange = () => send(autoDownload.checked ? "auto-download" : "ask-download");
+  accelerator.onchange = () => send(accelerator.checked ? "proxy" : "direct");
+  closeMode.onchange = () => send("close:" + closeMode.value);
+  check.onclick = () => send("check");
+
   bridge.addEventListener("message", ({data}) => {
+    if (data?.type === "keye-desktop") {
+      closeMode.value = data.closeMode;
+      byId("closeModeRow").hidden = false;
+      return;
+    }
     if (data?.type !== "keye-update") return;
     panel.hidden = false;
     stage = data.stage;
-    const loading = stage === "downloading", ready = stage === "ready", installing = stage === "installing";
+    const loading = stage === "downloading", installing = stage === "installing";
     const locked = installing || loading || stage === "checking";
-    const canView = ["available","downloading","ready","failed"].includes(stage);
-    automatic.checked = data.automatic;
-    accelerate.checked = data.acceleration;
-    automatic.disabled = accelerate.disabled = locked;
-    check.disabled = installing || stage === "checking";
-    check.textContent = canView ? "查看更新" : stage === "checking" ? "检查中…" : "检查更新";
-    summary.textContent = data.notice || "当前版本 " + data.current;
-    if (!canView && !installing) {
-      deferred = false;
-      if (dialog.open) dialog.close();
+    automatic.checked = !!data.automatic;
+    interval.value = String(data.interval || 0);
+    accelerator.checked = !!data.acceleration;
+    autoDownload.checked = !!data.autoDownload;
+    for (const el of [automatic, interval, accelerator, autoDownload, check]) el.disabled = locked;
+    check.textContent = stage === "checking" ? "检查中…" : "检查更新";
+    byId("updateSummary").textContent = data.notice || "当前版本 " + data.current;
+    const hasRelease = !!data.version && ["available","downloading","paused","failed","ready","installing"].includes(stage);
+    dock.hidden = settings.hidden = !hasRelease;
+    if (!hasRelease) {
+      hide();
+      if (data.manual && !byId("librarySettings").open && data.notice) showNotice(data.notice);
       return;
     }
-    byId("updateHeading").textContent = ready ? "更新已就绪" : loading ? "正在下载更新" :
-      installing ? "正在准备安装" : stage === "failed" ? "下载未完成" : "发现新版本";
-    byId("updateVersion").textContent = data.current+" → "+data.version+"  ·  "+(data.bytes/1e6).toFixed(1)+" MB";
-    if (byId("updateNotes").textContent !== data.notes) byId("updateNotes").textContent = data.notes;
-    byId("updateMessage").textContent = stage === "available" ?
-      "下载完成后会校验安装包，确认后再关闭并重启可页。" : data.notice;
-    progress.hidden = !loading;
-    progress.querySelector("progress").value = data.percent;
-    progress.querySelector("span").textContent = (data.source || "") + " " + data.percent + "%";
-    skip.hidden = stage !== "available";
-    later.textContent = loading ? "暂停下载" : ready ? "稍后安装" : "稍后提醒";
-    later.disabled = installing;
-    start.hidden = loading || installing;
-    start.textContent = ready ? "安装并重启" : stage === "failed" ? "继续下载" : "立即更新";
-    if (data.show && !dialog.open) deferred = true;
-    showWhenFree();
+    const percent = Math.min(100, Math.max(0, Number(data.percent) || 0));
+    const labels = {available:"更新可页", downloading:"下载中 " + percent + "%", paused:"继续下载",
+                    failed:"重试下载", ready:"安装并重启", installing:"准备重启…"};
+    const text = labels[stage];
+    action.querySelector("span").textContent = text;
+    action.disabled = installing;
+    action.style.setProperty("--progress", (loading ? percent : 0) + "%");
+    const message = loading ? (data.source || "GitHub") + " · 正在后台下载 " + percent + "%" :
+      stage === "available" ? "下载完成后由你确认安装和重启。" : data.notice;
+    for (const card of cards) {
+      card.heading.textContent = "可页 " + data.version;
+      card.size.textContent = (data.bytes / 1e6).toFixed(1) + " MB";
+      const notes = (data.notes || "").replace(/^可页\s+\d+\.\d+\.\d+[ \t]*\r?\n/, "");
+      if (card.notes.textContent !== notes) card.notes.textContent = notes;
+      card.notes.hidden = !notes;
+      card.message.textContent = message;
+      card.bar.hidden = !loading;
+      card.bar.value = percent;
+      card.skip.hidden = stage !== "available";
+      card.later.hidden = loading || installing;
+      card.later.textContent = stage === "ready" ? "稍后安装" : "稍后提醒";
+      card.primary.textContent = loading ? "暂停下载" : stage === "available" ? "下载更新" : text;
+      card.primary.disabled = installing;
+    }
+    position();
   });
+  // The desktop host owns startup, periodic checks and in-flight downloads.
   send("ready");
-  // Delay the network request until the library has rendered. Editing and
-  // presenting never initiate an update or receive a download dialog.
-  setTimeout(() => send("auto"), 3500);
-  setInterval(() => { if (deferred) showWhenFree(); }, 1500);
-  setInterval(() => { if (!document.hidden && !dialog.open && !busy) send("auto"); }, 3600000);
 })();
