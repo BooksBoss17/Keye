@@ -1,4 +1,4 @@
-"""Claude Code Monitor source. One notification per queued head, no message content.
+"""Claude Code Monitor source. Only queued heads are signalled, without message content.
 
 The watch is launched by the paired chat with its own tool permissions. It
 has no MCP credential. Only session_receive can claim work. Run with -I so
@@ -17,6 +17,8 @@ STALE = 10
 BEAT = 2
 CHECK = .6
 NOTICE_GRACE = 60
+# One recovery signal if the client did not claim the same queued head.
+RECHECK = 60
 RENEW = 28 * 60
 
 
@@ -89,6 +91,7 @@ def watch(db, link, key):
     label = link[:6].upper()
     started = beat = time.monotonic()
     previous = None
+    retry_at = None
     try:
         while True:
             now = time.monotonic()
@@ -107,7 +110,14 @@ def watch(db, link, key):
                     if not changed.rowcount:
                         return
                 beat = now
-                if current and current != previous:
+                # Re-evaluate the current head under the same lock as lease renewal
+                # above. A claimed/replaced item never inherits a pending reminder.
+                if current != previous:
+                    retry_at = now + RECHECK if current else None
+                    if current:
+                        print("KEYE_MESSAGE #" + label, flush=True)
+                elif current and retry_at is not None and now >= retry_at and now-started < RENEW-BEAT:
+                    retry_at = None
                     print("KEYE_MESSAGE #" + label, flush=True)
                 previous = current
                 if now - started >= RENEW:

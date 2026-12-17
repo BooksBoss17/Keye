@@ -356,6 +356,21 @@ def tools_event(key, *, publish=False):
         system.CloseHandle(event)
     return bool(event)
 
+def mark_workbuddy_loaded(key):
+    """Record one genuine tools/list for this registration, even after idle exit."""
+    _,_,receipt=profile("workbuddy")
+    try:
+        raw=receipt.read_bytes()
+        owner=json.loads(raw)
+        if (key and owner.get("key")==key and owner.get("awaitTools") is True
+                and owner.get("command")==SPEC["command"]):
+            del owner["awaitTools"]
+            atomic(receipt,json.dumps(owner).encode(),raw)
+    except (OSError,ValueError,AttributeError):
+        # A replaced/removed receipt must never be recreated by an old worker.
+        return
+
+
 def inspect_host(host):
     path,_,receipt=profile(host)
     text=path.read_text("utf-8-sig") if path.exists() else ""
@@ -365,6 +380,10 @@ def inspect_host(host):
     result=dict(state=state,delivery=own_plugin,managed=bool(old or own_plugin))
     if state=="managed" and host in ("workbuddy","claude"):
         result["toolsLoaded"]=tools_event(owner.get("key"))
+        if host=="workbuddy" and owner.get("key"):
+            import hashlib
+            result["registrationId"]=hashlib.sha256(owner["key"].encode("utf8")).hexdigest()
+            result["awaitTools"]=owner.get("awaitTools") is True and not result["toolsLoaded"]
     return result
 
 
@@ -459,6 +478,9 @@ def configure(host, remove, refresh=False, *, track=False, upgrade=False, delive
     if record:
         item={"path":str(path),"command":SPEC["command"]}
         if key:item["key"]=key
+        # Existing registrations stay usable when WorkBuddy unloads an idle tool.
+        if host=="workbuddy" and key and (state!="managed" or ownership.get("awaitTools")):
+            item["awaitTools"]=True
         if host=="codex" and desired.get("tool_timeout_sec")==660:
             item["receiveTimeout"]=660
         if added_separator:item["addedSeparator"]=True

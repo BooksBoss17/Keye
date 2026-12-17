@@ -58,7 +58,7 @@ async function api(route,body){
        qa.clips++;qa.native=(qa.native||0)+1;qa.clip=v.split(":").slice(3).join(":");
        return send("copied");
      }
-     if(op==="inspect-host")return send(JSON.stringify({state:qa.conflict?"conflict":qa.registered[host]?"managed":"absent",toolsLoaded:qa.loaded}));
+     if(op==="inspect-host")return send(JSON.stringify({state:qa.conflict?"conflict":qa.registered[host]?"managed":"absent",toolsLoaded:qa.loaded,awaitTools:qa.needsTrust,registrationId:qa.registrationId}));
      qa.ops.push(op+":"+host);
      if(op==="configure-host"){
        qa.registered[host]=true;
@@ -77,13 +77,14 @@ async function api(route,body){
    const choose=async key=>{await select(key);if(await toggle.count())assert.equal(await toggle.isChecked(),false)};
    const go=()=>action("复制连接提示词").click();
    const count=()=>p.evaluate(()=>qa.ops.filter(x=>x.startsWith("prepare")).length);
-   await choose("workbuddy");await go();await sheet.getByText(/已退出引导/).waitFor();
+   await p.evaluate(()=>{qa.reload=true});
+   await choose("codex");await go();await sheet.getByText(/已退出引导/).waitFor();
    assert.equal(await count(),1);assert.equal(report.pairings.length,0);
    await p.evaluate(()=>{qa.pause=true});await go();await p.waitForFunction(()=>qa.resume);
    await close();await p.evaluate(()=>{qa.resume();qa.pause=false;qa.ready=true});
    await open();assert.equal(await p.evaluate(()=>qa.clips),0);assert.equal(report.pairings.length,0);
    report.checks.push("cancel, retry and late return issue no code");
-   for(const [key,steps,reload] of [["workbuddy",3],["workbuddy",3],["claude",3],["claude",3],["codex",3],["codex",4,true],["dsh",4]]){
+   for(const [key,steps,reload] of [["workbuddy",2],["workbuddy",2,true],["claude",2],["claude",2],["codex",3],["codex",4,true],["dsh",4]]){
      await choose(key);
      await p.evaluate(({key,reload})=>{qa.reload=!!reload;qa.unfocused=key==="claude"||key==="workbuddy"},{key,reload});
      if(key==="claude"){
@@ -153,10 +154,42 @@ async function api(route,body){
    await action("取消配对").click();await action("复制连接提示词").waitFor();
    assert.equal(await p.evaluate(()=>qa.ops.includes("prepare-host:claude")),false);
    report.checks.push("Claude: fresh, previous setup flag, loaded and unloaded all copy directly");
-   await p.evaluate(()=>{qa.loaded=false});await choose("workbuddy");await go();
-   await action("取消配对").waitFor();assert.equal(await count(),5,"unloaded WorkBuddy still requires guidance");
+   await p.evaluate(()=>{qa.loaded=false;localStorage.setItem("keye.guide.pending.workbuddy","1")});
+   await choose("workbuddy");await go();
+   await action("取消配对").waitFor();assert.equal(await count(),4,"unloaded WorkBuddy must use the selected chat to check its tools");
+   assert.equal(await p.evaluate(()=>qa.ops.includes("prepare-host:workbuddy")),false);
+   assert.equal(await p.evaluate(()=>localStorage.getItem("keye.guide.pending.workbuddy")),null);
+   assert(await p.evaluate(()=>qa.clip.includes("host=WorkBuddy") && qa.clip.includes("不重复调用") && !qa.clip.includes("agents.py")));
    await action("取消配对").click();await choose("claude");
-   report.checks.push("unloaded WorkBuddy still checks connector trust");
+   report.checks.push("WorkBuddy fresh, cached, reload and unloaded all copy directly, retaining client approvals");
+   await choose("workbuddy");
+   const beforeTrust=report.pairings.length,clipsBeforeTrust=await p.evaluate(()=>qa.clips),preflight=await count();
+   await p.evaluate(()=>{qa.needsTrust=true;qa.registrationId="fresh";qa.pause=true;qa.resume=null});
+   await go();await p.waitForFunction(()=>qa.resume);
+   assert.equal(report.pairings.length,beforeTrust,"no ticket during trust check");
+   assert.equal(await p.evaluate(()=>qa.clips),clipsBeforeTrust);
+   await p.evaluate(()=>{qa.registrationId="different";qa.resume()});
+   await sheet.getByText(/登记已变化/).waitFor();
+   assert.equal(report.pairings.length,beforeTrust);
+   await p.evaluate(()=>{qa.ready=false;qa.pause=false;qa.resume=null});
+   await go();await sheet.getByText(/已退出引导/).waitFor();
+   assert.equal(report.pairings.length,beforeTrust);
+   await p.evaluate(()=>{qa.ready=true;qa.pause=true;qa.resume=null});
+   await go();await p.waitForFunction(()=>qa.resume);
+   await p.evaluate(()=>{qa.needsTrust=false;qa.loaded=true;qa.pause=false;qa.resume()});
+   await action("取消配对").waitFor();
+   assert.equal(await count(),preflight+3);
+   assert.equal(report.pairings.length,beforeTrust+1);
+   assert.equal(await p.evaluate(()=>qa.clips),clipsBeforeTrust+1);
+   assert.match(await p.evaluate(()=>qa.clip),/host=WorkBuddy/);
+   await action("取消配对").click();
+   await p.evaluate(()=>{qa.loaded=false});
+   await go();await action("取消配对").waitFor();
+   assert.equal(await count(),preflight+3,"idle previously loaded command stays direct");
+   assert.equal(report.pairings.length,beforeTrust+2);
+   assert.equal(await p.evaluate(()=>qa.clips),clipsBeforeTrust+2);
+   await action("取消配对").click();
+   report.checks.push("new registration: no premature ticket, reject switched identity, cancel, automatic copy, idle reuse");
    await p.evaluate(()=>qa.conflict=true);
    const total=report.pairings.length;
    await go();await sheet.getByText(/同名服务/).waitFor();

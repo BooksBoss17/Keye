@@ -21,6 +21,43 @@ internal sealed class ConnectionGuide : Form
     readonly string host, mode;
     bool confirmed, trustPending;
     bool sawTrust, checkedConfig, needsRefresh;
+    int trustedSamples;
+    string registration="";
+    bool WorkBuddyCheck {get{return host=="workbuddy" && mode!="manual";}}
+    static string RegistrationKey(){
+        try{
+            string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ClasspageStudio","setup-workbuddy.json");
+            using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+            using(var reader=new StreamReader(stream)){
+                var entry=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(reader.ReadToEnd());
+                object value;
+                if(entry!=null && entry.TryGetValue("key",out value) && value is string &&
+                   System.Text.RegularExpressions.Regex.IsMatch((string)value,"^[0-9a-f]{32}$"))return (string)value;
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}catch(ArgumentException){}catch(InvalidOperationException){}
+        return "";
+    }
+    static bool ToolsLoaded(string key){
+        if(String.IsNullOrEmpty(key))return false;
+        using(var sha=System.Security.Cryptography.SHA256.Create()){
+            string hash=BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.ASCII.GetBytes(key))).Replace("-","").ToLowerInvariant();
+            System.Threading.EventWaitHandle evt;
+            try{
+                if(System.Threading.EventWaitHandle.TryOpenExisting(@"Local\KeyeTools-"+hash,out evt)){
+                    using(evt)return evt.WaitOne(0);
+                }
+            }catch(UnauthorizedAccessException){}catch(System.Threading.WaitHandleCannotBeOpenedException){}
+        }
+        return false;
+    }
+    void Loaded(){
+        if(IsDisposed || confirmed || registering || !WorkBuddyCheck || service.Length==0)return;
+        if(registration.Length>0 && registration!=RegistrationKey()){Close();return;}
+        confirmed=true;
+        outline.Hide();
+        Close();
+    }
     DateTime? editorStamp;
     static DateTime? WorkBuddyStamp(){
         try{
@@ -81,7 +118,11 @@ internal sealed class ConnectionGuide : Form
     }
     ConnectionGuide(string host,string mode){
         this.host=host;this.mode=mode;
-        if(host=="workbuddy" && mode!="manual")editorStamp=WorkBuddyStamp();
+        if(WorkBuddyCheck){
+            editorStamp=WorkBuddyStamp();
+            registration=RegistrationKey();
+            needsRefresh=true;
+        }
         var all=new JavaScriptSerializer().Deserialize<Dictionary<string,Host>>(
             File.ReadAllText(Path.Combine(root,"app","ui","agent-guide.json"),System.Text.Encoding.UTF8));
         guide=all[host];
@@ -119,6 +160,7 @@ internal sealed class ConnectionGuide : Form
             MoveStep(-1);
         };
         next.Click+=delegate{
+            if(WorkBuddyCheck && (trustPending || needsRefresh || registering))return;
             if(index+1<guide.steps.Length){MoveStep(1);return;}
             if(registering || service.Length==0 || (host=="workbuddy" && (trustPending || needsRefresh)))return;
             confirmed=true;Close();
@@ -140,6 +182,10 @@ internal sealed class ConnectionGuide : Form
             Location=new Point(Math.Max(area.Left,area.Right-Width-18),Math.Max(area.Top,area.Bottom-Height-18));
             MoveStep(0);timer.Start();
             await Prepare(true);
+            if(!IsDisposed && WorkBuddyCheck && service.Length>0){
+                if(ToolsLoaded(registration)){Loaded();return;}
+                if(mode=="prepare" && !connectorsOpened)OpenConnectors();
+            }
         };
         timer.Tick+=async delegate {await Highlight();};
         FormClosed+=delegate{timer.Dispose();outline.Dispose();};
@@ -213,8 +259,10 @@ internal sealed class ConnectionGuide : Form
                 }else{
                     heading.Text="在 WorkBuddy 核对工具";
                     body.Text="点「自定义连接器」，找到 "+service+"。若出现「信任」，请先核对命令指向可页安装目录。";
-                    instruction.Text="若引导没有自动前进，请在看到工具已启用后点「已确认启用」。";
-                    next.Text="已确认启用";
+                    instruction.Text=WorkBuddyCheck ?
+                        (mode=="prepare"?"确认新服务后自动复制。回到目标聊天粘贴并发送一次。":"核对完成后回到原任务继续，无需重新发码。") :
+                        "若引导没有自动前进，请在看到工具已启用后点「已确认启用」。";
+                    next.Text=WorkBuddyCheck?"正在检测":"已确认启用";
                 }
             }else if(mode=="prepare"){
                 heading.Text="最后一步，复制提示词";
@@ -274,7 +322,8 @@ internal sealed class ConnectionGuide : Form
     struct WindowRect {public int left,top,right,bottom;}
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window,out WindowRect bounds);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out int pid);
-    static Rectangle Target(IntPtr window,string name,string serviceName,out bool manager,out bool listed,out bool editor,out bool pending,out string hint,bool saved,bool refreshFirst=false){
+    static Rectangle Target(IntPtr window,string name,string serviceName,out bool manager,out bool listed,out bool editor,out bool pending,out string hint,bool saved,out bool readyRow,bool refreshFirst=false){
+        readyRow=false;
         editor=false;pending=false;hint="";
         manager=false;listed=false;
         try{
@@ -337,6 +386,7 @@ internal sealed class ConnectionGuide : Form
                 if(!visible.ContainsKey(label))visible[label]=new List<Rectangle>();
                 visible[label].Add(box);
             }
+            readyRow=EnabledRow(order,serviceName);
             return ResolveMarker(name,serviceName,visible,braces,editors,trust,saveEnabled,refreshFirst,saved,
                 out manager,out listed,out editor,out pending,out hint);
         }catch(COMException){return Rectangle.Empty;}
@@ -387,7 +437,7 @@ internal sealed class ConnectionGuide : Form
         if(editor){
             bool done=visible.ContainsKey("配置保存成功") || (saved && !saveEnabled);
             if(!done && !saveEnabled){
-                hint="点最后一个 } 后，按 Enter ↵ 换行";
+                hint="在末尾加一个空格，保留所有原配置";
                 var back=visible["返回 MCP 列表"][0];
                 if(visible.ContainsKey("保存")){
                     var save=visible["保存"][0];
@@ -480,7 +530,18 @@ internal sealed class ConnectionGuide : Form
         if(i>=0 && order[i]=="工具")i--;
         return i>=0 && order[i]==serviceName;
     }
-    void UpdateWorkBuddy(bool listed,bool editor,bool pending,bool verify,string hint){
+    internal static bool EnabledRow(List<string> order,string serviceName){
+        if(String.IsNullOrEmpty(serviceName))return false;
+        int i=order.IndexOf(serviceName);
+        if(i<0 || order.LastIndexOf(serviceName)!=i || i+1>=order.Count)return false;
+        // Match a positive count on this exact row, never a neighbouring server.
+        return System.Text.RegularExpressions.Regex.IsMatch(order[i+1],
+            @"^\s*[1-9][0-9]*\s*/\s*[1-9][0-9]*\s*个工具已启用\s*$");
+    }
+    internal static bool ReadyForPair(bool listed,bool pending,bool enabled,bool sawTrust,bool newProcess){
+        return listed && !pending && enabled && (sawTrust || newProcess);
+    }
+    void UpdateWorkBuddy(bool listed,bool editor,bool pending,bool verify,string hint,bool readyRow,bool newProcess){
         if(OpeningConnectors)return;
         if(editor && !editorStamp.HasValue)editorStamp=WorkBuddyStamp();
         if(editorStamp.HasValue){
@@ -489,7 +550,19 @@ internal sealed class ConnectionGuide : Form
         }
         if(pending)sawTrust=true;
         trustPending=pending;
-        needsRefresh=verify && !pending && !checkedConfig;
+        if(WorkBuddyCheck){
+            needsRefresh=true;
+            // A file timestamp and an old 14/14 row do not establish readiness.
+            // Only the host can grant trust. Do not click any of its controls.
+            bool ready=ReadyForPair(listed,pending,readyRow,sawTrust,newProcess);
+            trustedSamples=ready ? trustedSamples+1 : 0;
+            if(ready){
+                outline.Hide();
+                if(trustedSamples>=2)Loaded();
+                else status.Text="正在核对当前服务…";
+                return;
+            }
+        }
         if(listed && !pending && !needsRefresh){
             // The next action is inside the guide. Remove the previous spotlight
             // even if the trust prompt disappeared without changing pages.
@@ -507,16 +580,32 @@ internal sealed class ConnectionGuide : Form
             status.Text="等待你在 WorkBuddy 中确认。";
             return;
         }
-        heading.Text=editor?"重新保存已有配置":"刷新 WorkBuddy 列表";
-        body.Text=editor?"确认配置中已有 "+service+"。点最末行的 } 后面，按一次 Enter 换行。点亮起的「保存」，再点「返回 MCP 列表」。没有此项时请取消并重新登记。"
-            :needsRefresh?"刚登记的服务可能还没加载。即使显示 14/14，也请点「添加 MCP」查看原配置，确认包含 classpage 后在最后一个 } 后按 Enter 换行，保存再返回列表。"
-            :"还没看到 "+service+"？点右上角「添加 MCP」检查已有配置，无需再添加一份。也可以先保存工作，完全退出再重开 WorkBuddy。";
-        instruction.Text="刷新后回到服务列表，查看工具是否已启用。";
-        status.Text=editor?(hint.Length>0?hint:"保存后点左上角「返回 MCP 列表」。"):
-            needsRefresh?"请刷新本次登记，旧工具数可能仍在显示。":"已登记，等待 WorkBuddy 载入服务。";
+        if(editor){
+            bool back=hint=="返回 MCP 列表";
+            heading.Text=back?"回到列表核对信任":"让 WorkBuddy 重新读取配置";
+            body.Text=back?"点击「返回 MCP 列表」，找到 classpage。若出现「信任」，请先核对再确认。":
+                "先核对已有 classpage。没有其他待保存修改时，点配置区，按 Ctrl+End 到末尾，按一次空格，再点「保存」。不用添加新服务。";
+            instruction.Text=back?"服务就绪后引导会自动关闭。":"如有未保存的内容，先处理自己的修改。";
+            status.Text=hint;
+            return;
+        }
+        if(sawTrust && listed){
+            heading.Text="正在等 WorkBuddy 启用工具";
+            body.Text="请保持列表打开，等 classpage 的工具启用。也可以切回目标任务，等待客户端加载。";
+            instruction.Text="若加载失败，先保存工作，再从托盘退出并重新打开 WorkBuddy。";
+            status.Text="正在检测本次登记…";
+            return;
+        }
+        heading.Text=listed?"确认本次登记是否生效":"在 WorkBuddy 加载可页";
+        body.Text=listed?"这里可能仍显示旧的工具数。先切回目标任务。如果还没加载，点「添加 MCP」刷新已有配置，或保存工作后从托盘退出并重开 WorkBuddy。":
+            "还没看到 classpage？点「添加 MCP」检查已有配置。不要重复添加。也可以保存工作后从托盘退出并重开 WorkBuddy。";
+        instruction.Text=mode=="prepare"?"工具就绪后自动复制，再到目标任务发送一次。":"若出现「信任」，请核对并确认后回到原聊天。";
+        status.Text="需要本人授权时，请只核对 classpage。";
     }
     async Task Highlight(){
+        if(WorkBuddyCheck && service.Length>0 && !registering && ToolsLoaded(registration)){Loaded();return;}
         string target=guide.steps[index].target;IntPtr window=GetForegroundWindow();int pid;
+        bool newProcess=false;
         GetWindowThreadProcessId(window,out pid);
         // The first manual Claude page explains where to paste. Only highlight
         // connector controls during an explicit retry from the receiving chat.
@@ -525,22 +614,27 @@ internal sealed class ConnectionGuide : Form
         try{using(var process=Process.GetProcessById(pid)){
             string wanted=host=="workbuddy"?"WorkBuddy-app":host=="claude"?"claude":host=="codex"?"Codex":"DeepSeek Harness";
             if(!String.Equals(process.ProcessName,wanted,StringComparison.OrdinalIgnoreCase)){outline.Hide();return;}
+            if(WorkBuddyCheck && editorStamp.HasValue)try{
+                newProcess=process.StartTime.ToUniversalTime()>editorStamp.Value;
+            }catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
         }}catch(ArgumentException){outline.Hide();return;}
         if(querying)return;querying=true;
         try{
             bool manager=false,listed=false,editor=false,pending=false;
-            bool verify=host=="workbuddy" && mode!="manual" && !sawTrust && !checkedConfig;
+            bool verify=WorkBuddyCheck && !sawTrust && !newProcess;
+            bool readyRow=false;
             string hint="";
             bool saved=checkedConfig;
-            var bounds=await Task.Run(()=>Target(window,target,service,out manager,out listed,out editor,out pending,out hint,saved,verify));
+            var bounds=await Task.Run(()=>Target(window,target,service,out manager,out listed,out editor,out pending,out hint,saved,out readyRow,verify));
             if(IsDisposed)return;
             if(OpeningConnectors || GetForegroundWindow()!=window || guide.steps[index].target!=target){outline.Hide();return;}
             if(host=="claude" && index==0 && service.Length>0){
                 status.Text=hint.Length>0?hint:"请核对原聊天中的可页工具。";
             }
             if(host=="workbuddy" && !registering && service.Length>0){
-                if(manager)UpdateWorkBuddy(listed,editor,pending,verify,hint);
+                if(manager)UpdateWorkBuddy(listed,editor,pending,verify,hint,readyRow,newProcess);
                 else if(showingManagerHelp && !trustPending && !needsRefresh)MoveStep(0);
+                if(IsDisposed)return;
                 if(index>0){outline.Hide();return;}
             }
             if(bounds.IsEmpty){outline.Hide();return;}

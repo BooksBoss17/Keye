@@ -139,3 +139,40 @@ class WatchTest(unittest.TestCase):
         self.assertIn("timeout=45",sl.reply(self.db,self.token,first,"answer")["next"])
         self.assertEqual(sl.receive(self.db,self.token,1)["status"],"timeout")
         self.assertEqual(self.status()["mode"],"manual")
+
+    def test_monitor_startup_can_claim_queued_message_before_first_event(self):
+        self.assertEqual(self.status()["reason"],"awaiting_monitor")
+        first=self.send("queued while waiting for authorization")
+        with self.db.db() as db:
+            self.assertTrue(watcher.attach(db,self.link,self.key,"authorised"))
+            self.assertEqual(watcher.head(db,self.link),first)
+        self.assertEqual(self.status()["mode"],"monitor")
+        self.assertEqual(sl.receive(self.db,self.token,0)["feedbackId"],first)
+        sl.ack(self.db,self.token,first)
+        sl.reply(self.db,self.token,first,"ok")
+        with self.db.db()as db:
+            self.assertIsNone(watcher.head(db,self.link))
+
+    def test_one_extra_signal_for_dropped_notification_never_for_claimed_head(self):
+        events=[]
+        task=self.send("late")
+        def listen():
+            with self.db.db() as db:
+                watcher.watch(db,self.link,self.key)
+        with patch.object(watcher,"CHECK",.01),patch.object(watcher,"BEAT",.02),\
+             patch.object(watcher,"RECHECK",.11),patch.object(watcher,"print",lambda s,**kw:events.append(s),create=True),\
+             concurrent.futures.ThreadPoolExecutor(max_workers=1)as pool:
+            work=pool.submit(listen)
+            try:
+                for _ in range(200):
+                    if len(events)>=2:break
+                    time.sleep(.01)
+                time.sleep(.25)
+                self.assertEqual(events,["KEYE_MESSAGE #"+self.link[:6].upper()]*2)
+                self.assertEqual(sl.receive(self.db,self.token,0)["feedbackId"],task)
+                sl.ack(self.db,self.token,task)
+                time.sleep(.2)
+                self.assertEqual(len(events),2)
+            finally:
+                sl.disconnect(self.db,self.deck,self.room,self.link)
+            work.result(timeout=3)

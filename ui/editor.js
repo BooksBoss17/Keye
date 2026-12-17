@@ -2071,7 +2071,7 @@ function renderChat() {
       row.querySelector(".reader-heading").after(steps);
       if(stats)row.append(nodes("small",(stats.attachments?"已读取 "+stats.attachments+" 个附件 · ":"")+stats.rounds+" 轮调用"+(stats.batches>1?" · "+stats.batches+" 批修改":"")+(stats.recoveries?" · 已恢复 "+stats.recoveries+" 次":"")+(stats.previews?" · "+stats.previews+" 次预览":"")+
         (stats.summaries?" · 已压缩 "+stats.summaries+" 次":"")+(stats.recoveredDraft?" · 已续作":"")+(stats.tokens?" · "+stats.tokens+" tokens":""),"native-receipt"));
-      if (f.state==="queued" && SessionDock.needsPrompt(f.link)) {
+      if (f.state==="queued" && (SessionDock.needsPrompt(f.link) || SessionDock.recovering(f.link,f.id))) {
         SessionDock.addReceiptAction(row);
       } else if(f.state==="queued" && ["busy","sent","uncertain","unavailable","dispatching"].includes(f.wake)) {
         row.append(nodes("small",({busy:"聊天忙碌，稍后提醒",sent:"已发出提醒，等待原聊天领取",

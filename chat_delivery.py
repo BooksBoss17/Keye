@@ -21,6 +21,16 @@ CREATE TABLE IF NOT EXISTS chat_notices(
  task TEXT PRIMARY KEY REFERENCES session_messages(id) ON DELETE CASCADE,
  failures INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL, updated REAL NOT NULL
 );
+-- Preserve recent handoffs independently from the replaceable scheduling row.
+-- No message text, credentials, titles, window handles or third-party error strings.
+CREATE TABLE IF NOT EXISTS chat_notice_attempts(
+ seq INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES session_messages(id) ON DELETE CASCADE,
+ started REAL NOT NULL, finished REAL, stage TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notice_attempt_task ON chat_notice_attempts(task,seq);
+CREATE TRIGGER IF NOT EXISTS drop_notice_attempts AFTER DELETE ON session_messages BEGIN
+ DELETE FROM chat_notice_attempts WHERE task=OLD.id;
+END;
 CREATE TRIGGER IF NOT EXISTS drop_chat_notice AFTER DELETE ON session_messages BEGIN
  DELETE FROM chat_notices WHERE task=OLD.id;
 END;
@@ -40,7 +50,10 @@ MAX_WAIT = STANDARD
 STALE = 8
 HANDOFF = 12
 NOTICE_LIMIT = 4
+# Only proven pre-input failures of a WorkBuddy window enter low-frequency recovery.
+RECOVERY_MIN = 6
 NOTICE_GRACE = 30
+RECEIPT_CHECK = 60
 BUSY = "本会话已有接收请求，请等待它完成，不要重复取件。"
 DISPLAY = (
     "请在原聊天的用户可见回复中简述本次提问，完整展示本条答复，保留段落、列表、公式及必要说明。"
@@ -170,7 +183,10 @@ def notice(db, binding):
         return {}
     wake=item["wake"]
     elapsed=time.time()-(item["updated"] or item["started"] or item["enqueued"] or 0)
-    if wake=="uncertain":
+    if (wake=="sent" and binding["host"]=="WorkBuddy" and
+        (item["stage"]=="checking_receipt" or (item["stage"]=="sent" and elapsed>=NOTICE_GRACE))):
+        reason="checking_receipt"
+    elif wake=="uncertain":
         reason="uncertain"
     elif (item["failures"] or 0)>=NOTICE_LIMIT and wake=="unavailable":
         reason="unavailable"
@@ -181,6 +197,8 @@ def notice(db, binding):
     else:
         reason=wake
     value={"reason":reason,"task":item["id"]}
+    if reason=="unavailable" and binding["host"]=="WorkBuddy" and binding["wake_endpoint"]=="workbuddy:window":
+        value["autoRetry"]=True
     if item["stage"]:
         value["stage"]=item["stage"]
     return value
@@ -209,6 +227,9 @@ def describe(db, binding):
     if live(row):
         return {"mode":"listening","until":row["deadline"],"seconds":row["max_wait"]}
     if row["policy"]=="once":
+        if binding["host"]=="Claude Code" and not row["reason"]:
+            # Authorization or Monitor startup can outlive the first 45s.
+            return {"mode":"manual","reason":"awaiting_monitor"}
         return {"mode":"manual"}
     if row["policy"]=="auto":
         reason=row["reason"]
@@ -263,19 +284,26 @@ def wait_instructions(seconds):
 MONITOR = (
     "仅在本聊天保管 credential。请用本聊天的 Monitor 工具启动返回的 monitor 参数（可用 ToolSearch 查找）。"
     "原样使用 command、timeout_ms、description，不添加凭据或留言。按客户端正常授权，不用前台命令、后台 Bash 或轮询替代。"
-    "开始后告知用户，结束本轮并保留 Monitor。此后本任务输出 KEYE_MESSAGE 及对应编号时，"
+    "启动成功后告知用户，结束本轮并保留 Monitor。已排队的留言也由此接收。此后本任务输出 KEYE_MESSAGE 及对应编号时，"
     "按最初配对约定用该编号的 credential 调用 studio_session_receive（timeout=0）。"
-    "只有收到 message 才确认并回复，其他状态结束。仅收到该任务的 KEYE_RENEW 时用同一参数续开一次。"
+    "只有收到 message 才确认并回复，同一 feedbackId 不重复处理。其他状态结束。仅收到该任务的 KEYE_RENEW 时用同一参数续开一次。"
     "工具不可用、被拒绝、断开或用户叫停时不重启，也不更改权限。"
 )
 
 
-def pair_result(auto,notify,*,claude=False,monitor=None,bridge=""):
+def window_marker(link_id):
+    # Public, binding-specific receipt. Do not reuse the secret code or the short UI label.
+    return link_id[:6].upper()+"-"+link_id[6:16].upper()
+
+
+def pair_result(auto,notify,*,claude=False,monitor=None,bridge="",link_id=""):
     if bridge:
         first=("先在原聊天显示配对编号，告诉用户可以直接在可页留言。"
                "在本轮立即用本次 credential 调用 studio_session_receive（timeout=45）等候首条留言，"
                "无需用户再发领取提示。只处理 status=message，先确认再回复。"
                "超时、取消、打断或出错即结束，勿轮询或重新配对。")
+        if bridge=="WorkBuddy" and link_id:
+            first=("在原聊天单独一行显示「可页已配对 #"+window_marker(link_id)+"」，"+first.removeprefix("先在原聊天显示配对编号，"))
         if bridge=="DSH":
             first=("仅在本聊天保管 credential。先用该凭据调用 keye_enable_delivery。成功后报告配对编号并结束本轮，"
                    "由插件通知取件，不并行等候。仅当本聊天没有该插件时才按下列方式操作。"+first)
@@ -304,6 +332,8 @@ def reply_hint(db,binding,queued):
     if row and row["policy"]=="bridge" and binding["wake_endpoint"] in ("","workbuddy:window"):
         # Never let the window compete with a receive being opened after a reply.
         following=wait_instructions(STANDARD)
+        if binding["host"]=="WorkBuddy":
+            following=("若聊天里还没有完整配对编号，单独显示「可页已配对 #"+window_marker(binding["id"])+"」。"+following)
         db.execute("""UPDATE chat_delivery SET reason='resuming',deadline=?
                       WHERE link=? AND waiter=''""",(time.time()+HANDOFF,binding["id"]))
     elif not binding["wake_endpoint"]:
@@ -333,6 +363,7 @@ class Wait:
         self.key=None
         self.link=None
         self.next_beat=0
+        self.window=False
 
     def open(self,db,binding):
         if not self.timeout:
@@ -341,6 +372,7 @@ class Wait:
         if not row and binding["host"]=="WorkBuddy" and binding["wake_endpoint"]=="workbuddy:window":
             begin_handoff(db,binding["id"])
             row=get(db,binding["id"])
+        self.window=binding["host"]=="WorkBuddy" and binding["wake_endpoint"]=="workbuddy:window"
         if row and row["policy"]=="paused":
             return False
         if not row or row["policy"]!="auto":

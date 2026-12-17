@@ -44,7 +44,13 @@ if sys.argv[1:2]==["--managed"]:
         sys.path.insert(0,str(app))
         import agents
         import mcp_stdio
-        mcp_stdio.on_tools_list=lambda: agents.tools_event(key,publish=True)
+        def listed():
+            if not active():
+                return
+            if host=="workbuddy":
+                agents.mark_workbuddy_loaded(key)
+            agents.tools_event(key,publish=True)
+        mcp_stdio.on_tools_list=listed
     if host=="codex":
         try:
             owner=json.loads(receipt.read_bytes())

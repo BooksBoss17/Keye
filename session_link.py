@@ -168,7 +168,7 @@ def pair(store, code, host, label="", thread=""):
     claude=host=="Claude Code"
     monitor=claude_watch.offer(store,row["id"],token) if claude else None
     return {"link": row["id"], "deck": row["deck"], "credential": token,
-            **chat_delivery.pair_result(auto,notified,claude=claude,monitor=monitor,bridge=bridge)}
+            **chat_delivery.pair_result(auto,notified,claude=claude,monitor=monitor,bridge=bridge,link_id=row["id"])}
 
 
 def disconnect(store, deck, room, link, pending_only=False):
@@ -388,6 +388,9 @@ def receive(store, credential, timeout=20, stop=None):
                         result["monitorHelp"]=chat_delivery.MONITOR
         if wait.key and result.get("status") in ("timeout","cancelled"):
             result["next"]=chat_delivery.TIMEOUT_NOTE
+            if wait.window and result["status"]=="timeout":
+                result["next"]=("本次等候结束。保留已有答复，结束本轮，不轮询、不重复配对。"
+                                "可页有新留言时会通知原聊天，收到提醒后再使用原凭据取件。")
         return result
     finally:
         if wait.key:

@@ -200,6 +200,30 @@ class ManagedRegistrationTests(unittest.TestCase):
             setup.configure(host,remove,upgrade=upgrade,track=track,delivery=not upgrade,extended=extended)
             return setup.inspect_host(host)
 
+    def test_workbuddy_reinstall_requires_only_new_registration_to_load(self):
+        _,_,receipt=setup.profile("workbuddy")
+        def seen(key):
+            with patch.object(setup,"SPEC",setup.launch_spec("workbuddy",str(self.new/"runtime/python.exe"))):
+                setup.mark_workbuddy_loaded(key)
+        first=self.registration(self.new,"workbuddy")
+        self.assertTrue(first["awaitTools"])
+        key=json.loads(receipt.read_bytes())["key"]
+        self.assertNotIn(key,json.dumps(first))
+        self.assertTrue(self.registration(self.new,"workbuddy")["awaitTools"])
+        seen(key)
+        self.assertFalse(self.registration(self.new,"workbuddy")["awaitTools"])
+        self.registration(self.new,"workbuddy",remove=True)
+        seen(key)
+        self.assertFalse(receipt.exists())
+        second=self.registration(self.new,"workbuddy")
+        self.assertTrue(second["awaitTools"])
+        self.assertNotEqual(first["registrationId"],second["registrationId"])
+        seen(key)
+        self.assertTrue(self.registration(self.new,"workbuddy")["awaitTools"])
+        seen(json.loads(receipt.read_bytes())["key"])
+        self.assertFalse(self.registration(self.new,"workbuddy")["awaitTools"])
+        self.assertNotIn("awaitTools",self.registration(self.new,"claude"))
+
     def test_managed_move_and_disconnect(self):
         for host in ("workbuddy","claude","dsh"):
             with self.subTest(host=host):

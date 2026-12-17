@@ -70,6 +70,10 @@ const SessionDock = (() => {
     const status = await post("status",{since});
     if (marker === since) update(status,id);
   }
+  addEventListener("focus",()=>{
+    if(ready && room && deck===docId && ["pairing","bound"].includes(link?.state))
+      refresh().catch(()=>{ /* the normal poll will retry */ });
+  });
   let joining,opening;
   function enter(id) {
     joining=joinRoom(id);
@@ -132,11 +136,17 @@ const SessionDock = (() => {
       if(last?.state==="queued"){
         const reason=status.reason || last.wake;
         if(reason==="unavailable"){
+          if(status.autoRetry){
+            const tip=recoveryHint(status.stage);
+            return make("重试中","idle",tip+" 留言已保存，可页会自动重试，无需重新发送。","正在自动重试");
+          }
           const why=status.stage==="locked" ? "投递程序被占用。" :
             status.stage==="launch_failed" ? "未能启动投递程序。" :
             host==="WorkBuddy" ? "请打开配对时的 WorkBuddy 聊天，保持输入框空闲。" : "请打开原聊天。";
           return make("需领取","attention",why+"留言已保留。可点「重试提醒」，无需重发留言。","提醒未发出");
         }
+        if(reason==="checking_receipt")
+          return make("等待中","idle","留言保留在队列里。可页正在核对原聊天的接收状态，不用重新发送。","等待领取确认");
         if(reason==="uncertain" || reason==="delayed")
           return make("需领取","attention","留言已保留。请先检查原聊天。若尚未处理，在原聊天说「领取可页留言」，无需重新配对。","提醒待确认");
         if(reason==="retrying")
@@ -155,7 +165,10 @@ const SessionDock = (() => {
       const time=new Date(status.until*1000).toLocaleTimeString("zh-CN",{hour12:false});
       return make("在线","on","原聊天正在等待留言。每次等待最多 "+duration+"，在客户端结束回合也会停止接收。","在线接收至 "+time);
     }
-    if(firstReceive?.id===link.id)
+    if(host==="Claude Code" && status.reason==="awaiting_monitor" &&
+       !history.some(x=>x.link===link.id && ["received","offered"].includes(x.state)))
+      return make("准备中","idle","可以直接留言。请在 Claude Code 核对授权，监听启动后会自动接收已排队的留言，无需再发提示词。","正在开启自动接收");
+    if(firstReceive?.id===link.id && !["paused","stopped","delayed"].includes(status.reason))
       return make("准备中","idle","可以先写留言。若 Claude Code 请求启动可页的 Monitor，请核对并允许。","正在开启自动接收");
     if(status.mode==="waiting" && status.reason==="checking")
       return make("核验中","idle","正在检查原聊天是否可自动通知。");
@@ -164,7 +177,7 @@ const SessionDock = (() => {
     if(status.mode==="waiting" && status.reason==="resuming")
       return make("待接收","idle","上一条答复已保存，等待原聊天接收下一条。此时发送的留言会留在队列。","等待继续接收");
     if(host==="Claude Code"){
-      if(status.reason==="delayed")return make("需领取","attention","留言还在等待接收。先查看原聊天是否在等你确认权限，不用重发。","请检查原聊天");
+      if(status.reason==="delayed")return make("等待中","idle","监听仍在运行，留言已排队。请查看原聊天是否在等待授权，不用重发。","等待原聊天领取");
       return make("需领取","attention","把下方提示发到原聊天一次，允许可页的新留言通知。看到「自动接收」后即可在这里连续发送。","自动接收未开启");
     }
     const codex=host==="Codex";
@@ -189,7 +202,7 @@ const SessionDock = (() => {
     if(!link)return "点击画布下方的「连接模型」，选择 Agent 软件或 API 后即可对话。";
     if(link.private && !link.online)return "专用会话已离线。点「连接模型」重新连接。";
     const where=link.private ? "仅在可页内对话。" : clientName()+" · "+chatTitle()+"。";
-    return where+(needsPrompt(link.id) ? "写好留言后点「保存并复制」，再把提示发到原聊天。" :
+    return where+(needsPrompt(link.id) && !(link.host==="WorkBuddy" && link.wakeEnabled) ? "写好留言后点「保存并复制」，再把提示发到原聊天。" :
       "在画布下方发送消息，答复会显示在这里。");
   }
   function paintStatus(activeModel) {
@@ -259,16 +272,22 @@ const SessionDock = (() => {
     if(!link || !history.some(m=>m.id===id && m.link===link.id && m.state==="queued"))return "";
     const signal=link.delivery;
     if(signal?.mode==="notify" && signal.task===id){
-      return ({unavailable:"留言已保存，可重试提醒",uncertain:"提醒待确认，请检查原聊天",
+      if(signal.autoRetry)return "留言已保存，正在自动重试";
+      return ({checking_receipt:"正在核对原聊天是否已领取，无需重发",unavailable:"留言已保存，可重试提醒",uncertain:"提醒待确认，请检查原聊天",
         delayed:"留言尚未领取，请检查原聊天",retrying:"正在重试提醒",sent:"已提醒，等待领取",
         busy:"等待原聊天空闲",dispatching:"正在通知原聊天"})[signal.reason] || "";
     }
+    if(link.host==="Claude Code" && signal?.reason==="awaiting_monitor")return "留言已排队，等待 Claude Code 启动自动接收";
+    if(link.host==="Claude Code" && signal?.reason==="delayed")return "等待原聊天领取，无需重发";
     return needsPrompt(link.id) ? "留言已保存，需原聊天领取" : "";
   }
   function needsPrompt(id){
     return !!id && id===link?.id && !link.private && reception()?.short==="需领取";
   }
   function manualSend(){
+    // Keep normal sends independent of the clipboard, even if an earlier
+    // delivery is delayed. Explicit recovery remains in connection settings.
+    if(link?.host==="WorkBuddy" && link.wakeEnabled)return false;
     return deck===docId && !(workerModel && workerDeck===deck) && needsPrompt(link?.id);
   }
   const watchSteps="按回执的 monitor 和 monitorHelp 或 next，在当前聊天用 Monitor 启动一次可页新留言通知。"+
@@ -304,21 +323,33 @@ const SessionDock = (() => {
       toast("已复制，请粘贴到绑定的原聊天。无需重发留言");
     } catch { toast("接收状态已变化，请在「连接模型」重新确认"); }
   }
+  function recoveryHint(stage){
+    return ({locked:"投递程序暂时被占用。",launch_failed:"投递程序暂时无法启动。",
+      window_missing:"请打开 WorkBuddy 的原聊天。",proof_missing:"请切回配对的聊天，让配对消息或上次提醒可见。",
+      controls_missing:"正在等待 WorkBuddy 输入框就绪。",preflight_failed:"正在重新检查 WorkBuddy 窗口。"
+    })[stage] || "正在等待 WorkBuddy 就绪。";
+  }
+  function recovering(id,task){
+    const signal=link?.delivery;
+    return !!signal?.autoRetry && link.id===id && (!task || signal.task===task);
+  }
   function addReceiptAction(root) {
     const id=link.id, label=link.host==="Claude Code" && link.delivery?.reason!=="delayed" ? "复制自动接收提示" : link.host==="Codex" && !link.wakeEnabled?"复制接收指令":"复制领取提示";
     const signal=link.delivery || {};
     const retry=signal.mode==="notify" && signal.reason==="unavailable" && signal.task;
-    const note=nodes("small",retry ? "留言已保留，可重试提醒，不用重发" :
+    const note=nodes("small",signal.autoRetry ? recoveryHint(signal.stage)+" 将自动重试，不用重发。" : retry ? "留言已保留，可重试提醒，不用重发" :
       link.host==="Claude Code" ? "粘贴到原聊天发送一次，已保存的留言不用重发" :
       signal.mode==="notify" ? "先查看原聊天。若还没处理，在原聊天说「领取可页留言」" : "需到绑定的原聊天领取","needs-receiver");
     const main=root.classList.contains("receipt-card") && !!signal.task;
     root.append(note);
     if(retry){
-      const again=action("重试提醒",async()=>{
+      const again=action(signal.autoRetry?"立即重试":"重试提醒",async()=>{
         if(link?.id!==id || link.delivery?.task!==retry)return;
         if(link.host==="WorkBuddy")window.chrome?.webview?.postMessage("workbuddy-delivery-focus");
+        again.disabled=true;
         try {await post("retry-notice",{link_id:id,task:retry});}
-        finally {await refresh();}
+        catch(error){await refresh();if(link?.id===id && link.delivery?.task===retry && link.delivery.reason==="unavailable")toast(error.message);}
+        finally {again.disabled=false;await refresh();}
       },main?"primary":"copy-claim");
       again.type="button";root.append(again);
       return;
@@ -338,7 +369,7 @@ const SessionDock = (() => {
     const target=link?.id;
     const copy=!interrupt && manualSend() && $("sendLabel").textContent==="保存并复制";
     const sent=await AgentInbox.send(context, message, base, interrupt, useApi ? "api" : "session:"+link.id);
-    if(sent && !useApi && needsPrompt(target) && !interrupt){
+    if(sent && !useApi && needsPrompt(target) && manualSend() && !interrupt){
       if(copy)await copyReceipt(target,false);
       else toast("已保存，原聊天需手动领取。请查看右侧「对话」");
     }
@@ -353,7 +384,7 @@ const SessionDock = (() => {
   function pairingText(value, config, target) {
     const {name,host}=agentHosts[target];
     const finish=target==="workbuddy"?
-      "先告知配对编号和可以直接在可页留言，立即按配对回执 next 在本轮主动等候首条留言（studio_session_receive，timeout=45）。若旧版回执只说结束，也先等这一回。仅在 status=message 时处理，回复后按 next 接续。超时、取消、打断或出错立即停止，不轮询。":
+      "告诉用户可以直接在可页留言，立即按配对回执 next 在本轮主动等候首条留言（studio_session_receive，timeout=45）。若旧版回执只说结束，也先等这一回。仅在 status=message 时处理，必须在本轮回写后立即按 next 接续。超时、取消、打断或出错立即停止，不轮询。":
       target==="dsh"?"成功后告知配对结果并结束本轮，等插件通知。仅当没有该插件时，按配对回执 next 限时接收，超时、取消或出错即停止，不轮询。":
       target==="codex"?"先在聊天中说明接收方式，严格按配对回执 next 操作。若回执要求等候，立即用指定 timeout 开始接收。在聊天里先向用户完整展示每条答案，再按回执接收下一条。禁止空闲轮询。超时、取消或出错时结束，最终回复保留本轮各条答案正文。":target==="claude"?"告知配对结果。"+watchSteps+"若没有 Monitor，请按回执限时接收，不重复配对。":"告知结果并结束。";
     const claude=target==="claude";
@@ -362,15 +393,15 @@ const SessionDock = (() => {
       "检查当前聊天是否有 mcp__classpage__studio_session_pair。工具可能延迟加载，可用 ToolSearch 查找。缺少工具时不要直接判定为远程环境。":"";
     const lines=[
       "只把这份幻灯片绑定到当前 "+name+" 聊天。"+selfCheck+"只使用可页独立 MCP 服务 classpage 的 studio_session_pair，禁止用其他服务的同名工具。"+(claude?"自查通过后调用":"找到后立即调用")+"，code="+value.code+"，host="+host+"，label 填实际聊天名，未知则填「当前聊天」，thread 仅填当前上下文直接提供的真实值，否则留空。禁止为获取会话 ID 执行命令、读文件或查询历史。",
-      "只在本会话保留 credential，不要输出凭据。成功后在本聊天展示「可页已配对 #」加回执 link 的前 6 位大写字符，方便用户核对。"+(target==="dsh"?"用它调用 keye_enable_delivery 启用本会话通知，":"")+finish+"后续收到通知或我说「领取可页留言」时，凭原 credential 调用 studio_session_receive（timeout=0），立即 studio_session_ack。按返回的范围只编辑这份文稿。通过 liveEditing 上报编辑目标，多步任务分步写入，最后用 studio_session_reply 回复，已提交步骤不用重复。遇到打断立即停止，勿改用其他工具写入。除非用户另有要求，无需另建、导出或查找可页源代码。"
+      "只在本会话保留 credential，不要输出凭据。成功后在本聊天展示配对编号，"+(target==="workbuddy"?"以回执中提供的完整编号为准。":"显示「可页已配对 #」加回执 link 的前 6 位大写字符，方便用户核对。")+(target==="dsh"?"用它调用 keye_enable_delivery 启用本会话通知，":"")+finish+"后续收到通知或我说「领取可页留言」时，凭原 credential 调用 studio_session_receive（timeout=0），立即 studio_session_ack。按返回的范围只编辑这份文稿。通过 liveEditing 上报编辑目标，多步任务分步写入，最后用 studio_session_reply 回复，已提交步骤不用重复。遇到打断立即停止，勿改用其他工具写入。除非用户另有要求，无需另建、导出或查找可页源代码。"
     ];
     lines.push(fullReply+"用户只问建议时不要改稿。");
     if(target==="workbuddy")lines.push("若工具延迟加载，用 ToolSearch 查找 classpage 下的 studio_session_pair。每次工具授权等我本人核对确认，不重复发起。不要查找 UUID，直接配对。若只看到延迟工具，按客户端的工具调用机制执行。");
     if(target==="dsh")lines.push("Harness 刚启动时工具可能还在载入。若尚未看到配对工具，先等待约 2 秒，在同一轮用 list_mcp_resources（server=classpage）触发工具刷新，再查找配对工具，最多两次。资源列表为空不代表没有工具。未配对前不要启用通知。");
     if(claude)lines.push("配对、接收、确认、回复可能分别请求权限，由我逐次确认。若出现授权卡，等待我确认后继续当前操作。只有收到配对成功回执才能报告已连接。");
     if(target==="codex")lines.push("请在本会话使用工具搜索，查找 mcp__classpage__studio_session_pair。thread 只填当前真实线程 UUID。成功后不要再登记、重载或打开引导。");
-    if(claude && canConfigure){
-      lines.push("可页已核对本机登记。若未发现配对工具，先刷新工具列表并再次查找。仍找不到时说明需要重载可页工具，按下方引导处理，沿用原提示词。");
+    if((claude || target==="workbuddy") && canConfigure){
+      lines.push("可页已核对本机登记。若未发现配对工具，先按当前客户端支持的方式刷新工具列表并再次查找。不要写配置、不要另建服务。仍找不到时说明需要重载可页工具，按下方引导处理，沿用原提示词。");
     }else if(guideExe){
       const setup=guideExe.replace(/[^\\/]+$/,"setup\\agents.py");
       lines.push("若找不到 classpage，先刷新工具列表。仍没有时，只运行下列可页自带的登记命令一次，再用客户端支持的方式重载工具并重试。已登记则跳过登记。不要手写配置或另建服务。"+
@@ -565,7 +596,7 @@ const SessionDock = (() => {
       "复制后，到 "+client+" 的聊天里粘贴并发送一次。","pair-intro");
     body.append(intro);
     const help={
-      workbuddy:"首次使用请按引导确认信任。发送留言时，可页会切换到已核验的任务，在空白输入框中发提醒。",
+      workbuddy:"首次或重新登记时，请在 WorkBuddy 核对并信任可页。完成后自动复制。请保持原聊天打开，输入框有草稿时可页会等待。",
       claude:"首次连接可能需要允许 Monitor 运行可页的本地通知程序。请保持这条聊天打开。",
       codex:"请发到具体聊天，选择项目不会自动关联聊天。",
       dsh:"可以使用已有聊天，也可以新建一条。确认后会尝试自动通知。"
@@ -589,21 +620,25 @@ const SessionDock = (() => {
           const initial=JSON.parse(await KeyeHosts.request(target,"inspect"));
           if(!current())return;
           if(initial.state==="conflict")throw Error("客户端中已有其他同名服务。请到主页设置核对，未覆盖现有配置。");
-          const fresh=!["managed","external"].includes(initial.state);
-          const needsCheck=target==="workbuddy";
+          const direct=target==="workbuddy" || target==="claude";
           const result=await KeyeHosts.request(target);
-          // Only the receiving Claude Code chat can check its tool list. Discard
-          // unfinished pre-copy walkthroughs left by older desktop versions.
-          if(target==="claude")localStorage.removeItem(key);
-          else if((needsCheck && fresh) || result==="reload")localStorage.setItem(key,"1");
+          // An idle client can unload its tools. Pairing inside the selected chat
+          // is the authoritative check. Idle is not evidence that trust was lost.
+          if(direct)localStorage.removeItem(key);
+          else if(result==="reload")localStorage.setItem(key,"1");
           if(!current())return;
           const reg=JSON.parse(await KeyeHosts.request(target,"inspect"));
           if(!current())return;
           if(!["managed","external"].includes(reg.state))throw Error("可页服务未登记成功，请检查客户端配置后重试。");
-          if(needsCheck && reg.state==="managed" && reg.toolsLoaded===false)localStorage.setItem(key,"1");
-          if(reg.toolsLoaded && result!=="reload")localStorage.removeItem(key);
-          if(target!=="claude" && localStorage.getItem(key)){
-            tip.textContent="请按引导检查 "+client+"，最后点「复制提示词」。";
+          if(!direct && reg.toolsLoaded && result!=="reload")localStorage.removeItem(key);
+          // An actual, newly registered WorkBuddy command can require the
+          // user's trust. Do this before the one-use pairing clock starts.
+          const activating=target==="workbuddy" && reg.state==="managed" &&
+            reg.awaitTools===true && !reg.toolsLoaded && !!reg.registrationId;
+          if(activating || (!direct && localStorage.getItem(key))){
+            tip.textContent=activating ?
+              "首次或重新登记，请在 WorkBuddy 核对可页服务。确认后自动复制，不用再点一次。" :
+              "请按引导检查 "+client+"，最后点「复制提示词」。";
             const prepared=await KeyeHosts.request(target,"prepare");
             if(!current())return;
             if(prepared!=="ready"){
@@ -612,7 +647,9 @@ const SessionDock = (() => {
             }
             const final=JSON.parse(await KeyeHosts.request(target,"inspect"));
             if(!current())return;
-            if(!["managed","external"].includes(final.state))throw Error("登记已变化，请重新连接。");
+            if(!["managed","external"].includes(final.state) ||
+               (activating && (final.state!=="managed" || final.registrationId!==reg.registrationId)))
+              throw Error("登记已变化，请重新连接。");
             localStorage.removeItem(key);
           }
         }
@@ -634,7 +671,7 @@ const SessionDock = (() => {
     };
     body.append(tip,action("复制连接提示词",issuePrompt,"primary"),retry);
     if(canConfigure)body.append(nodes("small","首次复制时会给所选软件添加可页工具。"+
-      (software==="claude"?"":"如有引导，请先完成确认。"),"pair-footnote"));
+      (["claude","workbuddy"].includes(software)?"配对后点「去写留言」即可。":"如有引导，请先完成确认。"),"pair-footnote"));
   }
   function privateChatHelp(host) {
     const wrap=nodes("span","","private-help");
@@ -710,6 +747,10 @@ const SessionDock = (() => {
           "写好留言后点「保存并复制」，再把复制的提示发到原聊天。收到回复后，可在右侧查看。" : info.detail;
         card.append(nodes("strong",info.title),nodes("p",detail,"minor"));
         if(last)card.append(nodes("small","最近留言 · "+(labels[last.state]||"等待确认")));
+        if(recovering(link.id))addReceiptAction(card);
+        if(link.host==="Claude Code" && link.delivery?.reason==="awaiting_monitor"){
+          continuation.append(nodes("p","若客户端明确提示未能启动通知，先检查原聊天的权限与工具加载情况。","minor"),guideButton());
+        }
         if(manual){
           addReceiptAction(queued || link.wakeEnabled || link.host==="Claude Code" ? card : continuation);
           copyBox(continuation,continuationText(),"接续提示词");
@@ -824,7 +865,7 @@ const SessionDock = (() => {
       else $("dialogbody").scrollTop=0;
     }
   }
-  return {enter,send,reviewDraft,controlPrompt,refresh,pollQuery,update,describe,dialog,interruptPreferenceChanged,labels,emptyChatHint,paintStatus,needsPrompt,manualSend,queueHint,addReceiptAction,
+  return {enter,send,reviewDraft,controlPrompt,refresh,pollQuery,update,describe,dialog,interruptPreferenceChanged,labels,emptyChatHint,paintStatus,needsPrompt,recovering,manualSend,queueHint,addReceiptAction,
     get room(){return room},get marker(){return marker},get history(){return history},get bound(){return link?.state==="bound"},
     get canChat(){return ready && deck===docId && link?.state==="bound" && (!link.private || !!link.online)},
     get pending(){return link?.state==="pairing"},get expired(){return expired},get ready(){return ready}};

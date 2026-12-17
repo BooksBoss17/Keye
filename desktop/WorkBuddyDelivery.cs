@@ -16,7 +16,7 @@ internal static class WorkBuddyDelivery
     static readonly IUIAutomation Uia=(IUIAutomation)new CUIAutomation8();
     const int Edit=50004, Button=50000, Text=50020;
     // One request per process. After this boundary, never assume it is safe to retry.
-    static bool inputStarted;
+    static bool inputStarted, prepare;
     static IUIAutomationElement[] Find(IUIAutomationElement root,int type)
     {
         var cache=Uia.CreateCacheRequest();
@@ -33,16 +33,18 @@ internal static class WorkBuddyDelivery
     {
         foreach(var text in Find(root,Text)) {
             string value=text.CachedName ?? "";
-            if(value.IndexOf("CP-",StringComparison.Ordinal)<0 && value.IndexOf("可页有新留言（",StringComparison.Ordinal)<0) continue;
+            if(value.IndexOf("CP-",StringComparison.Ordinal)<0 && value.IndexOf("可页有新留言（",StringComparison.Ordinal)<0 &&
+               value.IndexOf("可页已配对",StringComparison.Ordinal)<0) continue;
             var parent = Uia.ControlViewWalker.GetParentElement(text);
             bool inComposer=false;
             for(int depth=0;parent!=null && depth<32 && Uia.CompareElements(parent,root)==0;depth++) {
-                if(parent.CurrentControlType==Edit) { inComposer=true; break; }
+                if(parent.CurrentControlType==Edit || parent.CurrentControlType==Button) { inComposer=true; break; }
                 parent=Uia.ControlViewWalker.GetParentElement(parent);
             }
             if(inComposer) continue;
-            foreach(Match proof in Regex.Matches(value,@"\b(CP-(?:[0-9A-F]{4}-){2}[0-9A-F]{4})\b|可页有新留言（([a-f0-9]{32})）")) {
-                string token=proof.Groups[1].Success?proof.Groups[1].Value:proof.Groups[2].Value;
+            foreach(Match proof in Regex.Matches(value,@"(?<![0-9A-Za-z_-])(CP-(?:[0-9A-F]{4}-){2}[0-9A-F]{4})(?![0-9A-Za-z_-])|可页有新留言（([a-f0-9]{32})）|可页已配对\s*#([0-9A-F]{6}-[0-9A-F]{10})(?![0-9A-Za-z_-])")) {
+                string token=proof.Groups[1].Success?proof.Groups[1].Value:
+                    proof.Groups[2].Success?proof.Groups[2].Value:proof.Groups[3].Value;
                 if(digest.Split(',').Contains(Hash(token)))return true;
             }
         }
@@ -167,14 +169,16 @@ internal static class WorkBuddyDelivery
     }
     static string Deliver(string[] args)
     {
-        if((args.Length!=3 && args.Length!=4) || !Regex.IsMatch(args[1],"^[0-9a-f]{64}(,[0-9a-f]{64}){0,4}$") ||
+        if((args.Length!=3 && args.Length!=4) || !Regex.IsMatch(args[1],"^[0-9a-f]{64}(,[0-9a-f]{64}){0,5}$") ||
            !Regex.IsMatch(args[2],"^[a-zA-Z0-9_-]{1,64}$")) return "unavailable";
+        bool foundWindow=false;
         string[] roots={ Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)+@"\Programs" };
         foreach(var proc in Process.GetProcessesByName("WorkBuddy-app")) using(proc) {
             if(proc.MainWindowHandle==IntPtr.Zero) continue;
             string bin=Path.GetFullPath(proc.MainModule.FileName);
             if(!roots.Any(path=>bin.StartsWith(Path.Combine(path,"WorkBuddy")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)))continue;
+            foundWindow=true;
             var root=Uia.ElementFromHandle(proc.MainWindowHandle);
             if(!HasProof(root,args[1]) && !(args[0]=="notify" && args.Length==4 && OpenNamedChat(root,args[3],args[1]))) continue;
             if(args[0]=="stop" && args[1]==Hash(args[2]))return RequestStop(root,args[1]);
@@ -185,8 +189,14 @@ internal static class WorkBuddyDelivery
             if(composers.Length!=1 || send.Length!=1)return "busy";
             var editor=composers[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
             var invoke=send[0].GetCurrentPattern(10000) as IUIAutomationInvokePattern;
-            if(editor==null || invoke==null)return "unavailable";
-            string message="可页有新留言（"+args[2]+"）。请用原凭据调用 studio_session_receive（timeout=0）领取，确认并处理。回写后在本聊天显示问题与完整答复，再结束本轮。若已打断，立即停止。";
+            if(editor==null || invoke==null)return "controls_missing";
+            string message="可页有新留言（"+args[2]+"）。请用原凭据调用 studio_session_receive（timeout=0）领取。仅处理 message，先确认再回写。在本聊天展示问题与完整答复，按回复回执 next 等候下一条。超时、取消、打断或错误时停止，不轮询。";
+            if(args[1]==Hash(args[2])) {
+                // Follow up only if the original notification is visible, the
+                // editor is empty, and the client is not already working.
+                if(!Empty(editor.CurrentValue) || Find(root,Button).Any(x=>x.CurrentIsOffscreen==0 && IsStop(x.CachedName)))return "busy";
+                message="可页有新留言（"+args[2]+"）。这是同一条待领取留言的接收检查。仅当上一条还未领取时，用原凭据调用 studio_session_receive（timeout=0）。只处理返回的同编号 message，先确认再回写，按回执接续。已处理过、取消或超时则停止。";
+            }
             bool resume=Clean(editor.CurrentValue)==message;
             if(resume)inputStarted=true;
             if(editor.CurrentIsReadOnly!=0 || (!resume && (!Empty(editor.CurrentValue) || send[0].CurrentIsEnabled!=0)))return "busy";
@@ -197,6 +207,14 @@ internal static class WorkBuddyDelivery
                     if(other.ProcessName!="Keye" && other.ProcessName!="ClasspageStudio")return "busy";
             }
             try {
+                if(prepare) {
+                    Console.WriteLine("confirm");
+                    Console.Out.Flush();
+                    if(Console.ReadLine()!="deliver")return "busy";
+                    // A tab or draft may have changed while the owner checked the queue.
+                    if(previous!=GetForegroundWindow() || !HasProof(root,args[1]) ||
+                       (resume ? Clean(editor.CurrentValue)!=message : !Empty(editor.CurrentValue)))return "busy";
+                }
                 if(!resume && !EnterText(proc.MainWindowHandle,composers[0],message))
                     return !inputStarted && Empty(editor.CurrentValue)?"busy":"uncertain";
                 for(int i=0;i<40 && (Clean(editor.CurrentValue)!=message || send[0].CurrentIsEnabled==0);i++)Thread.Sleep(50);
@@ -207,12 +225,30 @@ internal static class WorkBuddyDelivery
                 if(previous!=proc.MainWindowHandle && GetForegroundWindow()==proc.MainWindowHandle)SetForegroundWindow(previous);
             }
         }
-        return args[0]=="notify" ? "window_missing" : "unavailable";
+        return args[0]=="notify" ? (foundWindow ? "proof_missing" : "window_missing") : "unavailable";
     }
     [MTAThread] static int Main(string[] args)
     {
         try {
-            if(Console.IsInputRedirected && Console.ReadLine()!="ready")return 1;
+            if(Console.IsInputRedirected) {
+                string request=Console.ReadLine();
+                // On a busy window, keep only this process and its fixed
+                // target. Every pass rediscovers UIA elements; no grant survives.
+                while(request=="probe" && args.Length>0 && args[0]=="notify"){
+                    prepare=true;
+                    string result=Deliver(args);
+                    if(result!="busy" || inputStarted) {
+                        Console.WriteLine(result);
+                        return 0;
+                    }
+                    Console.WriteLine("busy_wait");
+                    Console.Out.Flush();
+                    request=Console.ReadLine();
+                    if(request!="probe")return 0;
+                }
+                prepare=request=="prepare" && args.Length>0 && args[0]=="notify";
+                if(!prepare && request!="ready")return 1;
+            }
             Console.WriteLine(Deliver(args));
         }
         catch(Exception) {
