@@ -143,6 +143,26 @@ class FirstDelivery(unittest.TestCase):
         fid=self.send()
         self.assertEqual(sl.receive(self.store,self.token,3)["feedbackId"],fid)
 
+    def test_workbuddy_renews_visible_proof_for_followups_and_timeout(self):
+        paired=self.pair()
+        marker="可页已配对 #"+chat_delivery.window_marker(self.link)
+        self.assertIn(marker,paired["next"])
+        for n in range(2):
+            task=self.send("留言 "+str(n))
+            self.assertEqual(sl.receive(self.store,self.token,0)["feedbackId"],task)
+            sl.ack(self.store,self.token,task)
+            result=sl.reply(self.store,self.token,task,"正常回复")
+            self.assertIn(marker,result["next"])
+            self.assertNotIn("若聊天里还没有",result["next"])
+            self.assertNotIn(self.token,result["next"])
+            self.assertNotIn(marker,self.status()["messages"][0]["reply"])
+        ended=sl.receive(self.store,self.token,1)
+        self.assertEqual(ended["status"],"timeout")
+        self.assertIn(marker,ended["next"])
+        self.assertNotIn(self.code,ended["next"])
+        self.assertNotIn(self.token,ended["next"])
+        self.assertNotIn("若聊天里还没有",ended["next"])
+
     def test_workbuddy_first_timeout_releases_window_without_repairing(self):
         self.pair()
         self.assertEqual(sl.receive(self.store,self.token,1)["status"],"timeout")

@@ -370,6 +370,22 @@ def _read_draft(path, expected):
     return value
 
 
+# "首页标题" identifies a page. Never silently turn it into a deck rename.
+_PAGE_RENAME = re.compile(
+    r"^\s*(?:请|帮我|只需|只|把|将|修改|更改|设置|重命名|一下|仅|\s){0,16}"
+    r"(?:首页|封面页|第一页|第\s*\d+\s*页|当前页|本页|这一页|这页|页)"
+    r"(?:的)?(?:工具栏(?:的)?)?[「“]?(?:页)?标题[」”]?\s*(?:改|换|变|写|设|调|命名|[:：])"
+)
+
+
+def check_title_target(message, edits):
+    if not any(edit.get("path")==["title"] for edit in edits):
+        return
+    if (_PAGE_RENAME.match(message) and
+        not re.search(r"整份|幻灯片名|文稿|文件名|文件名称|演示文档|总标题|全局标题|同时|并将|还要", message)):
+        raise ValueError("本次要求修改页标题。根路径 title 会重命名整份文稿。请按页码查 pages，使用 ['slides', 页面ID, 'title']，核对目标后重试。")
+
+
 def receive(store, credential, timeout=20, stop=None):
     check(type(timeout) is int and 0<=timeout<=chat_delivery.MAX_WAIT,
           f"等待时长须为 0–{chat_delivery.MAX_WAIT} 秒")
@@ -390,7 +406,8 @@ def receive(store, credential, timeout=20, stop=None):
             result["next"]=chat_delivery.TIMEOUT_NOTE
             if wait.window and result["status"]=="timeout":
                 result["next"]=("本次等候结束。保留已有答复，结束本轮，不轮询、不重复配对。"
-                                "可页有新留言时会通知原聊天，收到提醒后再使用原凭据取件。")
+                                "可页有新留言时会通知原聊天，收到提醒后再使用原凭据取件。"
+                                +chat_delivery.window_receipt(wait.link))
         return result
     finally:
         if wait.key:
@@ -481,6 +498,9 @@ def _receive(store,credential,timeout,stop,wait):
                         **local,
                         "link":binding["id"],"deck":binding["deck"],
                         "title":doc["title"],"revision":m["base"],"pageTitle":page["title"],
+                        "titleTargets":{"幻灯片名称（整份文稿）":["title"],
+                                        "当前页的页标题":["slides",ctx["slide"],"title"],
+                                        "说明":"首页标题指第 1 页的页标题，按 pages 顺序取该页 id。画布上看得见的标题要定位页面内的文本对象。按要求只改目标，回写前核对页标题、文稿名和画布文本。"},
                         "canvas":[doc["width"],doc["height"]],"context":ctx,"objects":summary,
                         "objectCount":len(ids),"redelivery":m["state"]!="queued",**authoring}
         remaining = deadline-time.monotonic()
@@ -543,6 +563,7 @@ def reply(store, credential, feedback_id, reply, outcome="resolved", edits=None,
             path=_draft_path(store,m["id"])
             edits=_read_draft(path,draft_sha256)
         check_reply_scope(json.loads(m["context"]), edits)
+        check_title_target(m["message"], edits)
     agent_activity.preview(store, b["deck"], feedback_id, edits)
     with agent_activity.reply_transaction(store, b["deck"], feedback_id) as db:
         b, m = authorize_reply(db)

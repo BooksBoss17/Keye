@@ -438,6 +438,7 @@ def task_command(store, deck, cmd):
             edits = cmd.get("edits")
             if context:
                 check_reply_scope(context, edits)
+                session_link.check_title_target(message["message"], edits)
             check(type(cmd.get("base")) is int, "请提供本步骤所依据的版本")
             op = dict(op="edit", actor=row["actor"], base=cmd["base"], request="step-"+uid(), edits=edits)
             result = store.transact(deck, op, connection=db, authored=True)

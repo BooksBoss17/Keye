@@ -95,6 +95,33 @@ class ActivityTests(unittest.TestCase):
             self.edit(op="edit", taskId=task, request=uid(), base=0, edits=title("越过打断"))
         self.assertEqual(self.state()["revision"], 0)
 
+    def test_page_title_target_is_not_the_deck_name(self):
+        b=self.bind()
+        context=dict(scope="deck",slide="p2",adaptive=True,selection=[])
+        cred=b["credential"]
+        def receive(text):
+            task=link.send(self.db,self.key,self.room,b["link"],uid(),text,self.state()["revision"],context)["id"]
+            message=link.receive(self.other,cred,0)
+            self.assertEqual(message["titleTargets"]["当前页的页标题"],["slides","p2","title"])
+            self.assertEqual(message["pages"][0]["id"],"p1")
+            link.ack(self.other,cred,task)
+            return task
+        task=receive("请把首页标题改为 周会 QA，其他内容不变")
+        wrong=[dict(path=["title"],value="周会 QA")]
+        with self.assertRaisesRegex(ValueError,"页标题"):
+            self.run_op("step",task,credential=cred,request=uid(),base=0,edits=wrong)
+        with self.assertRaisesRegex(ValueError,"页标题"):
+            link.reply(self.other,cred,task,"修改",edits=wrong)
+        self.assertEqual(self.state()["revision"],0)
+        link.reply(self.other,cred,task,"已修改首页",edits=[dict(path=["slides","p1","title"],value="周会 QA")])
+        self.assertEqual(self.state()["deck"]["title"],"测试")
+        self.assertEqual(self.state()["deck"]["slides"]["p1"]["title"],"周会 QA")
+        self.assertEqual(self.state()["deck"]["slides"]["p2"]["title"],"二")
+        task=receive("只把整份文稿的幻灯片名称改为 周会 QA")
+        link.reply(self.other,cred,task,"已命名",edits=wrong)
+        self.assertEqual(self.state()["deck"]["title"],"周会 QA")
+        link.check_title_target("首页标题改为月报，并将文稿名称也改成月报",wrong)
+
     def test_multiple_steps_undo_and_redo(self):
         task = self.begin()
         cmd = dict(request=uid(), base=0, edits=title("先改"))

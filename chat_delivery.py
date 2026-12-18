@@ -296,6 +296,13 @@ def window_marker(link_id):
     return link_id[:6].upper()+"-"+link_id[6:16].upper()
 
 
+def window_receipt(link_id):
+    # WorkBuddy virtualizes the conversation. Keep a proof within the latest
+    # visible answer, including when the agent summarizes after a receive timeout.
+    return ("在原聊天最新回复末尾单独保留一行「可页已配对 #"+window_marker(link_id)+
+            "」。早先显示过也要保留在最新回复，便于长对话自动接收。只在原聊天显示，不写入文稿或回传正文。")
+
+
 def pair_result(auto,notify,*,claude=False,monitor=None,bridge="",link_id=""):
     if bridge:
         first=("先在原聊天显示配对编号，告诉用户可以直接在可页留言。"
@@ -333,7 +340,7 @@ def reply_hint(db,binding,queued):
         # Never let the window compete with a receive being opened after a reply.
         following=wait_instructions(STANDARD)
         if binding["host"]=="WorkBuddy":
-            following=("若聊天里还没有完整配对编号，单独显示「可页已配对 #"+window_marker(binding["id"])+"」。"+following)
+            following=window_receipt(binding["id"])+following
         db.execute("""UPDATE chat_delivery SET reason='resuming',deadline=?
                       WHERE link=? AND waiter=''""",(time.time()+HANDOFF,binding["id"]))
     elif not binding["wake_endpoint"]:

@@ -2215,6 +2215,11 @@ async function sendFeedback(interrupt) {
     if (S) renderDock(true);
   }
 }
+// Keep the composer focused until the click is complete. A blur between
+// mouse-down and mouse-up can change the dock geometry. Never send on press.
+$("sendFeedback").addEventListener("mousedown", e => {
+  if (e.button === 0 && document.activeElement === $("message")) e.preventDefault();
+});
 $("sendFeedback").onclick = () => sendFeedback();
 $("interruptFeedback").onclick = e => {
   const target = AgentInbox.interruptTarget(e.detail);
@@ -3530,8 +3535,12 @@ async function writeBrowserCopy(handle,blob) {
 }
 async function editSavedCopy(source, key, slideId) {
   if (source !== docId) return;
-  await openDeck(key);
-  if (docId === key && S.deck.slides[slideId]) pickPage(slideId);
+  const opened = await openDeck(key);
+  if (!opened || docId !== key) {
+    if (docId === source) toast("副本已保存，当前窗口仍在编辑原稿。");
+    return;
+  }
+  if (S.deck.slides[slideId]) pickPage(slideId);
   toast("已切换到副本：" + S.deck.title);
 }
 $("saveAs").onclick = async () => {
@@ -3899,6 +3908,17 @@ document.addEventListener("keydown", (e) => {
     ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)
   )
     return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === "a") {
+    if (e.defaultPrevented || StudioTextEditor.active || document.activeElement?.isContentEditable ||
+        e.target.closest?.("input, textarea, select, [contenteditable=true], [role=textbox]")) return;
+    const range = window.getSelection();
+    if (!range?.isCollapsed && range?.anchorNode?.parentElement?.closest("#panelbody, #notes, #dock")) return;
+    e.preventDefault();
+    if (drag) return;
+    range?.removeAllRanges();
+    choose([...slide().order]);
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
     e.preventDefault();
     findText();

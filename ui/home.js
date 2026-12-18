@@ -204,6 +204,7 @@ function render() {
 }
 function changeSection(next) {
   section = next;
+  scheduleLibraryRefresh();
   batch = false;
   selected.clear();
   get("query").value = "";
@@ -248,10 +249,41 @@ get("sort").onclick = event => {
   changeSort(mode);
   sortWrite = sortWrite.then(() => api("/api/home/sort", {sort:mode})).catch(report);
 };
-async function loadHome() {
-  items = await api("/api/home");
-  render();
+let libraryTicket = 0, homeReady = false, refreshTimer, pendingList = false;
+function scheduleLibraryRefresh() {
+  if (!homeReady) return;
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => loadHome(true).catch(() => { pendingList = true; }), 150);
 }
+function canRefreshLibrary() {
+  return !document.hidden && !busy && menu.hidden &&
+    !document.querySelector("dialog[open], #items .card:active");
+}
+async function loadHome(background = false) {
+  if (background && !canRefreshLibrary()) { pendingList = true; return; }
+  const ticket = ++libraryTicket;
+  const next = await api("/api/home");
+  if (ticket !== libraryTicket) return;
+  if (background && !canRefreshLibrary()) { pendingList = true; return; }
+  pendingList = false;
+  if (background && JSON.stringify(next) === JSON.stringify(items)) return;
+  const focused = document.activeElement?.closest("#items .card")?.querySelector("[data-deck]")?.dataset.deck;
+  items = next;
+  render();
+  if (focused) {
+    const card = [...get("items").querySelectorAll("[data-deck]")].find(el => el.dataset.deck === focused);
+    card?.closest(".card")?.focus({preventScroll:true});
+  }
+}
+window.addEventListener("focus", scheduleLibraryRefresh);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) scheduleLibraryRefresh();
+});
+function resumeLibraryRefresh() {
+  if (pendingList && canRefreshLibrary()) scheduleLibraryRefresh();
+}
+document.addEventListener("close", resumeLibraryRefresh, true);
+document.addEventListener("pointerup", resumeLibraryRefresh, true);
 let noticeTimer;
 function showNotice(message) {
   clearTimeout(noticeTimer);
@@ -268,6 +300,7 @@ function closeMenu(restore = false) {
   menu.hidden = true;
   if (restore) menuTarget?.anchor.focus();
   menuTarget = null;
+  resumeLibraryRefresh();
 }
 function showMenu(item, anchor, x, y) {
   if (busy || batch) return;
@@ -489,6 +522,7 @@ get("manageForm").onsubmit = (event) => {
 };
 function setBusy(value) {
   busy = value;
+  if (!value) resumeLibraryRefresh();
   updateBatchBar();
   get("newDeck").disabled = get("openFile").disabled = value;
   get("convertPpt").disabled = value;
@@ -623,7 +657,7 @@ window.addEventListener("pagehide", clearDropHint);
 get("all").onclick = get("browseAll").onclick = () => changeSection("all");
 get("concealed").onclick = () => changeSection("concealed");
 get("recent").onclick = () => changeSection("recent");
-get("query").oninput = render;
+get("query").oninput = () => { render(); scheduleLibraryRefresh(); };
 get("gridView").onclick = () => changeView(false);
 get("listView").onclick = () => changeView(true);
 document.addEventListener("keydown", (e) => {
@@ -954,6 +988,7 @@ workspaceLogin().then(async () => {
   const [preference, home,layout] = await Promise.all([api("/api/home/sort"),api("/api/home"),api("/api/home/preferences",{})]);
   changeView(layout.list);
   items = home;
+  homeReady = true;
   changeSort(sortChosen ? sort : preference.sort);
   KeyeImports.start({
     open: id => openDocument(() => ({id})),
