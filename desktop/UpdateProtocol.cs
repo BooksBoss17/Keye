@@ -12,6 +12,8 @@ using Microsoft.Win32;
 internal static class UpdateProtocol {
     internal const string Modulus = "xmm6vf25QFGAO4Gh1/oyKMFHwETQL3Ik9QE+WY/dboX1Xb/PS61ZJlk5spMo5ISN1HFneGWNnIPTPadCzxUZTkh8dhuF7umPzLdI6sO+skviNRXeIdyhDgNr9dzZXfmMY4KvtYBV+zy+8ho54eM4Ue90SUCi+uZrFc3b+yA2VfhOYS5+yhS56bcdcLSlPb415drrU1HyTtqGBj0fD64g3driGEHkn8TgH4vYDEzwtlcS/UiOJGIGFNW4GgvBLaA2PgJWDDxaQ2BsxUxaqHjrPZtVtzpi/P7elwEPZUjUmYUHlyjv+7hmKTTffHhkha8N9Qwf+NUcHUSppb0J+2uQgaZfTZgM6mkocMUUui2qufMYPKQi2058mbpIR2sOWkGIksckeXqt89uvpHL4Hv8rBxR01uJj1d8dEBqFd9A17Mrrnhkjmj8EJ+lzR/6MK/hGvCy8hHlFWZdr7I68IpRbKrLC/xamwYKlsD2LBDrh5Mw3TICi6dF5O2sOAUat0b1p";
     internal const string Repo = "https://github.com/BooksBoss17/Keye/releases/";
+    internal const string Official = "https://classpagestudio.cn/download/";
+    internal const string OfficialFeed = Official+"Keye-Update.json";
     internal const string Feed = Repo+"latest/download/Keye-Update.json";
     internal const string Accelerator = "https://gh-proxy.org/";
     internal const string Asset = "Keye-Setup-x64.exe";

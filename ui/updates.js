@@ -132,7 +132,7 @@
     action.querySelector("span").textContent = text;
     action.disabled = installing;
     action.style.setProperty("--progress", (loading ? percent : 0) + "%");
-    const message = loading ? (data.source || "GitHub") + " · 正在后台下载 " + percent + "%" :
+    const message = loading ? (data.source || "可页官网") + " · 正在后台下载 " + percent + "%" :
       stage === "available" ? "下载完成后由你确认安装和重启。" : data.notice;
     for (const card of cards) {
       card.heading.textContent = "可页 " + data.version;

@@ -32,6 +32,55 @@ internal class UpdateChecks {
         }
         File.WriteAllLines(Path.Combine(root,"setup","installed.sha256"),list);
     }
+    static void Routes(string root,RSACryptoServiceProvider rsa,UpdateProtocol.Release r,byte[] valid){
+        var token=CancellationToken.None;
+        var calls=new List<string>();
+        string site=UpdateDownload.Website,git=UpdateDownload.GitHub,mirror=UpdateDownload.Mirror;
+        Assert(UpdateDownload.Address(site,null)=="https://classpagestudio.cn/download/Keye-Update.json" &&
+            UpdateDownload.Address(site,r)=="https://classpagestudio.cn/download/Keye-Setup-x64.exe","fixed site URLs");
+        Assert(UpdateDownload.Allowed(new Uri(UpdateDownload.Address(site,r))) &&
+            !UpdateDownload.Allowed(new Uri("https://classpagestudio.cn/current.json")) &&
+            !UpdateDownload.Allowed(new Uri("https://classpagestudio.cn/download/Keye-Update.json?u=other")),"site paths only");
+        var first=UpdateDownload.Resolve(true,"1.23.0",null,token,(s,t)=>{calls.Add(s);return valid;});
+        Assert(calls.SequenceEqual(new[]{site}) && first.Item1.version==r.version,"site only with mirror enabled");
+        r.version="1.23.8";var stale=Signed(rsa,r);r.version="1.23.10";
+        calls.Clear();
+        UpdateDownload.Resolve(false,"1.23.0","1.23.9",token,(s,t)=>{calls.Add(s);return s==site?stale:valid;});
+        Assert(calls.SequenceEqual(new[]{site,git}),"stale signed site falls back");
+        calls.Clear();
+        UpdateDownload.Resolve(true,"1.23.9",null,token,(s,t)=>{
+            calls.Add(s);if(s==site)throw new OperationCanceledException();return s==git?new byte[8]:valid;});
+        Assert(calls.SequenceEqual(new[]{site,git,mirror}),"deadline, invalid feed, optional mirror");
+        calls.Clear();
+        Reject(()=>UpdateDownload.Resolve(false,"1.23.9",null,token,(s,t)=>{calls.Add(s);return stale;}),"all stale");
+        Assert(calls.SequenceEqual(new[]{site,git}),"mirror opt-out");
+        var path=UpdateDownload.PackagePath(root,r);
+        File.WriteAllBytes(path+".part",new byte[]{1});
+        calls.Clear();
+        UpdateDownload.FetchFrom(r,root,true,token,(n,s)=>{},(s,d,f,t,p)=>{
+            calls.Add(s);f.SetLength(r.bytes);},(d,t)=>false);
+        Assert(calls.SequenceEqual(new[]{site,site}) && UpdateProtocol.HashFile(path)==r.sha256,"repair prefix without GitHub");
+        File.Delete(path);calls.Clear();
+        UpdateDownload.FetchFrom(r,root,true,token,(n,s)=>{},(s,d,f,t,p)=>{
+            calls.Add(s);if(s==git)throw new System.Net.WebException();
+            if(s==site)f.WriteByte(1);f.SetLength(r.bytes);},(d,t)=>false);
+        Assert(calls.SequenceEqual(new[]{site,git,mirror}) && UpdateProtocol.HashFile(path)==r.sha256,"bad package, offline GitHub, clean mirror");
+        File.Delete(path);calls.Clear();
+        try{
+            UpdateDownload.FetchFrom(r,root,true,token,(n,s)=>{},(s,d,f,t,p)=>{calls.Add(s);f.WriteByte(1);},(d,t)=>true);
+            throw new Exception("no refresh on rotation");
+        }catch(UpdateDownload.ReleaseChangedException){
+            Assert(calls.SequenceEqual(new[]{site}) && !File.Exists(path) && !File.Exists(path+".part"),"refresh on rotation");
+        }
+        using(var c=new CancellationTokenSource()){
+            calls.Clear();
+            try{
+                UpdateDownload.FetchFrom(r,root,true,c.Token,(n,s)=>{},(s,d,f,t,p)=>{
+                    calls.Add(s);c.Cancel();throw new IOException();},(d,t)=>false);
+                throw new Exception("no cancellation");
+            }catch(OperationCanceledException){Assert(calls.SequenceEqual(new[]{site}),"pause stops fallback");}
+        }
+    }
     public static int Main(string[] args){
         var root=Path.GetFullPath(args[0]);
         var pkg=Path.Combine(root,"example.bin");File.WriteAllBytes(pkg,new byte[1048576]);
@@ -43,6 +92,7 @@ internal class UpdateChecks {
             // Only a temporary copy compiled by test_updates.py has a mutable key.
             UpdateProtocol.Modulus=Convert.ToBase64String(rsa.ExportParameters(false).Modulus);
             Assert(UpdateProtocol.Verify(valid).notes==r.notes,"known signature");
+            Routes(root,rsa,r,valid);
             valid[35]=valid[35]==65?(byte)66:(byte)65;
             Reject(()=>UpdateProtocol.Verify(valid),"changed payload");
             r.version="1.2.3/../bad";Reject(()=>UpdateProtocol.Verify(Signed(rsa,r)),"untrusted version syntax");

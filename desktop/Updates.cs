@@ -152,15 +152,11 @@ internal sealed class Updates : IDisposable {
             using(UpdateProtocol.Lock(folder)){
                 options=Read();
                 State("checking","正在检查更新…",manual);
-                Release next=null;byte[] data=null;
                 var token=life.Token;
-                foreach(bool proxy in (options.accelerator?new[]{false,true}:new[]{false})){
-                    try{
-                        data=await Task.Run(()=>UpdateDownload.Manifest(proxy,token));
-                        next=UpdateProtocol.Verify(data);
-                        break;
-                    }catch(Exception){if(proxy || !options.accelerator || disposed)throw;}
-                }
+                var selected=await Task.Run(()=>UpdateDownload.Resolve(options.accelerator,current,
+                                                                      options.highest,token,UpdateDownload.Manifest));
+                var next=selected.Item1;
+                var data=selected.Item2;
                 if(disposed)return;
                 bool newer=Newer(current,options.highest,next.version);
                 options.last=DateTime.UtcNow.Ticks;
@@ -215,6 +211,7 @@ internal sealed class Updates : IDisposable {
         busy=true;percent=0;source="";
         download=CancellationTokenSource.CreateLinkedTokenSource(life.Token);
         var currentDownload=download;
+        bool refresh=false;
         try{
             var token=download.Token;
             using(UpdateProtocol.Lock(folder)){
@@ -223,22 +220,25 @@ internal sealed class Updates : IDisposable {
                 if(options.paused==release.version){options.paused=null;Save();}
                 State("downloading","正在后台下载更新…");
                 var clock=Stopwatch.StartNew();
-                var progress=new Progress<Tuple<long,bool>>(item=>{
+                var progress=new Progress<Tuple<long,string>>(item=>{
                     if(disposed || download!=currentDownload || stage!="downloading")return;
                     percent=(int)Math.Min(99,100*item.Item1/release.bytes);
-                    source=item.Item2?"GH-Proxy":"GitHub";
+                    source=item.Item2;
                     Publish();
                 });
-                await Task.Run(()=>UpdateDownload.Fetch(release,folder,options.accelerator,token,(n,proxy)=>{
+                await Task.Run(()=>UpdateDownload.Fetch(release,folder,options.accelerator,token,(n,route)=>{
                     if(n==0 || clock.ElapsedMilliseconds>=240){
                         clock.Restart();
-                        ((IProgress<Tuple<long,bool>>)progress).Report(Tuple.Create(n,proxy));
+                        ((IProgress<Tuple<long,string>>)progress).Report(Tuple.Create(n,route));
                     }
                 }));
                 token.ThrowIfCancellationRequested();
                 percent=100;
                 State("ready","签名和安装包已验证，确认安装后将重启可页。");
             }
+        }catch(UpdateDownload.ReleaseChangedException){
+            refresh=!disposed && !download.IsCancellationRequested;
+            State("failed","官网已换版，正在重新检查更新…");
         }catch(InvalidDataException){State("failed","安装包校验失败，已阻止安装。请重新下载。");}
         catch(Exception){
             if(download.IsCancellationRequested){
@@ -250,6 +250,7 @@ internal sealed class Updates : IDisposable {
             }else State("failed","下载未完成，请检查网络和磁盘空间后重试。");
         }
         finally{busy=false;download.Dispose();download=null;}
+        if(refresh)Check(true);
     }
 
     internal void Handle(string action){

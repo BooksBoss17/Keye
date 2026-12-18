@@ -6,11 +6,22 @@ using System.Threading;
 using Release=UpdateProtocol.Release;
 
 internal sealed class UpdateDownload {
+    internal const string Website="可页官网", GitHub="GitHub", Mirror="GH-Proxy";
+    internal sealed class ReleaseChangedException : Exception {}
+    internal static string[] Routes(bool accelerated){
+        return accelerated ? new[]{Website,GitHub,Mirror} : new[]{Website,GitHub};
+    }
+    internal static string Address(string source,Release release){
+        if(source==Website)return release==null?UpdateProtocol.OfficialFeed:UpdateProtocol.Official+UpdateProtocol.Asset;
+        if(source!=GitHub && source!=Mirror)throw new InvalidDataException();
+        return (source==Mirror?UpdateProtocol.Accelerator:"")+(release==null?UpdateProtocol.Feed:release.Url);
+    }
     // The optional proxy sees only public release URLs. Never forward cookies,
     // client identifiers, credentials or local paths to a download service.
     internal static bool Allowed(Uri u){
         return u!=null && u.IsAbsoluteUri && u.Scheme=="https" && u.IsDefaultPort && u.UserInfo=="" &&
-            (u.Host=="github.com" || u.Host=="release-assets.githubusercontent.com" ||
+            (u.AbsoluteUri==UpdateProtocol.OfficialFeed || u.AbsoluteUri==UpdateProtocol.Official+UpdateProtocol.Asset ||
+             u.Host=="github.com" || u.Host=="release-assets.githubusercontent.com" ||
              u.Host=="objects.githubusercontent.com" || u.Host=="gh-proxy.org");
     }
     static void Request(string address,long offset,CancellationToken token,Action<HttpWebResponse> read){
@@ -20,7 +31,7 @@ internal sealed class UpdateDownload {
         var uri=new Uri(address);
         for(int i=0;i<6;i++){
             token.ThrowIfCancellationRequested();
-            if(!Allowed(uri))throw new InvalidDataException();
+            if(!Allowed(uri) || (i>0 && address.StartsWith(UpdateProtocol.Official,StringComparison.Ordinal)))throw new InvalidDataException();
             var req=(HttpWebRequest)WebRequest.Create(uri);
             req.UserAgent="Keye-Windows-Update/1";
             req.AllowAutoRedirect=false;
@@ -52,11 +63,11 @@ internal sealed class UpdateDownload {
         }
         throw new InvalidDataException();
     }
-    internal static byte[] Manifest(bool accelerated,CancellationToken token){
+    internal static byte[] Manifest(string source,CancellationToken token){
         byte[] raw=null;
         using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){
             limit.CancelAfter(25000);
-            Request((accelerated?UpdateProtocol.Accelerator:"")+UpdateProtocol.Feed,0,limit.Token,delegate(HttpWebResponse r){
+            Request(Address(source,null),0,limit.Token,delegate(HttpWebResponse r){
                 if(r.StatusCode!=HttpStatusCode.OK || r.ContentLength>UpdateProtocol.Limit)throw new InvalidDataException();
                 using(var output=new MemoryStream())
                 using(var input=r.GetResponseStream()){
@@ -70,6 +81,29 @@ internal sealed class UpdateDownload {
             });
         }
         return raw;
+    }
+    // A failed signature or a replay must never become the new high-water mark.
+    internal static Tuple<Release,byte[]> Resolve(bool accelerated,string local,string highest,
+            CancellationToken token,Func<string,CancellationToken,byte[]> read){
+        Exception last=null;
+        foreach(string route in Routes(accelerated)){
+            token.ThrowIfCancellationRequested();
+            try{
+                var raw=read(route,token);
+                var next=UpdateProtocol.Verify(raw);
+                if(UpdateProtocol.Number(next.version)<UpdateProtocol.Number(local) ||
+                   (!String.IsNullOrEmpty(highest) && UpdateProtocol.Number(next.version)<UpdateProtocol.Number(highest)))
+                    throw new InvalidDataException();
+                return Tuple.Create(next,raw);
+            }catch(Exception ex){
+                token.ThrowIfCancellationRequested();
+                // The per-source deadline is independent of the user's cancellation.
+                if(!(ex is WebException || ex is IOException || ex is OperationCanceledException ||
+                     ex is InvalidDataException || ex is UriFormatException))throw;
+                if(last==null || ex is InvalidDataException)last=ex;
+            }
+        }
+        throw last;
     }
     internal static void Append(Stream input,FileStream file,long expected,int code,string range,long length,
                                 CancellationToken token,Action<long> report){
@@ -94,44 +128,64 @@ internal sealed class UpdateDownload {
     internal static string PackagePath(string folder, Release release){
         return Path.Combine(folder,"Keye-"+release.sha256+".exe");
     }
-    internal static void Fetch(Release release,string folder,bool accelerated,CancellationToken token,Action<long,bool> report){
+    static void Transfer(string route,Release release,FileStream stream,CancellationToken token,Action<long,string> report){
+        Request(Address(route,release),stream.Length,token,delegate(HttpWebResponse r){
+            using(var input=r.GetResponseStream())
+                Append(input,stream,release.bytes,(int)r.StatusCode,r.Headers["Content-Range"],
+                       r.ContentLength,token,delegate(long size){report(size,route);});
+        });
+    }
+    static bool Rotated(Release release,CancellationToken token){
+        try{
+            var current=UpdateProtocol.Verify(Manifest(Website,token));
+            return UpdateProtocol.Number(current.version)>UpdateProtocol.Number(release.version);
+        }catch(Exception){token.ThrowIfCancellationRequested();return false;}
+    }
+    internal static void Fetch(Release release,string folder,bool accelerated,CancellationToken token,Action<long,string> report){
+        FetchFrom(release,folder,accelerated,token,report,Transfer,Rotated);
+    }
+    internal static void FetchFrom(Release release,string folder,bool accelerated,CancellationToken token,
+            Action<long,string> report,Action<string,Release,FileStream,CancellationToken,Action<long,string>> transfer,
+            Func<Release,CancellationToken,bool> rotated){
         string package=PackagePath(folder,release),part=package+".part";
+        token.ThrowIfCancellationRequested();
         if(File.Exists(package)){
             try{
                 using(var stream=File.OpenRead(package))UpdateProtocol.CheckPackage(stream,release);
                 return;
             }catch(InvalidDataException){File.Delete(package);}
         }
-        bool retryClean=false;
-        int attempts=accelerated?3:2;
-        // A corrupt resumed prefix must not poison the fallback download.
-        foreach(bool proxy in (accelerated?new[]{true,false,false}:new[]{false,false})){
-            token.ThrowIfCancellationRequested();
-            attempts--;
-            try{
-                using(var stream=new FileStream(part,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
-                    if(retryClean || stream.Length>release.bytes)stream.SetLength(0);
-                    retryClean=false;
-                    if(stream.Length<release.bytes){
-                        long at=stream.Length;
-                        Request((proxy?UpdateProtocol.Accelerator:"")+release.Url,at,token,delegate(HttpWebResponse r){
-                            using(var input=r.GetResponseStream())
-                                Append(input,stream,release.bytes,(int)r.StatusCode,r.Headers["Content-Range"],
-                                   r.ContentLength,token,delegate(long size){report(size,proxy);});
-                        });
+        bool invalid=false;
+        foreach(string route in Routes(accelerated)){
+            // A previously damaged prefix needs one clean retry on the same source,
+            // even on machines that cannot access either fallback.
+            for(int attempt=0;attempt<2;attempt++){
+                token.ThrowIfCancellationRequested();
+                bool resumed=false;
+                try{
+                    using(var stream=new FileStream(part,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)){
+                        if(stream.Length>release.bytes)stream.SetLength(0);
+                        resumed=stream.Length>0;
+                        if(stream.Length<release.bytes)transfer(route,release,stream,token,report);
+                        token.ThrowIfCancellationRequested();
+                        UpdateProtocol.CheckPackage(stream,release);
                     }
                     token.ThrowIfCancellationRequested();
-                    UpdateProtocol.CheckPackage(stream,release);
-                }
-                File.Move(part,package);return;
-            }catch(InvalidDataException){
-                retryClean=true;
-                if(File.Exists(part))File.Delete(part);
-                if(attempts==0)throw;
-            }catch(WebException){ token.ThrowIfCancellationRequested(); }
-             catch(IOException){ token.ThrowIfCancellationRequested(); }
+                    File.Move(part,package);return;
+                }catch(InvalidDataException){
+                    token.ThrowIfCancellationRequested();
+                    invalid=true;
+                    if(File.Exists(part))File.Delete(part);
+                    // The fixed URL may already point to the next signed release.
+                    if(route==Website && rotated(release,token))throw new ReleaseChangedException();
+                    if(resumed && attempt==0)continue;
+                }catch(WebException){token.ThrowIfCancellationRequested();}
+                 catch(IOException){token.ThrowIfCancellationRequested();}
+                 catch(UriFormatException){token.ThrowIfCancellationRequested();}
+                break;
+            }
         }
-        if(retryClean)throw new InvalidDataException();
+        if(invalid)throw new InvalidDataException();
         throw new IOException("下载未完成。");
     }
 }

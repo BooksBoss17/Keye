@@ -269,7 +269,7 @@
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.26.5">
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.26.6">
         <div id="updatePanel" class="prefs-card" hidden>
           <div class="prefs-row">
             <div><strong>软件更新</strong><p id="updateSummary" role="status"></p></div>
@@ -292,7 +292,7 @@
           </label>
           <label class="prefs-row"><span>自动在后台下载更新<small>下载完成后由你确认安装和重启。</small></span>
             <input type="checkbox" id="autoDownload" /></label>
-          <label class="prefs-row"><span>使用公共下载加速（GH-Proxy）<small>开启后会向第三方请求公开发行文件，失败时回到 GitHub。</small></span><input type="checkbox" id="accelerateUpdate" /></label>
+          <label class="prefs-row"><span>允许使用备用镜像（GH-Proxy）<small>优先从可页官网检查和下载更新，其次使用 GitHub。勾选后，两者都不可用时才会向第三方镜像请求公开发行文件。</small></span><input type="checkbox" id="accelerateUpdate" /></label>
         </div>
         <div class="product-intro">
           <img src="/studio-mark.png" width="66" height="66" alt="" />
