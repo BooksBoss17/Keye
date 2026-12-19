@@ -474,6 +474,7 @@ class HTTP(BaseHTTPRequestHandler):
             "/editor.css",
             "/ribbon.css",
             "/home.js",
+            "/problem.js",
             "/updates.js",
             "/home.css",
             "/workspace.js",
@@ -568,6 +569,17 @@ class HTTP(BaseHTTPRequestHandler):
             return
         if write:
             size = int(self.headers.get("Content-Length", "0"))
+            if path == "/api/home/report":
+                import app_feedback
+                binary = self.headers.get_content_type() == "application/octet-stream"
+                meta = int(self.headers.get("X-Keye-Meta", "0")) if binary else size
+                if (not (binary or self.headers.get_content_type() == "application/json") or
+                        not 0 < meta <= min(size, app_feedback.MAX_META) or size > app_feedback.MAX_BODY):
+                    self.send(400, {"error": "请检查反馈格式和长度"})
+                    return
+                fields = json.loads(self.rfile.read(meta))
+                self.send(*app_feedback.submit(fields, self.rfile, size-meta))
+                return
             if path == "/api/feedback-file":
                 check("Content-Length" in self.headers and size >= 0, "缺少文件大小")
                 name = unquote(self.headers.get("X-Filename", ""))

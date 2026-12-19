@@ -17,7 +17,7 @@
     const left = Math.max(10, Math.min(box.left, innerWidth - details.offsetWidth - 10));
     const bottom = Math.max(10, innerHeight - box.top + 8);
     details.style.setProperty("--update-left", left + "px");
-    details.style.setProperty("--update-bottom", Math.min(bottom, Math.max(10, innerHeight - 175)) + "px");
+    details.style.setProperty("--update-bottom", Math.min(bottom, Math.max(10, innerHeight - 125)) + "px");
   }
   function reveal() {
     clearTimeout(leaveTimer);
@@ -64,7 +64,7 @@
   document.addEventListener("pointerdown", e => { if (!dock.contains(e.target)) hide(); });
   window.addEventListener("blur", hide);
   window.addEventListener("resize", position);
-  byId("updateDock").closest(".sidebar").addEventListener("scroll", position);
+  dock.closest(".sidebar").addEventListener("scroll", position);
 
   function perform() {
     if (stage === "ready") {

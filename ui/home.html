@@ -71,6 +71,7 @@
         </button>
         <button id="concealed"><svg aria-hidden="true"><use href="#eye-off" /></svg>已隐藏</button>
       </nav>
+    <div id="homeQuick" aria-label="更新与反馈" role="group">
       <div id="updateDock" hidden>
         <button type="button" id="updateAction" aria-expanded="false" aria-controls="updateDetails">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M12 3v12m-5-5 5 5 5-5"/></svg>
@@ -78,6 +79,11 @@
         </button>
         <section id="updateDetails" aria-label="新版本信息" hidden></section>
       </div>
+      <button id="reportProblem" type="button" aria-haspopup="dialog" aria-controls="problemDialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17 3 20V5.8A1.8 1.8 0 0 1 4.8 4h14.4A1.8 1.8 0 0 1 21 5.8v9.4a1.8 1.8 0 0 1-1.8 1.8Z"/><path d="M7.5 9h9M7.5 12.5H13"/></svg>
+        反馈问题
+      </button>
+    </div>
       <footer>
         <svg aria-hidden="true"><use href="#storage" /></svg>
           <span>本机幻灯片库<br />项目作者（GitHub 账号）<br />BooksBoss17</span>
@@ -157,6 +163,62 @@
         <button type="button" id="openFormat" aria-haspopup="dialog" aria-controls="librarySettings">HTMLPPT 格式声明</button>
       </footer>
     </main>
+    <dialog id="problemDialog" aria-labelledby="problemTitle">
+      <div class="problem-head">
+        <h2 id="problemTitle">反馈问题</h2>
+        <span id="problemVersion"></span>
+        <button id="problemClose" type="button" aria-label="关闭反馈窗口">×</button>
+      </div>
+      <form id="problemForm" autocomplete="off">
+        <div class="problem-body">
+          <fieldset>
+            <legend>反馈类型</legend>
+            <div class="problem-kinds">
+              <label><input type="radio" name="kind" value="bug" checked><span>功能异常</span></label>
+              <label><input type="radio" name="kind" value="idea"><span>改进建议</span></label>
+              <label><input type="radio" name="kind" value="other"><span>其他</span></label>
+            </div>
+          </fieldset>
+          <label for="problemText" id="problemPrompt">你遇到了什么问题？</label>
+          <div class="problem-input">
+            <textarea id="problemText" name="description" autofocus required maxlength="2000" rows="5"
+              placeholder="例如，放映时切到下一页，刚才的批注还留在屏幕上。" aria-describedby="problemPrivacy"></textarea>
+            <small id="problemCount">0 / 2000</small>
+          </div>
+          <details id="problemSteps">
+            <summary>补充复现步骤 <small>选填</small></summary>
+            <textarea name="steps" aria-label="复现步骤" maxlength="1000" rows="3"
+              placeholder="可以按顺序写下点过的按钮、看到的提示和预期结果。"></textarea>
+          </details>
+          <div id="problemFiles">
+            <input id="problemFile" type="file" multiple hidden accept=".png,.jpg,.jpeg,.gif,.webp,.bmp,.pdf,.ppt,.pptx,.htmlppt,.html,.txt,.log,.mp4,.webm,.mov">
+            <button type="button" id="attachProblem">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11.7-8.8 8.7a6 6 0 0 1-8.4-8.5l9.8-9.7a4 4 0 0 1 5.7 5.6L8.6 17.5a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
+              <span>添加附件</span>
+            </button>
+            <small id="problemFileTip">可拖入文件或粘贴截图，最多 3 个，共 100 MB</small>
+          </div>
+          <ul id="problemFileList" aria-label="待发送的附件" hidden></ul>
+          <p role="status" id="problemFileError" hidden></p>
+          <p role="status" id="problemUpload" hidden></p>
+          <p id="problemPrivacy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v6c0 4-4 7.5-8 9-4-1.5-8-5-8-9V6z"/><path d="m8.5 11.5 2.5 2.5 4.5-5"/></svg><span>只发送本次填写的内容、所选附件和可页版本。请先移除附件和文字中的密码、密钥及学生个人信息。</span></p>
+          <p id="problemError" role="alert" hidden></p>
+        </div>
+        <div class="problem-actions">
+          <button type="button" id="problemCancel">取消</button>
+          <button type="submit" id="problemSubmit" class="problem-primary" disabled>提交反馈</button>
+        </div>
+      </form>
+      <div id="problemDone" hidden>
+        <div class="problem-receipt" role="status">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>
+          <h3>反馈已收到</h3>
+          <p>感谢你的反馈。后续提到这个问题时，可以告诉我们反馈编号。</p>
+          <div>反馈编号 <strong id="problemNumber"></strong><button type="button" id="copyProblem">复制</button></div>
+        </div>
+        <div class="problem-actions"><button type="button" class="problem-primary" id="finishProblem">完成</button></div>
+      </div>
+    </dialog>
     <div id="notice" role="status" aria-atomic="true"></div>
     <div id="deckMenu" role="menu" aria-label="幻灯片操作" hidden>
       <button role="menuitem" data-action="open">打开</button>
@@ -269,7 +331,7 @@
         <ul id="cacheFiles" class="prefs-card" aria-label="各幻灯片文件的网页缓存"></ul>
         <p id="cacheStatus" role="status"></p>
       </section>
-      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.26.7">
+      <section class="statement" data-page="about" data-title="关于可页" data-scope="版本 1.26.8">
         <div id="updatePanel" class="prefs-card" hidden>
           <div class="prefs-row">
             <div><strong>软件更新</strong><p id="updateSummary" role="status"></p></div>
@@ -411,5 +473,6 @@
     <script src="/web-storage.js"></script>
     <script src="/home.js"></script>
     <script src="/updates.js"></script>
+    <script src="/problem.js"></script>
   </body>
 </html>
