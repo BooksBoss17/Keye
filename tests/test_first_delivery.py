@@ -185,6 +185,60 @@ class FirstDelivery(unittest.TestCase):
             fn.assert_called_once()
         self.assertEqual(self.signal()["reason"],"busy")
 
+    def test_occluded_workbuddy_refreshes_only_once_and_keeps_the_same_message(self):
+        self.pair()
+        task=self.send()
+        with patch.object(notify,"workbuddy",return_value="proof_missing") as fn:
+            for _ in range(4):
+                self.expire()
+                notify.dispatch_one(self.store)
+            self.assertEqual([c.args[0] for c in fn.call_args_list],["notify","refresh","notify","notify"])
+            self.assertTrue(all(c.args[2]==task for c in fn.call_args_list))
+            self.assertTrue(self.signal()["autoRetry"])
+        self.complete("请检查附件",task)
+
+    def test_refresh_diagnostic_cannot_become_delivery_or_second_activation(self):
+        self.pair()
+        task=self.send()
+        with patch.object(notify,"workbuddy",side_effect=["proof_missing","refresh_no_pane","proof_missing"]) as fn:
+            for _ in range(3):
+                self.expire()
+                notify.dispatch_one(self.store)
+            self.assertEqual([c.args[0] for c in fn.call_args_list],["notify","refresh","notify"])
+            self.assertEqual(self.signal()["stage"],"proof_missing")
+        with self.store.db() as db:
+            stages=db.execute("SELECT stage FROM chat_notice_attempts WHERE task=? ORDER BY seq",(task,)).fetchall()
+            self.assertEqual([r["stage"] for r in stages],["proof_missing","refresh_no_pane","proof_missing"])
+        self.complete("请检查附件",task)
+
+    def test_recovery_revalidates_before_launch_and_before_send(self):
+        with patch.object(notify.subprocess,"Popen") as child:
+            self.assertEqual(notify.workbuddy("refresh","proof","message",confirm=lambda:False),"busy")
+            child.assert_not_called()
+        import io
+        for allowed in (False,True):
+            pipe=Mock()
+            pipe.stdin=io.StringIO()
+            pipe.stdout=io.StringIO("confirm\nsent\n")
+            result=notify._prepared_delivery(pipe,lambda:allowed,refresh=True)
+            self.assertEqual(result,"sent" if allowed else "busy")
+            self.assertEqual(pipe.stdin.getvalue(),"refresh\n"+("deliver\n" if allowed else ""))
+
+    def test_refresh_is_not_for_legacy_or_delayed_or_ambiguous_delivery(self):
+        for wake in ("sent","uncertain","ready"):
+            item={"host":"WorkBuddy","policy":"bridge","wake":wake,"failures":1}
+            self.assertFalse(notify._refresh_once(None,item))
+        self.pair()
+        self.send()
+        self.expire()
+        with patch.object(notify,"workbuddy",return_value="proof_missing") as fn:
+            notify.dispatch_one(self.store)
+            with self.store.db() as db:
+                db.execute("UPDATE chat_notice_attempts SET started=started-60")
+            self.expire()
+            notify.dispatch_one(self.store)
+            self.assertEqual([c.args[0] for c in fn.call_args_list],["notify","notify"])
+
     def test_sharing_violation_retry_keeps_task_identity(self):
         self.pair()
         task=self.send()

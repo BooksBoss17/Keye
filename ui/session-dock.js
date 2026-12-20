@@ -135,7 +135,7 @@ const SessionDock = (() => {
         return make("处理中","on","原聊天已取到留言，后续要求可以排队。",last.state==="received"?"已领取":"等待确认领取");
       if(last?.state==="queued"){
         const reason=status.reason || last.wake;
-        if(host==="WorkBuddy" && status.stage==="proof_missing" && (reason==="retrying" || status.autoRetry))
+        if(host==="WorkBuddy" && status.stage==="proof_missing" && status.autoRetry)
           return make("核对原聊天","attention",recoveryHint(status.stage)+" 留言已保存，找到后自动提醒，无需重发。","正在核对原聊天");
         if(reason==="unavailable"){
           if(status.autoRetry){
@@ -274,8 +274,8 @@ const SessionDock = (() => {
     if(!link || !history.some(m=>m.id===id && m.link===link.id && m.state==="queued"))return "";
     const signal=link.delivery;
     if(signal?.mode==="notify" && signal.task===id){
-      if(signal.stage==="proof_missing" && (signal.autoRetry || signal.reason==="retrying"))
-        return "请在 WorkBuddy 原聊天中滚到配对回执，可页会自动重试，无需重发";
+      if(signal.stage==="proof_missing" && signal.autoRetry)
+        return "请打开 WorkBuddy 的原聊天，可页会自动重试，无需重发";
       if(signal.autoRetry)return "留言已保存，正在自动重试";
       return ({checking_receipt:"正在核对原聊天是否已领取，无需重发",unavailable:"留言已保存，可重试提醒",uncertain:"提醒待确认，请检查原聊天",
         delayed:"留言尚未领取，请检查原聊天",retrying:"正在重试提醒",sent:"已提醒，等待领取",
@@ -329,7 +329,7 @@ const SessionDock = (() => {
   }
   function recoveryHint(stage){
     return ({locked:"投递程序暂时被占用。",launch_failed:"投递程序暂时无法启动。",
-      window_missing:"请打开 WorkBuddy 的原聊天。",proof_missing:"请打开 WorkBuddy 原聊天，向上滚到「可页已配对」或上次的留言提醒。",
+      window_missing:"请打开 WorkBuddy 的原聊天。",proof_missing:"请打开 WorkBuddy 原聊天。如果仍未收到，请滚到「可页已配对」或上次留言提醒。",
       controls_missing:"正在等待 WorkBuddy 输入框就绪。",preflight_failed:"正在重新检查 WorkBuddy 窗口。"
     })[stage] || "正在等待 WorkBuddy 就绪。";
   }

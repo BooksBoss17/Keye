@@ -4,7 +4,7 @@
 
 The Keye ACP adapter adds scoped plugins, questions, goal completion and manual compaction to the upstream ACP entry point. Additional DeepSeek Harness modules (tool-todo, tool-ask-user, tool-goal, time-context and tool-skill) are version 0.3.0-rc.2, copyright 2026 DeepSeek, MIT. Each package includes its license. The image pipeline includes Sharp 0.35.5, @img/colour, detect-libc and the Windows x64 Sharp library. The latter includes dynamically linked libvips. Refer to native/THIRD_PARTY.txt and native/node_modules/@img/sharp-win32-x64/README.md for the component licenses and sources.
 
-Desktop 1.26.8 includes a scoped DeepSeek Harness 0.3.0-rc.1 runtime with Node.js 24.22.3. See native/PACKAGES.json for exact package versions, native/THIRD_PARTY.txt for the bundled copyright, license and notice texts, and native/NODE-LICENSE for the Node.js distribution. Upstream projects include https://github.com/deepseek-ai/deepseek-harness and https://nodejs.org/.
+Desktop 1.26.12 includes a scoped DeepSeek Harness 0.3.0-rc.1 runtime with Node.js 24.22.3. See native/PACKAGES.json for exact package versions, native/THIRD_PARTY.txt for the bundled copyright, license and notice texts, and native/NODE-LICENSE for the Node.js distribution. Upstream projects include https://github.com/deepseek-ai/deepseek-harness and https://nodejs.org/.
 
 源码树中的 `desktop/setup/dsh-acp-runtime.zip` 收录运行所需的文本文件。包内 `PACKAGES.json`、`THIRD_PARTY.txt` 和 `NODE-LICENSE` 分别保存包版本、上游声明和 Node.js 许可。安装后可在 `native` 目录查阅。Windows 平台文件、Sharp 及其运行依赖由构建器按 `native_packages.json` 中的来源和 SHA-256 获取并验证。
 

@@ -16,7 +16,7 @@ internal static class WorkBuddyDelivery
     static readonly IUIAutomation Uia=(IUIAutomation)new CUIAutomation8();
     const int Edit=50004, Button=50000, Text=50020;
     // One request per process. After this boundary, never assume it is safe to retry.
-    static bool inputStarted, prepare;
+    static bool inputStarted, prepare, refresh;
     static IUIAutomationElement[] Find(IUIAutomationElement root,int type)
     {
         var cache=Uia.CreateCacheRequest();
@@ -167,6 +167,227 @@ internal static class WorkBuddyDelivery
             return "idle";
         return "invoked";
     }
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint size, tick; }
+    static uint LastActivity()
+    {
+        var info=new LastInput {size=8};
+        return GetLastInputInfo(ref info)?info.tick:0;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct Point {public int x,y;}
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr handle,uint flags);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr window,ref Point point);
+    [DllImport("user32.dll")] static extern IntPtr ChildWindowFromPointEx(IntPtr window,Point point,uint flags);
+    // With the owner's approval, the original Keye editor may still overlap
+    // WorkBuddy. Resolve a hit inside that exact WorkBuddy window. No global
+    // mouse events or changes to the system's foreground policy.
+    static bool Wheel(IntPtr window,int x,int y,int ticks)
+    {
+        var screen=new Point{x=x,y=y};
+        IntPtr hit=WindowFromPoint(screen);
+        IntPtr foreground=GetForegroundWindow();
+        if(hit==IntPtr.Zero || !OwnsView(window) || IsIconic(window) ||
+           GetAsyncKeyState(0x11)<0 || GetAsyncKeyState(0x10)<0 || GetAsyncKeyState(0x12)<0 ||
+           GetAsyncKeyState(1)<0 || GetAsyncKeyState(2)<0)return false;
+        if(GetAncestor(hit,2)!=window) {
+            if(foreground!=grantedOwner || GetAncestor(hit,2)!=grantedOwner)return false;
+            hit=window;
+            for(int depth=0;depth<5;depth++) {
+                Point local=screen;
+                if(!ScreenToClient(hit,ref local))return false;
+                var child=ChildWindowFromPointEx(hit,local,7);
+                if(child==IntPtr.Zero)return false;
+                if(child==hit)break;
+                hit=child;
+            }
+        }
+        if(GetAncestor(hit,2)!=window || GetForegroundWindow()!=foreground)return false;
+        IntPtr result;
+        return SendMessageTimeout(hit,0x020A,new IntPtr((ticks*120)<<16),
+            new IntPtr((y<<16)|(x&65535)),2,160,out result)!=IntPtr.Zero;
+    }
+
+    static IntPtr grantedOwner;
+    static bool OwnsView(IntPtr window)
+    {
+        var current=GetForegroundWindow();
+        return current==window || (grantedOwner!=IntPtr.Zero && current==grantedOwner);
+    }
+
+    // Restrict navigation to one vertical message viewport above the
+    // composer. Never choose the sidebar or a second ambiguous pane.
+    static IUIAutomationScrollPattern ChatHistory(IUIAutomationElement root,out int scrollX,out int scrollY)
+    {
+        scrollX=scrollY=0;
+        var fields=Find(root,Edit).Where(x=>x.CurrentIsEnabled!=0 && x.CurrentIsOffscreen==0).ToArray();
+        if(fields.Length!=1 || fields[0].CurrentIsPassword!=0)return null;
+        var editor=fields[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
+        if(editor==null || editor.CurrentIsReadOnly!=0 || !Empty(editor.CurrentValue))return null;
+        var buttons=Find(root,Button).Where(x=>x.CurrentIsOffscreen==0).ToArray();
+        if(buttons.Any(x=>IsStop(x.CachedName)) ||
+           buttons.Count(x=>x.CachedName=="发送" && x.CurrentIsEnabled==0)!=1)return null;
+        var box=fields[0].CurrentBoundingRectangle;
+        int width=box.right-box.left;
+        if(width<120)return null;
+        var panes=root.FindAll(TreeScope.TreeScope_Descendants,Uia.CreatePropertyCondition(30034,true));
+        IUIAutomationScrollPattern pane=null;
+        for(int i=0;i<panes.Length;i++) {
+            var element=panes.GetElement(i);
+            var r=element.CurrentBoundingRectangle;
+            if(r.bottom-r.top<100 || r.bottom>box.top+12 || r.bottom<box.top-200 ||
+               r.left>box.left+width/4 || r.right<box.right-width/4 || element.CurrentIsOffscreen!=0)continue;
+            var scroll=element.GetCurrentPattern(10004) as IUIAutomationScrollPattern;
+            if(scroll==null || scroll.CurrentVerticallyScrollable==0)continue;
+            if(pane!=null)return null;
+            pane=scroll;
+        }
+        var bounds=root.CurrentBoundingRectangle;
+        int left=box.left+width/4,right=box.right-width/4;
+        int high=bounds.top+75,low=box.top-35;
+        if(low-high>=90) {
+            int center=(high+low)/2;
+            // Require an actual chat text row aligned with the composer.
+            foreach(var text in Find(root,Text).Reverse().Take(80)) {
+                if(text.CurrentIsOffscreen!=0 || String.IsNullOrWhiteSpace(text.CachedName))continue;
+                var r=text.CurrentBoundingRectangle;
+                if(r.top<high || r.bottom>low || r.left<box.left-60 || r.left>right ||
+                   r.right<box.left-55 || r.bottom<=r.top)continue;
+                scrollX=(left+right)/2;
+                scrollY=center;
+                break;
+            }
+        }
+        return pane;
+    }
+
+    static string ReadRecentScreens(IntPtr window,string[] args,uint activity,int x,int y)
+    {
+        if(x==0 && y==0)return "refresh_no_pane";
+        int steps=0;
+        try {
+            for(int i=0;i<9;i++) {
+                if(LastActivity()!=activity || !OwnsView(window))return "busy";
+                if(!Wheel(window,x,y,2))return "refresh_no_scroll";
+                steps++;
+                Thread.Sleep(190);
+                if(LastActivity()!=activity || !OwnsView(window))return "busy";
+                var fresh=Uia.ElementFromHandle(window);
+                if(HasProof(fresh,args[1]))return SendVerified(window,fresh,args,activity);
+            }
+            return "refresh_not_found";
+        } finally {
+            if(steps>0 && OwnsView(window) && (LastActivity()==activity || inputStarted))
+                Wheel(window,x,y,-2*steps);
+        }
+    }
+
+    static string LocateReceipt(IntPtr window,IUIAutomationElement root,string[] args,uint activity)
+    {
+        int x,y;
+        var pane=ChatHistory(root,out x,out y);
+        if(pane==null)return ReadRecentScreens(window,args,activity,x,y);
+        double original=pane.CurrentVerticalScrollPercent, view=pane.CurrentVerticalViewSize;
+        if(!(original>0 && original<=100 && view>0 && view<100))return "refresh_no_range";
+        var timer=Stopwatch.StartNew();
+        bool moved=false;
+        try {
+            double stride=78*view/(100-view);
+            for(int i=1;i<=6 && timer.ElapsedMilliseconds<2100;i++){
+                // Overlap recent viewports, then check the pairing at the top.
+                double target=i==6?0:Math.Max(0,original-stride*i);
+                if(!OwnsView(window) || LastActivity()!=activity)return "busy";
+                try {pane.SetScrollPercent(-1,target);}
+                catch(COMException) {
+                    if(!moved)return ReadRecentScreens(window,args,activity,x,y);
+                    return "refresh_no_scroll";
+                }
+                moved=true;
+                Thread.Sleep(180);
+                if(i==1 && Math.Abs(pane.CurrentVerticalScrollPercent-original)<.01 &&
+                   Math.Abs(target-original)>1 && x!=0)
+                    return ReadRecentScreens(window,args,activity,x,y);
+                if(!OwnsView(window) || LastActivity()!=activity)return "busy";
+                var fresh=Uia.ElementFromHandle(window);
+                if(HasProof(fresh,args[1]))return SendVerified(window,fresh,args,activity);
+                if(target==0)break;
+            }
+            return "refresh_not_found";
+        } finally {
+            try {
+                if(moved && OwnsView(window) && (inputStarted || LastActivity()==activity))
+                    pane.SetScrollPercent(-1,original);
+            } catch(COMException) { } // The client may have replaced the pane after sending.
+        }
+    }
+
+    // An occluded Chromium conversation may expose only an old accessibility
+    // tree. Ask our foreground editor to reveal it once. Never type, click,
+    // or choose a conversation to establish identity.
+    static string RefreshProof(IntPtr window,IUIAutomationElement root,string[] args)
+    {
+        var previous=GetForegroundWindow();
+        long token;
+        if(previous==window || !KeyeIsForeground() || IsIconic(window) || !IsWindowVisible(window) ||
+           !Int64.TryParse(Environment.GetEnvironmentVariable("KEYE_WINDOW_DELIVERY_TOKEN"),out token))
+            return "proof_missing";
+        var fields=Find(root,Edit).Where(x=>x.CurrentIsOffscreen==0 && x.CurrentIsEnabled!=0).ToArray();
+        // Fully covered windows can expose no controls. No input is allowed
+        // until the complete live composer and proof have both reappeared.
+        if(fields.Length>1)return "busy";
+        if(fields.Length==1) {
+            if(fields[0].CurrentIsPassword!=0)return "busy";
+            var field=fields[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
+            if(field==null || field.CurrentIsReadOnly!=0 || !Empty(field.CurrentValue))return "busy";
+        }
+        if(Find(root,Button).Any(x=>x.CurrentIsOffscreen==0 && (IsStop(x.CachedName) ||
+           ((x.CachedName=="发送" || x.CachedName=="Send") && x.CurrentIsEnabled!=0))))return "busy";
+        uint activity=LastActivity();
+        if(activity==0 || unchecked((uint)Environment.TickCount-activity)<650 ||
+           previous!=GetForegroundWindow())return "proof_missing";
+        IntPtr accepted;
+        try {
+            if(SendMessageTimeout(previous,0x8052,window,new IntPtr(token),2,650,out accepted)==IntPtr.Zero ||
+               accepted!=new IntPtr(1))return "proof_missing";
+            grantedOwner=previous;
+            // The editor and the delegated helper have separate foreground
+            // grants. If Windows keeps Keye active, inspect the target in place.
+            if(GetForegroundWindow()==previous && LastActivity()==activity)SetForegroundWindow(window);
+            for(int i=0;i<12;i++) {
+                Thread.Sleep(80);
+                if(LastActivity()!=activity)return "busy";
+                IntPtr current=GetForegroundWindow();
+                if(current==previous) {
+                    // The existing editor has approved this activation. If it
+                    // only flashed the taskbar, request accessible focus on the
+                    // verified empty control without typing or activating a tab.
+                    if(i==2 && fields.Length==1 && LastActivity()==activity) {
+                        var field=fields[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
+                        if(field!=null && Empty(field.CurrentValue) && GetForegroundWindow()==previous)
+                            fields[0].SetFocus();
+                    }
+                    continue;
+                }
+                if(current!=window)return "busy";
+                var fresh=Uia.ElementFromHandle(window);
+                if(!HasProof(fresh,args[1]))continue;
+                if(LastActivity()!=activity || GetForegroundWindow()!=window)return "busy";
+                return SendVerified(window,fresh,args,activity);
+            }
+            if(!OwnsView(window) || LastActivity()!=activity)return "busy";
+            var target=Uia.ElementFromHandle(window);
+            if(HasProof(target,args[1]))return SendVerified(window,target,args,activity);
+            return LocateReceipt(window,target,args,activity);
+        } finally {
+            grantedOwner=IntPtr.Zero;
+            if(GetForegroundWindow()==window && (inputStarted || LastActivity()==activity))
+                SetForegroundWindow(previous);
+        }
+    }
     static string Deliver(string[] args)
     {
         if((args.Length!=3 && args.Length!=4) || !Regex.IsMatch(args[1],"^[0-9a-f]{64}(,[0-9a-f]{64}){0,5}$") ||
@@ -180,52 +401,69 @@ internal static class WorkBuddyDelivery
             if(!roots.Any(path=>bin.StartsWith(Path.Combine(path,"WorkBuddy")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)))continue;
             foundWindow=true;
             var root=Uia.ElementFromHandle(proc.MainWindowHandle);
-            if(!HasProof(root,args[1]) && !(args[0]=="notify" && args.Length==4 && OpenNamedChat(root,args[3],args[1]))) continue;
+            if(!HasProof(root,args[1])) {
+                if(refresh)return RefreshProof(proc.MainWindowHandle,root,args);
+                if(!(args[0]=="notify" && args.Length==4 && OpenNamedChat(root,args[3],args[1])))continue;
+            }
             if(args[0]=="stop" && args[1]==Hash(args[2]))return RequestStop(root,args[1]);
             if(args[0]=="verify")return "verified";
             if(args[0]!="notify")return "unavailable";
-            var composers=Find(root,Edit).Where(x=>x.CurrentIsEnabled!=0 && x.CurrentIsOffscreen==0 && x.CurrentIsPassword==0).ToArray();
-            var send=Find(root,Button).Where(x=>x.CachedName=="发送" && x.CurrentIsOffscreen==0).ToArray();
-            if(composers.Length!=1 || send.Length!=1)return "busy";
-            var editor=composers[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
-            var invoke=send[0].GetCurrentPattern(10000) as IUIAutomationInvokePattern;
-            if(editor==null || invoke==null)return "controls_missing";
-            string message="可页有新留言（"+args[2]+"）。请用原凭据调用 studio_session_receive（timeout=0）领取。仅处理 message，先确认再回写。在本聊天展示问题与完整答复，按回复回执 next 等候下一条。超时、取消、打断或错误时停止，不轮询。";
-            if(args[1]==Hash(args[2])) {
-                // Follow up only if the original notification is visible, the
-                // editor is empty, and the client is not already working.
-                if(!Empty(editor.CurrentValue) || Find(root,Button).Any(x=>x.CurrentIsOffscreen==0 && IsStop(x.CachedName)))return "busy";
-                message="可页有新留言（"+args[2]+"）。这是同一条待领取留言的接收检查。仅当上一条还未领取时，用原凭据调用 studio_session_receive（timeout=0）。只处理返回的同编号 message，先确认再回写，按回执接续。已处理过、取消或超时则停止。";
-            }
-            bool resume=Clean(editor.CurrentValue)==message;
-            if(resume)inputStarted=true;
-            if(editor.CurrentIsReadOnly!=0 || (!resume && (!Empty(editor.CurrentValue) || send[0].CurrentIsEnabled!=0)))return "busy";
-            var previous=GetForegroundWindow();
-            if(previous!=proc.MainWindowHandle) {
-                uint foregroundPid;GetWindowThreadProcessId(previous,out foregroundPid);
-                using(var other=Process.GetProcessById((int)foregroundPid))
-                    if(other.ProcessName!="Keye" && other.ProcessName!="ClasspageStudio")return "busy";
-            }
-            try {
-                if(prepare) {
-                    Console.WriteLine("confirm");
-                    Console.Out.Flush();
-                    if(Console.ReadLine()!="deliver")return "busy";
-                    // A tab or draft may have changed while the owner checked the queue.
-                    if(previous!=GetForegroundWindow() || !HasProof(root,args[1]) ||
-                       (resume ? Clean(editor.CurrentValue)!=message : !Empty(editor.CurrentValue)))return "busy";
-                }
-                if(!resume && !EnterText(proc.MainWindowHandle,composers[0],message))
-                    return !inputStarted && Empty(editor.CurrentValue)?"busy":"uncertain";
-                for(int i=0;i<40 && (Clean(editor.CurrentValue)!=message || send[0].CurrentIsEnabled==0);i++)Thread.Sleep(50);
-                if(!HasProof(root,args[1]) || send[0].CurrentIsEnabled==0 || Clean(editor.CurrentValue)!=message)return "uncertain";
-                invoke.Invoke();
-                return "sent";
-            } finally {
-                if(previous!=proc.MainWindowHandle && GetForegroundWindow()==proc.MainWindowHandle)SetForegroundWindow(previous);
-            }
+            return SendVerified(proc.MainWindowHandle,root,args,0);
         }
         return args[0]=="notify" ? (foundWindow ? "proof_missing" : "window_missing") : "unavailable";
+    }
+    static string SendVerified(IntPtr window,IUIAutomationElement root,string[] args,uint activity)
+    {
+        var composers=Find(root,Edit).Where(x=>x.CurrentIsEnabled!=0 && x.CurrentIsOffscreen==0 && x.CurrentIsPassword==0).ToArray();
+        var send=Find(root,Button).Where(x=>x.CachedName=="发送" && x.CurrentIsOffscreen==0).ToArray();
+        if(composers.Length!=1 || send.Length!=1)return "busy";
+        var editor=composers[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
+        var invoke=send[0].GetCurrentPattern(10000) as IUIAutomationInvokePattern;
+        if(editor==null || invoke==null)return "controls_missing";
+        string message="可页有新留言（"+args[2]+"）。请用原凭据调用 studio_session_receive（timeout=0）领取。仅处理 message，先确认再回写。在本聊天展示问题与完整答复，按回复回执 next 等候下一条。超时、取消、打断或错误时停止，不轮询。";
+        if(args[1]==Hash(args[2])) {
+            // Follow up only if the original notification is visible, the
+            // editor is empty, and the client is not already working.
+            if(!Empty(editor.CurrentValue) || Find(root,Button).Any(x=>x.CurrentIsOffscreen==0 && IsStop(x.CachedName)))return "busy";
+            message="可页有新留言（"+args[2]+"）。这是同一条待领取留言的接收检查。仅当上一条还未领取时，用原凭据调用 studio_session_receive（timeout=0）。只处理返回的同编号 message，先确认再回写，按回执接续。已处理过、取消或超时则停止。";
+        }
+        bool resume=Clean(editor.CurrentValue)==message;
+        if(resume)inputStarted=true;
+        if(editor.CurrentIsReadOnly!=0 || (!resume && (!Empty(editor.CurrentValue) || send[0].CurrentIsEnabled!=0)))return "busy";
+        var previous=GetForegroundWindow();
+        if(previous!=window) {
+            uint foregroundPid;GetWindowThreadProcessId(previous,out foregroundPid);
+            using(var other=Process.GetProcessById((int)foregroundPid))
+                if(other.ProcessName!="Keye" && other.ProcessName!="ClasspageStudio")return "busy";
+        }
+        try {
+            if(prepare) {
+                Console.WriteLine("confirm");
+                Console.Out.Flush();
+                if(Console.ReadLine()!="deliver")return "busy";
+                // A tab or draft may have changed while the owner checked the queue.
+                if((activity!=0 && (!OwnsView(window) || LastActivity()!=activity)) || previous!=GetForegroundWindow() || !HasProof(root,args[1]) ||
+                   (resume ? Clean(editor.CurrentValue)!=message : !Empty(editor.CurrentValue)))return "busy";
+            }
+            if(activity!=0 && (!OwnsView(window) || LastActivity()!=activity))return "busy";
+            if(!resume && !EnterText(window,composers[0],message)) {
+                if(inputStarted || !Empty(editor.CurrentValue))return "uncertain";
+                if(activity==0 || GetForegroundWindow()!=grantedOwner || LastActivity()!=activity ||
+                   !HasProof(root,args[1]) || send[0].CurrentIsEnabled!=0 ||
+                   !Empty(editor.CurrentValue) || GetForegroundWindow()!=grantedOwner ||
+                   LastActivity()!=activity)return "busy";
+                // Only the original UIA composer can be written, with the
+                // exact identity checked again before the normal send invoke.
+                inputStarted=true;
+                editor.SetValue(message);
+            }
+            for(int i=0;i<40 && (Clean(editor.CurrentValue)!=message || send[0].CurrentIsEnabled==0);i++)Thread.Sleep(50);
+            if(!HasProof(root,args[1]) || send[0].CurrentIsEnabled==0 || Clean(editor.CurrentValue)!=message)return "uncertain";
+            invoke.Invoke();
+            return "sent";
+        } finally {
+            if(previous!=window && GetForegroundWindow()==window)SetForegroundWindow(previous);
+        }
     }
     [MTAThread] static int Main(string[] args)
     {
@@ -246,7 +484,8 @@ internal static class WorkBuddyDelivery
                     request=Console.ReadLine();
                     if(request!="probe")return 0;
                 }
-                prepare=request=="prepare" && args.Length>0 && args[0]=="notify";
+                refresh=request=="refresh" && args.Length>0 && args[0]=="notify";
+                prepare=refresh || (request=="prepare" && args.Length>0 && args[0]=="notify");
                 if(!prepare && request!="ready")return 1;
             }
             Console.WriteLine(Deliver(args));

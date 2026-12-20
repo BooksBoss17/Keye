@@ -105,6 +105,12 @@ class WindowProbe:
 
 
 def workbuddy(mode, proof, message_id, label="", confirm=None, probe=None):
+    refresh = mode == "refresh"
+    if refresh:
+        if confirm is None or not confirm():
+            return "busy"
+        mode = "notify"
+        probe = None  # The foreground check is single-use, even if the editor is busy.
     helper=Path(__file__).with_name("WorkBuddyDelivery.exe")
     try:
         if not helper.is_file() or not proof:
@@ -126,7 +132,7 @@ def workbuddy(mode, proof, message_id, label="", confirm=None, probe=None):
             import ctypes
             ctypes.windll.user32.AllowSetForegroundWindow(child.pid)
         if confirm is not None and mode=="notify":
-            result=_prepared_delivery(child,confirm,reuse)
+            result=_prepared_delivery(child,confirm,reuse,refresh=refresh)
             if reuse and result=="busy_wait":
                 probe.keep(command,child)
                 child=None
@@ -152,14 +158,14 @@ def workbuddy(mode, proof, message_id, label="", confirm=None, probe=None):
                     child.communicate()
 
 
-def _prepared_delivery(child,confirm,reuse=False):
+def _prepared_delivery(child,confirm,reuse=False,*,refresh=False):
     # The helper may inspect the window, but cannot type until its one-use grant.
     timer=threading.Timer(10,child.kill)
     timer.daemon=True
     timer.start()
     granted=False
     try:
-        child.stdin.write("probe\n" if reuse else "prepare\n")
+        child.stdin.write("refresh\n" if refresh else "probe\n" if reuse else "prepare\n")
         child.stdin.flush()
         stage=child.stdout.readline().strip()
         if stage!="confirm":
@@ -288,6 +294,19 @@ def retry_notice(store, deck, room, link_id, task):
     return {}
 
 
+def _refresh_once(db,item):
+    # Only the first missed proof on a fresh, unsent queue head. An ambiguous
+    # invoke or the delayed follow-up must never trigger an activation.
+    if (item["host"]!="WorkBuddy" or item["wake"]!="unavailable" or
+            item["policy"]!="bridge" or item["failures"]!=1):
+        return False
+    history=db.execute("""SELECT stage,started FROM chat_notice_attempts
+                          WHERE task=? ORDER BY seq DESC LIMIT 5""",(item["id"],)).fetchall()
+    return (0<len(history)<5 and history[0]["stage"]=="proof_missing"
+            and 0<=time.time()-history[-1]["started"]<30
+            and all(row["stage"] in ("busy","locked","launch_failed") for row in history[1:]))
+
+
 def dispatch_one(store,probe=None):
     with store.db() as db:
         if not _due(db):return
@@ -296,6 +315,7 @@ def dispatch_one(store,probe=None):
         if not item:return
         db.execute("UPDATE session_messages SET wake='dispatching' WHERE id=?",(item["id"],))
         agent_stops.bind_turn(db, item)
+        refresh=_refresh_once(db,item)
         seq=_attempt(db,item["id"],"dispatching",time.time()) if item["host"]=="WorkBuddy" else None
         db.execute("""INSERT INTO chat_notices(task,stage,updated) VALUES(?,'dispatching',?)
                     ON CONFLICT(task) DO UPDATE SET stage=excluded.stage,updated=excluded.updated""",
@@ -314,7 +334,7 @@ def dispatch_one(store,probe=None):
                 args=("notify",link.digest(item["id"]),item["id"],"")
             else:
                 proof=window_proofs(store,item["link"],item["proof_hash"])
-                args=("notify",proof,item["id"],item["label"])
+                args=("refresh" if refresh else "notify",proof,item["id"],item["label"])
             if followup or item["policy"]=="bridge" or item["failures"]>=chat_delivery.NOTICE_LIMIT:
                 args+= (lambda:_still_pending(store,item,seq),)
                 if probe is not None:
@@ -328,6 +348,11 @@ def dispatch_one(store,probe=None):
     safe={"locked","launch_failed","window_missing","not_loaded","unavailable"}
     if item["host"]=="WorkBuddy":
         safe.update(("proof_missing","controls_missing","preflight_failed"))
+    diagnostic=None
+    if refresh and outcome in {"refresh_no_pane","refresh_no_range","refresh_no_scroll",
+                               "refresh_not_foreground","refresh_not_found"}:
+        diagnostic=outcome
+        outcome="proof_missing"
     stage=outcome if outcome in safe | {"sent","busy","uncertain"} else "uncertain"
     wake="unavailable" if stage in safe else stage
     failures=item["failures"]+1 if wake=="unavailable" else 0
@@ -351,7 +376,7 @@ def dispatch_one(store,probe=None):
         now=time.time()
         if seq is not None:
             db.execute("UPDATE chat_notice_attempts SET stage=?,finished=? WHERE task=? AND seq=?",
-                       (stage,now,item["id"],seq))
+                       (diagnostic or stage,now,item["id"],seq))
         changed=db.execute("UPDATE session_messages SET wake=?,retry_at=? WHERE id=? AND wake='dispatching'",
                            (wake,now+delay,item["id"]))
         if changed.rowcount:
