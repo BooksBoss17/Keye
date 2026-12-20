@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Web.Script.Serialization;
 using System.Diagnostics;
 using Microsoft.Win32;
@@ -83,15 +84,34 @@ internal static class UpdateProtocol {
         input.Position=0;
         if(input.Length!=release.bytes || Hash(input)!=release.sha256)throw new InvalidDataException();
     }
-    internal static void Store(string path,byte[] data){
+    // A scanner or a second reader can hold an NTFS handle briefly. Retry
+    // only the local operation. Never resend a request or retry a failed check.
+    internal static T LocalFile<T>(CancellationToken token,Func<T> operation){
+        for(int attempt=0;;attempt++){
+            token.ThrowIfCancellationRequested();
+            try{return operation();}
+            catch(Exception ex){
+                if(attempt>=4 || !(ex is IOException || ex is UnauthorizedAccessException))throw;
+                int code=ex.HResult & 65535;
+                if(code!=5 && code!=32 && code!=33 && code!=1175)throw;
+                int ms=20<<attempt;
+                if(token.CanBeCanceled)token.WaitHandle.WaitOne(ms);
+                else Thread.Sleep(ms);
+            }
+        }
+    }
+    internal static void Store(string path,byte[] data,CancellationToken token=default(CancellationToken)){
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{
             using(var s=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
                 s.Write(data,0,data.Length);s.Flush(true);
             }
-            if(File.Exists(path))File.Replace(tmp,path,null);
-            else File.Move(tmp,path);
+            LocalFile(token,delegate {
+                if(File.Exists(path))File.Replace(tmp,path,null);
+                else File.Move(tmp,path);
+                return true;
+            });
         }finally{if(File.Exists(tmp))File.Delete(tmp);}
     }
     internal static FileStream Lock(string folder){

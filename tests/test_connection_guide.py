@@ -23,25 +23,39 @@ class ProfileWriteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "mcp.json"
             path.write_bytes(b"before")
-            replace = os.replace
             attempts = []
 
             def retry(src, dst):
                 attempts.append(dst)
                 if len(attempts) == 1:
                     raise self.busy(5)
-                replace(src, dst)
+                # Keep the simulated schedule deterministic. An actual NTFS
+                # rename can add a second, unrelated sharing violation.
+                self.assertEqual(src.parent, path.parent)
+                self.assertEqual(src.read_bytes(), b"new")
+                dst.write_bytes(src.read_bytes())
 
-            with patch.object(setup.os, "replace", side_effect=retry), patch.object(setup.time, "sleep"):
+            with patch.object(setup, "os", wraps=os) as host, patch.object(setup, "time") as timer:
+                host.replace.side_effect = retry
                 setup.atomic(path, b"new", b"before")
+                timer.sleep.assert_called_once()
             self.assertEqual(path.read_bytes(), b"new")
-            self.assertEqual(len(attempts), 2)
-            with patch.object(setup.os, "replace", side_effect=self.busy(32)) as write, \
-                 patch.object(setup.time, "sleep", side_effect=lambda delay: path.write_bytes(b"external")):
+            self.assertEqual(attempts, [path, path])
+            with patch.object(setup, "os", wraps=os) as host, patch.object(setup, "time") as timer:
+                host.replace.side_effect = self.busy(32)
+                timer.sleep.side_effect = lambda delay: path.write_bytes(b"external")
                 with self.assertRaisesRegex(ValueError, "同时被修改"):
                     setup.atomic(path, b"ours", b"new")
-                write.assert_called_once()
+                host.replace.assert_called_once()
             self.assertEqual(path.read_bytes(), b"external")
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_real_atomic_profile_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mcp.json"
+            path.write_bytes(b"before")
+            setup.atomic(path, b"new", b"before")
+            self.assertEqual(path.read_bytes(), b"new")
             self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_retry_bounded_and_unrelated_errors_surface(self):
@@ -49,12 +63,12 @@ class ProfileWriteTests(unittest.TestCase):
             path = Path(tmp) / "mcp.json"
             path.write_bytes(b"before")
             for error, count in ((self.busy(33), 5), (OSError("disk full"), 1)):
-                with patch.object(setup.os, "replace", side_effect=error) as write, \
-                     patch.object(setup.time, "sleep") as pause:
+                with patch.object(setup, "os", wraps=os) as host, patch.object(setup, "time") as timer:
+                    host.replace.side_effect = error
                     with self.assertRaises(OSError):
                         setup.atomic(path, b"ours", b"before")
-                    self.assertEqual(write.call_count, count)
-                    self.assertEqual(pause.call_count, count - 1)
+                    self.assertEqual(host.replace.call_count, count)
+                    self.assertEqual(timer.sleep.call_count, count - 1)
                 self.assertEqual(path.read_bytes(), b"before")
                 self.assertEqual(list(path.parent.iterdir()), [path])
 

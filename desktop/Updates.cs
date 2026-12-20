@@ -144,7 +144,7 @@ internal sealed class Updates : IDisposable {
         RunCheck();
     }
 
-    async void RunCheck(){
+    async void RunCheck(byte[] replacement=null,bool allowDownload=true){
         busy=true;
         var previous=stage;
         bool autoStart=false;
@@ -153,8 +153,9 @@ internal sealed class Updates : IDisposable {
                 options=Read();
                 State("checking","正在检查更新…",manual);
                 var token=life.Token;
-                var selected=await Task.Run(()=>UpdateDownload.Resolve(options.accelerator,current,
-                                                                      options.highest,token,UpdateDownload.Manifest));
+                var selected=await Task.Run(()=>replacement==null
+                    ? UpdateDownload.Resolve(options.accelerator,current,options.highest,token,UpdateDownload.Manifest)
+                    : Tuple.Create(UpdateProtocol.Verify(replacement),replacement));
                 var next=selected.Item1;
                 var data=selected.Item2;
                 if(disposed)return;
@@ -179,6 +180,7 @@ internal sealed class Updates : IDisposable {
                     cached=await Task.Run(delegate {
                         try {
                             using(var input=File.OpenRead(package))UpdateProtocol.CheckPackage(input,next);
+                            UpdateCdn.Completed(folder,next);
                             return true;
                         } catch(IOException){return false;}
                           catch(InvalidDataException){return false;}
@@ -190,7 +192,7 @@ internal sealed class Updates : IDisposable {
                     percent=100;
                     State("ready","更新已下载并验证，安装时将重启可页。",manual);
                 }else{
-                    autoStart=options.FetchAutomatically(next.version);
+                    autoStart=allowDownload && options.FetchAutomatically(next.version);
                     State(options.paused==next.version?"paused":"available",
                           options.paused==next.version?"已暂停，可继续下载。":"发现新版本 "+next.version,manual);
                 }
@@ -198,7 +200,8 @@ internal sealed class Updates : IDisposable {
         }catch(InvalidDataException){CheckFailed(previous,"无法验证更新信息，已停止。");}
         catch(Exception){CheckFailed(previous,"暂时无法检查更新，请稍后再试。");}
         finally{busy=false;manual=false;}
-        if(autoStart && !disposed && !Installing)Download();
+        // Permit one verified release change per check. Never loop on a moving feed.
+        if(autoStart && !disposed && !Installing)Download(true,replacement==null);
     }
 
     void CheckFailed(string previous,string message){
@@ -206,12 +209,12 @@ internal sealed class Updates : IDisposable {
         State(release!=null && (previous=="ready" || previous=="available" || previous=="paused" || previous=="failed")
               ? previous : "error", message, manual);
     }
-    async void Download(){
+    async void Download(bool automatic=false,bool allowRefresh=true){
         if(disposed || busy || release==null || !Installed())return;
         busy=true;percent=0;source="";
         download=CancellationTokenSource.CreateLinkedTokenSource(life.Token);
         var currentDownload=download;
-        bool refresh=false;
+        byte[] refresh=null;
         try{
             var token=download.Token;
             using(UpdateProtocol.Lock(folder)){
@@ -226,8 +229,10 @@ internal sealed class Updates : IDisposable {
                     source=item.Item2;
                     Publish();
                 });
-                await Task.Run(()=>UpdateDownload.Fetch(release,folder,options.accelerator,token,(n,route)=>{
-                    if(n==0 || clock.ElapsedMilliseconds>=240){
+                string reportedSource=null;
+                await Task.Run(()=>UpdateDownload.FetchUpdate(release,folder,options.accelerator,automatic,token,(n,route)=>{
+                    if(route!=reportedSource || n==0 || clock.ElapsedMilliseconds>=240){
+                        reportedSource=route;
                         clock.Restart();
                         ((IProgress<Tuple<long,string>>)progress).Report(Tuple.Create(n,route));
                     }
@@ -236,9 +241,10 @@ internal sealed class Updates : IDisposable {
                 percent=100;
                 State("ready","签名和安装包已验证，确认安装后将重启可页。");
             }
-        }catch(UpdateDownload.ReleaseChangedException){
-            refresh=!disposed && !download.IsCancellationRequested;
-            State("failed","官网已换版，正在重新检查更新…");
+        }catch(UpdateDownload.ReleaseChangedException changed){
+            if(!disposed && !download.IsCancellationRequested)refresh=changed.Signed;
+            if(refresh!=null)State("checking","官网已换版，正在重新检查更新…");
+            else State("failed","官网版本已变化，请稍后重新检查更新。");
         }catch(InvalidDataException){State("failed","安装包校验失败，已阻止安装。请重新下载。");}
         catch(Exception){
             if(download.IsCancellationRequested){
@@ -250,7 +256,9 @@ internal sealed class Updates : IDisposable {
             }else State("failed","下载未完成，请检查网络和磁盘空间后重试。");
         }
         finally{busy=false;download.Dispose();download=null;}
-        if(refresh)Check(true);
+        // A second rotation advances the signed high-water mark but does not
+        // immediately start yet another download.
+        if(refresh!=null && !disposed){manual=!automatic;RunCheck(refresh,allowRefresh);}
     }
 
     internal void Handle(string action){
@@ -287,7 +295,7 @@ internal sealed class Updates : IDisposable {
                     release=null;signed=null;percent=0;source="";
                     State("idle",action=="skip"?"已跳过此版本，手动检查可再次查看。":"将在明天再次提醒。");
                 }else if(action=="auto-download" && stage=="available" && options.FetchAutomatically(release.version)){
-                    Download();
+                    Download(true);
                 }else Publish();
                 return;
             }
