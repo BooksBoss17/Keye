@@ -520,9 +520,14 @@ dialog::backdrop {
 }
 #dialogbody > .deck-row:first-child { margin-top:6px; }
 .deck-row + .deck-row { margin-top:3px; }
+#dock { anchor-name: --keye-dock; }
 #toast {
   position: fixed;
-  bottom: 20px;
+  pointer-events: none;
+  bottom: 100px;
+  position-anchor: --keye-dock;
+  bottom: min(calc(anchor(top, 92px) + 8px), calc(100vh - 84px));
+  overflow-wrap: anywhere;
   left: 50%;
   transform: translateX(-50%);
   background: var(--keye-ink);

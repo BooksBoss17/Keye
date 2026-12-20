@@ -559,6 +559,18 @@ async function queueFlow(credential){
   await task("progress",{taskId:a.feedbackId,credential,slide:"p1",object:"title"});
   await untilState("正在编辑");
   await p.waitForFunction(()=>sendLabel.innerText==="排队"&&!interruptFeedback.hidden);
+  await viewport(926,623);
+  await p.fill("#message","先修改这次写入，保持排队顺序");
+  await p.waitForFunction(()=>!interruptFeedback.disabled);
+  report.toast=await p.evaluate(()=>{
+    toast("已保存，原聊天需手动领取。请查看右侧「对话」",7000);
+    const box=interruptFeedback.getBoundingClientRect(),note=$("toast").getBoundingClientRect();
+    const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+    return {target:hit.id,visible:interruptFeedback.contains(hit),text:hit.innerText.slice(0,36),overlaps:note.right>box.left&&note.bottom>box.top&&note.left<box.right&&note.top<box.bottom};
+  });
+  assert.ok(report.toast.visible&&!report.toast.overlaps,JSON.stringify(report.toast));
+  await p.evaluate(()=>$("toast").hidden=true);
+  await viewport(1290,845);
   await enqueue("统一两页的主题色");
   await enqueue("第二页加一句观察提示","click");
   await waiting(2);

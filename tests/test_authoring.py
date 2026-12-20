@@ -16,6 +16,17 @@ import session_link
 
 
 class AuthoringTests(unittest.TestCase):
+    def test_current_page_replacement_is_not_a_cross_page_request(self):
+        from authoring import check_reply_scope, ScopeError
+        ctx = {"slide": "p4", "scope": "page"}
+        for change in ({"value": slide("讲解")}, {"remove": True}):
+            with self.assertRaisesRegex(ScopeError, "当前页.*按字段修改"):
+                check_reply_scope(ctx, [dict(path=["slides","p4"], **change)])
+        with self.assertRaisesRegex(ScopeError, "超出当前页"):
+            check_reply_scope(ctx, [{"path":["slides","p5","title"],"value":"不应修改"}])
+        check_reply_scope(ctx, [{"path":["slides","p4",k],"value":"说明"} for k in ("title","notes")])
+        check_reply_scope(ctx, [{"path":["slides","p4"],"value":slide("整页")}], allow_page_replacement=True)
+
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)

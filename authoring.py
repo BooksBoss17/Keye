@@ -31,7 +31,8 @@ SCOPE_GUIDES = {
         "需要新模型时，在给定范围内创建独立 HTML 组件。保留其余内容和动画。"
     ),
     "page": (
-        "根据本次请求编辑当前页。简单修字、样式调整直接修改对应字段；仅在用户请求演示、"
+        "根据本次请求编辑当前页。MCP 逐字段提交，如 [\"slides\",当前页ID,\"title\"]，"
+        "多个字段可在同一批 edits 里提交，不能直接覆盖整页。简单修字、样式调整直接修改对应字段；仅在用户请求演示、"
         "交互或重做本页时设计相应的 HTML 场景。保持其他页面和无关对象。"
     ),
 }
@@ -172,6 +173,11 @@ def check_reply_scope(context, edits, *, allow_page_replacement=False):
     for edit in edits:
         path = edit.get("path") if isinstance(edit, dict) else None
         check(isinstance(path, list) and path, "无效编辑路径")
-        if scope != "deck" and (path[:2] != ["slides", context["slide"]] or (len(path) < 3 and not allow_page_replacement)):
+        if scope == "deck":
+            continue
+        if path[:2] != ["slides", context["slide"]]:
             raise ScopeError("编辑超出当前页")
+        if len(path) == 2 and not allow_page_replacement:
+            raise ScopeError("已定位到当前页，请按字段修改，不能直接替换或删除整页。"
+                             "例如在路径末尾加 title、notes、elements、order 或 steps。多个字段可放入同一批 edits。")
 
