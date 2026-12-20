@@ -13,7 +13,7 @@ import stat
 import time
 
 from deck import Conflict, check, uid
-from authoring import DECISION, brief, check_reply_scope, scope_of
+from authoring import DECISION, brief, check_reply_scope, scope_of, delivery_scope
 from component_resources import instructions as resource_instructions
 
 SCHEMA = """
@@ -335,7 +335,7 @@ def touch(db, link):
     db.execute("UPDATE session_links SET version=version+1 WHERE id=?", (link,))
 
 
-MAX_EDIT_BYTES = 16 * 1024 * 1024
+MAX_EDIT_BYTES = 64 * 1024 * 1024
 
 
 def _draft_path(store, feedback_id):
@@ -355,7 +355,7 @@ def _read_draft(path, expected):
     check(path.is_file() and not path.is_symlink() and path.resolve() == path, "请先写入本条留言的专用草稿")
     meta = path.lstat()
     check(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1 and meta.st_size <= MAX_EDIT_BYTES,
-          "草稿需要普通文件，最多 16 MiB")
+          "草稿需要普通文件，最多 64 MiB")
     with path.open("rb") as f:
         opened = os.fstat(f.fileno())
         check(os.path.samestat(meta, opened) and opened.st_nlink == 1, "草稿在读取前发生变化")
@@ -487,11 +487,18 @@ def _receive(store,credential,timeout,stop,wait):
                     authoring["pages"] = [{"id":i,"title":doc["slides"][i]["title"]} for i in doc["order"]]
                 try:
                     local = {"localDraft":{"path":str(_draft_path(store,m["id"])),
-                            "usage":"本地长内容可把 edits 数组原样写入此临时 JSON，提交文件字节的 draft_sha256 代替 edits。不要写入凭据。成功后会清理草稿。"}}
+                            "usage":"本地长内容可把 edits 数组原样写入此临时 JSON（最多 64 MiB），提交文件字节的 draft_sha256 代替 edits。单个互动组件 HTML 最多 16,000,000 个字符，可包含内嵌媒体。不要写入凭据。成功后会清理草稿。"}}
                 except (OSError, ValueError):
                     local = {}  # Read-only clients can still submit inline edits.
+                target = delivery_scope(doc, ctx)
+                range_note = ""
+                if target["mode"] == "deck":
+                    range_note = (f"用户选择了全部幻灯片（共 {target['count']} 页）。先检查 scopeInfo.pages，"
+                                  "用 studio_inspect 传入 id 和 slide 读取相关页。context.slide 和 objects 仅指示发起页，"
+                                  "未指定具体页时应覆盖全稿，不要只处理该页。")
                 return {"status":"message","feedbackId":m["id"],"message":m["message"],
-                        "next":"先调用 studio_session_ack，feedback_id 取本条 feedbackId。确认后只在此绑定内处理。多步编辑用 liveEditing 逐步提交，最后 studio_session_reply 提交给用户的完整正文，不重复已写入步骤。单次修改也可直接用 studio_session_reply。已打断则立即结束本轮。正常回复后按回执 next 操作。不要另建文稿。"+chat_delivery.DISPLAY,
+                        "next":"先调用 studio_session_ack，feedback_id 取本条 feedbackId。确认后只在此绑定内处理。"+range_note+"多步编辑用 liveEditing 逐步提交，最后 studio_session_reply 提交给用户的完整正文，不重复已写入步骤。单次修改也可直接用 studio_session_reply。已打断则立即结束本轮。正常回复后按回执 next 操作。不要另建文稿。"+chat_delivery.DISPLAY,
+                        "scopeInfo":target,
                         "liveEditing":{"tool":"studio_edit","id":binding["deck"],
                             "command":{"op":"task","action":"progress","taskId":m["id"],"credential":"<本次凭据>","slide":ctx["slide"]},
                             "usage":"开始编辑时报告 progress，可加 object 和 total。每步用相同 taskId 和 credential，改 action=step，提供 base、唯一 request、edits，以返回的 revision 作为下一步的 base。status 可查任务。"},

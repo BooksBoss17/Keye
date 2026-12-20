@@ -165,7 +165,8 @@ def open_working_file(store, deck, path, digest, fingerprint):
                 raise Conflict("幻灯片库和原文件都有新修改。请从主页打开库内版本，另存为后再处理原文件。")
             undo = json.loads(meta["undo"]) + [[revision,revision+1]]
             revision += 1
-            db.execute("INSERT INTO versions VALUES(?,?,?,?)",(key,revision,dump(deck),"重新打开原文件"))
+            from revision_content import snapshot
+            db.execute("INSERT INTO versions VALUES(?,?,?,?)",(key,revision,dump(snapshot(db,key,deck)),"重新打开原文件"))
             db.execute("UPDATE decks SET revision=?,undo=?,redo='[]' WHERE id=?",(revision,dump(undo),key))
         bind_working_file(db,key,path,digest,revision,fingerprint)
         document_history.saved(db,key,revision,explicit=False)

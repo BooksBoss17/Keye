@@ -232,6 +232,15 @@ async function first(){
 })();
 
 async function preferencesAndLegacy(){
+  // The current editor exposes the composer only after pairing. Confirm
+  // both states before exercising the original focus/stop tests.
+  await p.locator("#connectAgent").waitFor({state:"visible"});
+  await p.locator("#message").waitFor({state:"hidden"});
+  const room=await p.evaluate(()=>SessionDock.room);
+  const ticket=await api("/api/session/issue",{deck:id,room});
+  const {link}=await client.tool("session_pair",{code:ticket.code,host:"其他 MCP 客户端",label:"临时草稿测试"});
+  await p.evaluate(()=>SessionDock.refresh());
+  await p.waitForFunction(()=>SessionDock.bound && SessionDock.canChat);
   const start=await task("begin",{request:req(),slide:"p1",object:"title"});
   const taskId=start.taskId;
   await untilState("正在编辑");
@@ -263,6 +272,9 @@ async function preferencesAndLegacy(){
   assert.equal(await p.inputValue("#message"),"这份输入不要丢失");
   await p.locator("#message").fill("");
   await click("#agentDismiss");
+  await api("/api/session/disconnect",{deck:id,room,link});
+  await p.evaluate(()=>SessionDock.refresh());
+  await p.waitForFunction(()=>!SessionDock.bound);
   record("显示与打断四种组合、服务端开关保护、输入中刷新状态和草稿保护");
   const before=await state();
   const legacy={op:"edit",request:req(),base:before.revision,edits:[prop("p1","text","不应写入")]};
@@ -334,6 +346,14 @@ async function apiFlow(){
   let release, slow=0, fast=0, resume;
   const apiQueue=[];
   provider=http.createServer(async (request,response)=>{
+    if(request.method==="GET" && request.url==="/v1/models"){
+      response.writeHead(200,{"content-type":"application/json"});
+      response.end(JSON.stringify({data:[{id:"fixture"}]}));
+      return;
+    }
+    if(request.method!=="POST" || request.url!=="/v1/chat/completions"){
+      response.writeHead(404);response.end();return;
+    }
     const chunks=[];for await(const chunk of request)chunks.push(chunk);
     const payload=JSON.parse(Buffer.concat(chunks));
     const respond=content=>{response.writeHead(200,{"content-type":"application/json"});response.end(JSON.stringify({choices:[{message:{content}}]}))};
@@ -558,7 +578,8 @@ async function queueFlow(credential){
   report.queueLayout=[];
   for(const size of [[1440,900,1],[1072,734,1.5],[818,568,1.25],[620,460,1.5],[480,320,1],[360,270,1.5]]){
     await viewport(...size);
-    const controls=await p.evaluate(()=>["addFeedbackFiles","connectAgent","interruptFeedback","sendFeedback","queueButton"].map(id=>{
+    await p.locator("#connectAgent").waitFor({state:"hidden"});
+    const controls=await p.evaluate(()=>["addFeedbackFiles","chatDelivery","interruptFeedback","sendFeedback","queueButton"].map(id=>{
       const n=document.getElementById(id);
       const b=n.getBoundingClientRect(),x=b.x+b.width/2,y=b.y+b.height/2;
       return {id:n.id,w:b.width,h:b.height,hit:n.contains(document.elementFromPoint(x,y)),

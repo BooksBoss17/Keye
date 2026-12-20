@@ -47,6 +47,7 @@ class AuthoringTests(unittest.TestCase):
 
     def test_mcp_contract_is_early_and_shared(self):
         guide = self.created["authoring"]
+        self.assertNotIn("用户已明确选中",guide["instructions"])
         self.assertEqual(guide, agent_call(self.store, "catalog", {"section": "authoring", "id": self.key}))
         self.assertEqual(guide["canvas"], {"width": 800, "height": 800})
         self.assertEqual(guide["componentExample"]["h"], 800)
@@ -149,6 +150,46 @@ class AuthoringTests(unittest.TestCase):
         self.assertEqual(self.store.state(self.key)["feedback"][-1]["state"],"needs_input")
         self.assertEqual(self.store.state(self.key)["deck"]["order"],["p1","second"])
 
+    def test_workbuddy_whole_deck_message_from_page_six_and_followup(self):
+        doc = blank("范围验证")
+        for i in range(1, 9):
+            pid = "p"+str(i)
+            page = slide("第%d页"%i)
+            add_element(page, element(text="卡片 %d"%i), "title")
+            if i == 6:
+                page["steps"] = [dict(target="title",effect="in-Fade",trigger="click",delay=0,duration=.4)]
+            doc["slides"][pid] = page
+            if i>1:
+                doc["order"].append(pid)
+        key = self.store.create(doc)
+        room = uid()
+        paired = session_link.pair(self.store,session_link.issue(self.store,key,room)["code"],"WorkBuddy")
+        token = paired["credential"]
+        ctx = dict(slide="p6",scope="deck",selection=[],step=0)
+        for message in ("有分步骤展示吗？","根据幻灯片内容进行分步播放"):
+            fid = session_link.send(self.store,key,room,paired["link"],uid(),message,0,ctx)["id"]
+            item = session_link.receive(self.store,token,0)
+            self.assertEqual(item["message"],message)
+            self.assertEqual(item["scopeInfo"]["mode"],"deck")
+            self.assertIn("全部幻灯片",item["next"])
+            overview = item["scopeInfo"]["pages"]
+            self.assertEqual([p["number"] for p in overview],list(range(1,9)))
+            self.assertEqual([p["clicks"] for p in overview],[0,0,0,0,0,1,0,0])
+            self.assertEqual(overview[7]["excerpt"],"卡片 8")
+            self.assertEqual(item["context"]["pageNumber"],6)
+            session_link.ack(self.store,token,fid)
+            edits = [] if message.endswith("？") else [
+                dict(path=["slides",r["id"],"steps"],value=doc["slides"]["p6"]["steps"]) for r in overview if not r["clicks"]]
+            session_link.reply(self.store,token,fid,"已检查八页",edits=edits)
+            self.assertEqual(self.store.state(key)["revision"],int(bool(edits)))
+        self.assertTrue(all(p["steps"] for p in self.store.state(key)["deck"]["slides"].values()))
+        for target in (dict(ctx,adaptive=True),dict(slide="p6",selection=[])):
+            fid=session_link.send(self.store,key,room,paired["link"],uid(),"改小标题",1,target)["id"]
+            item=session_link.receive(self.store,token,0)
+            self.assertNotIn("pages",item["scopeInfo"])
+            self.assertNotIn("全部幻灯片",item["next"])
+            session_link.reply(self.store,token,fid,"收到")
+
     def test_bound_session_preserves_scope_and_idempotent_reply(self):
         room = uid()
         paired = session_link.pair(self.store, session_link.issue(self.store,self.key,room)["code"], "DSH")
@@ -165,4 +206,3 @@ class AuthoringTests(unittest.TestCase):
         self.assertNotIn("authoring",session_link.receive(self.store,cred,0))
         with self.assertRaisesRegex(ValueError,"当前页"):
             session_link.reply(self.store,cred,fid,"越界",edits=self.new_page)
-

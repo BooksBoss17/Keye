@@ -50,10 +50,13 @@ def view(db, deck, room, profile=""):
     stop = agent_stops.public(db, channel[8:]) if channel.startswith("session:") else None
     if stop and stop["blocked"]:
         messages.sort(key=lambda item: item["id"] != stop["priority"])
+    def waiting_item(m):
+        ctx = json.loads(m["context"])
+        return dict(id=m["id"], text=m["summary"], slide=ctx["slide"],
+                    scope=ctx.get("scope","page"), adaptive=bool(ctx.get("adaptive")))
     return dict(channel=channel, head=head, stop=stop,
                 current=next((m["summary"] for m in messages if m["id"] == head), ""),
-                waiting=[dict(id=m["id"], text=m["summary"], slide=json.loads(m["context"])["slide"])
-                         for m in messages if m["state"] == "scheduled"])
+                waiting=[waiting_item(m) for m in messages if m["state"] == "scheduled"])
 
 
 def _set(db, deck, channel, item, phase, note="", *, base=None, context=None):

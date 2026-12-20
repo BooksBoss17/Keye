@@ -1070,6 +1070,7 @@ class HTTP(BaseHTTPRequestHandler):
                 check(row, "幻灯片不存在")
                 options = store.workspace_options(connection=db)
             result = {"revision": row[0], "sendSelection": options["sendSelection"],
+                      "resetScopeOnPageChange": options["resetScopeOnPageChange"],
                       "holdEnterToCancel": options["holdEnterToCancel"], "autoSnap": options["autoSnap"],
                       "apiModel":self.server.worker_model if self.server.worker_deck==key
                       and self.server.worker and self.server.worker.is_alive() else ""}

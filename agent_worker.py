@@ -8,7 +8,7 @@ import agent_activity
 from urllib.request import Request, urlopen
 import model_profiles
 
-from authoring import ScopeError, brief, canvas, check_reply_scope, instructions, scope_of
+from authoring import ScopeError, brief, canvas, check_reply_scope, instructions, scope_of, delivery_scope
 from deck import Conflict, check, uid
 from equations import FormulaFormatError
 
@@ -183,6 +183,7 @@ def edit_context(deck, ctx, message):
         content["page"] = _model_page(page)
         content["pages"] = [{"id": pid, "title": deck["slides"][pid]["title"]} for pid in deck["order"]]
     elif scope == "deck":
+        content["scopeInfo"] = delivery_scope(deck, ctx)
         content["deck"] = _model_deck(deck)
     elif not (ctx.get("region") is not None and not ctx.get("selection")):
         content["page"] = _model_page(page)

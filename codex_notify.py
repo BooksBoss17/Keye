@@ -300,11 +300,18 @@ def _refresh_once(db,item):
     if (item["host"]!="WorkBuddy" or item["wake"]!="unavailable" or
             item["policy"]!="bridge" or item["failures"]!=1):
         return False
+    # A minimized window couldn't be inspected. Its delay must not consume
+    # the short search opportunity after the first real inspection.
     history=db.execute("""SELECT stage,started FROM chat_notice_attempts
-                          WHERE task=? ORDER BY seq DESC LIMIT 5""",(item["id"],)).fetchall()
-    return (0<len(history)<5 and history[0]["stage"]=="proof_missing"
+                          WHERE task=? AND stage!='window_minimized'
+                          ORDER BY seq DESC LIMIT 5""",(item["id"],)).fetchall()
+    if not (0<len(history)<5 and history[0]["stage"]=="proof_missing"
             and 0<=time.time()-history[-1]["started"]<30
-            and all(row["stage"] in ("busy","locked","launch_failed") for row in history[1:]))
+            and all(row["stage"] in ("busy","locked","launch_failed") for row in history[1:])):
+        return False
+    # Claim under the same transaction as the queue head, not via the
+    # bounded attempt history, which can roll over during a long wait.
+    return db.execute("INSERT OR IGNORE INTO chat_notice_refresh(task) VALUES(?)",(item["id"],)).rowcount==1
 
 
 def dispatch_one(store,probe=None):
@@ -353,6 +360,11 @@ def dispatch_one(store,probe=None):
                                "refresh_not_foreground","refresh_not_found"}:
         diagnostic=outcome
         outcome="proof_missing"
+    minimized=item["host"]=="WorkBuddy" and outcome=="window_minimized"
+    if minimized:
+        # No input was possible. Never downgrade an earlier submitted notice.
+        diagnostic="window_minimized"
+        outcome="busy"
     stage=outcome if outcome in safe | {"sent","busy","uncertain"} else "uncertain"
     wake="unavailable" if stage in safe else stage
     failures=item["failures"]+1 if wake=="unavailable" else 0
@@ -360,7 +372,7 @@ def dispatch_one(store,probe=None):
     if item["host"]=="WorkBuddy" and failures>=chat_delivery.NOTICE_LIMIT:
         # Retry the same head without polling the model. Cap activity during long outages.
         delay=chat_delivery.RECOVERY_MIN if failures<=8 else (15 if failures<=12 else 30)
-    result_stage=stage
+    result_stage="window_minimized" if minimized else stage
     if followup:
         if stage=="sent":
             result_stage="followup_sent"
@@ -368,6 +380,7 @@ def dispatch_one(store,probe=None):
             # Do not downgrade the first notice or allow a blind normal retry.
             result_stage,wake,failures,delay="checking_receipt","sent",0,10
         stage="followup_"+stage
+        if minimized:diagnostic="followup_minimized"
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         if receipt.get("turn"):
@@ -380,6 +393,8 @@ def dispatch_one(store,probe=None):
         changed=db.execute("UPDATE session_messages SET wake=?,retry_at=? WHERE id=? AND wake='dispatching'",
                            (wake,now+delay,item["id"]))
         if changed.rowcount:
+            if refresh and minimized:
+                db.execute("DELETE FROM chat_notice_refresh WHERE task=?",(item["id"],))
             db.execute("UPDATE chat_notices SET failures=?,stage=?,updated=? WHERE task=?",
                        (failures,result_stage,now,item["id"]))
             link.touch(db,item["link"])

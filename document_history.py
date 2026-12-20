@@ -1,5 +1,7 @@
 """Saved document checkpoints. Snapshot bodies and assets stay in the existing version store."""
 import time
+import json
+import revision_content
 from deck import Conflict, check
 
 SCHEMA = """
@@ -43,9 +45,15 @@ def baseline(db,key,revision):
 def same(db,key,a,b):
     if a==b:
         return True
-    match=db.execute("""SELECT a.body=b.body FROM versions a JOIN versions b ON b.deck=a.deck
-        WHERE a.deck=? AND a.revision=? AND b.revision=?""",(key,a,b)).fetchone()
-    return bool(match and match[0])
+    prefix=revision_content.REFERENCE_PREFIX
+    match=db.execute("""SELECT a.body=b.body, instr(a.body,?)>0,
+        instr(b.body,?)>0 FROM versions a JOIN versions b ON b.deck=a.deck
+        WHERE a.deck=? AND a.revision=? AND b.revision=?""",(prefix,prefix,key,a,b)).fetchone()
+    if not match or match[0] or match[1]==match[2]:
+        return bool(match and match[0])
+    first,second = (db.execute("SELECT body FROM versions WHERE deck=? AND revision=?",
+                               (key,rev)).fetchone()[0] for rev in (a,b))
+    return revision_content.equivalent(db,key,first,second)
 
 def archive(db,row,major=False):
     if not row["saved_ms"]:
@@ -127,6 +135,10 @@ def status(db,key,revision):
 def restore(db,key,current,target,actor):
     if same(db,key,current,target):
         return current
+    # Never make a corrupt historical object the active revision.
+    row=db.execute("SELECT body FROM versions WHERE deck=? AND revision=?",(key,target)).fetchone()
+    check(row, "未找到幻灯片版本")
+    revision_content.hydrate(db,key,json.loads(row[0]))
     db.execute("""INSERT INTO versions(deck,revision,body,actor)
         SELECT deck,?,body,? FROM versions WHERE deck=? AND revision=?""",(current+1,actor,key,target))
     db.execute("UPDATE decks SET revision=?,undo='[]',redo='[]' WHERE id=?",(current+1,key))

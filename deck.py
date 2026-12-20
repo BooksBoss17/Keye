@@ -13,6 +13,7 @@ import component_resources as libraries
 from pptx_motion import valid_motion
 
 FORMAT = "classpage/1"
+MAX_HTML_CHARS = 16_000_000
 PLAYBACK_MODES = ("auto", "step", "interactive", "hybrid")
 DEFAULT_PAPER = "#FFFFFF"
 TYPES = {
@@ -199,7 +200,10 @@ def validate(deck):
                 if "localPlayback" in obj:
                     check(obj["localPlayback"] in ("pause", "replay", "basic", "full"),
                           "局部播放控件应为 pause、replay、basic 或 full")
-                check(string(obj.get("html"), 2_000_000), "互动组件需要 HTML 源码")
+                source = obj.get("html")
+                check(isinstance(source, str), "互动组件需要 HTML 源码")
+                check(len(source) <= MAX_HTML_CHARS,
+                      f"互动组件 HTML 共 {len(source):,} 个字符，超过单个组件 {MAX_HTML_CHARS:,} 个字符的上限。请拆分组件或减少内嵌媒体。")
                 params, actions = obj.get("parameters", {}), obj.get("actions", [])
                 check(isinstance(params, dict) and len(params) <= 128 and all(
                     string(k, 80) and (type(v) is bool or number(v, -1e12, 1e12) or string(v, 8192))

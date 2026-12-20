@@ -248,8 +248,14 @@ def process(store,key,feedback,config,identity,stop):
     if draft.limited:meta['selection']=sorted(draft.allowed)
     items=list(ctx.get("documentAttachments") or [])
     images=agent_worker.visual_parts(store,deck['slides'][ctx['slide']],ctx)
-    from authoring import SCOPE_GUIDES,ADAPTIVE_GUIDE
+    from authoring import SCOPE_GUIDES,ADAPTIVE_GUIDE,delivery_scope
     meta["guidance"]=ADAPTIVE_GUIDE if ctx.get("adaptive") else SCOPE_GUIDES[ctx.get("scope","page")]
+    if draft.deck_scope and not ctx.get("adaptive"):
+        meta["scopeInfo"]=delivery_scope(deck,ctx)
+    elif draft.limited:
+        meta["guidance"]="仅处理本次选区，保持其他内容不变。"
+    elif ctx.get("adaptive"):
+        meta["scope"]="自适应"
     from native_attachments import prepare
     with prepare(store,items or None,active,progress) as files:
         if files:

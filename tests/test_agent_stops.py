@@ -315,6 +315,140 @@ class StopTests(unittest.TestCase):
         self.assertEqual(verify(nope),"ended")
         nope.assert_not_called()
 
+    def window_only(self):
+        self.thread=""
+        self.bind()
+        old=self.offered()
+        link.ack(self.db,self.token,old)
+        other=self.send("稍后处理")
+        priority=self.send("优先补充",interrupt=old)
+        with patch.object(notify,"stop_workbuddy") as stop:
+            stops.dispatch_one(self.db)
+            stop.assert_not_called()
+        self.verify(None,[priority,other])
+        self.assertTrue(self.view()["stop"]["checkingIdle"])
+        return old,priority,other
+
+    def test_missing_thread_waits_for_verified_idle_and_preserves_order(self):
+        old,priority,other=self.window_only()
+        with patch.object(notify,"workbuddy",side_effect=["busy","unavailable","uncertain","idle"]) as probe:
+            for _ in range(3):
+                with self.db.db() as db:
+                    db.execute("UPDATE client_stops SET deadline=0 WHERE task=?",(old,))
+                stops.dispatch_one(self.db)
+                stops.dispatch_one(self.db)
+                self.verify(None,[priority,other])
+                self.assertEqual(self.receive()["status"],"interrupted")
+            with self.db.db() as db:
+                db.execute("UPDATE client_stops SET deadline=0 WHERE task=?",(old,))
+            stops.dispatch_one(self.db)
+            stops.dispatch_one(self.db)
+            self.assertEqual(probe.call_count,4)
+            for call in probe.call_args_list:
+                mode,proof,task=call.args
+                self.assertEqual((mode,task),("idle",old))
+                self.assertIn(link.digest(old),proof.split(","))
+        self.verify(priority,[other])
+        with self.assertRaises(Conflict):
+            link.reply(self.db,self.token,old,"迟到")
+        self.assertEqual(self.receive()["feedbackId"],priority)
+        link.reply(self.db,self.token,priority,"收到")
+        self.verify(other,[])
+
+    def test_minimized_stop_needs_verified_idle_after_restore(self):
+        old,priority,other=self.window_only()
+        with patch.object(notify,"workbuddy",side_effect=["window_minimized","window_minimized","busy","idle"]) as probe:
+            for i in range(4):
+                with self.db.db() as db:
+                    db.execute("UPDATE client_stops SET deadline=0 WHERE task=?",(old,))
+                stops.dispatch_one(self.db)
+                if i<3:
+                    self.verify(None,[priority,other])
+                    stop=self.view()["stop"]
+                    self.assertTrue(stop["checkingIdle"] and stop["checkOnly"])
+                    self.assertEqual("最小化" in stop["reason"],i<2)
+            self.assertTrue(all(c.args[0]=="idle" and c.args[2]==old for c in probe.call_args_list))
+        self.verify(priority,[other])
+
+    def test_legacy_mismatch_only_recovers_after_proven_idle(self):
+        old,priority,other=self.window_only()
+        with self.db.db() as db:
+            db.execute("UPDATE client_stops SET reason='mismatch' WHERE task=?",(old,))
+        with patch.object(notify,"workbuddy",return_value="idle") as probe:
+            stops.dispatch_one(self.db)
+            probe.assert_called_once()
+        self.verify(priority,[other])
+
+    def test_idle_probe_result_cannot_follow_changed_binding(self):
+        old,priority,other=self.window_only()
+        def switch(*_):
+            with self.db.db() as db:
+                db.execute("UPDATE session_links SET thread=? WHERE id=?",(uid(),self.key))
+            return "idle"
+        with patch.object(notify,"workbuddy",side_effect=switch) as probe:
+            stops.dispatch_one(self.db)
+            stops.dispatch_one(self.db)
+            probe.assert_called_once()
+        self.verify(None,[priority,other])
+
+    def test_idle_probe_does_not_replay_manual_release(self):
+        old,priority,other=self.window_only()
+        def confirm(*_):
+            self.resolve(old)
+            return "idle"
+        with patch.object(notify,"workbuddy",side_effect=confirm):
+            stops.dispatch_one(self.db)
+        self.assertEqual(self.view()["stop"]["phase"],"confirmed")
+        self.verify(priority,[other])
+
+    def test_idle_probe_lease_and_timeout_never_release_by_time(self):
+        old,priority,other=self.window_only()
+        def expire(*_):
+            stops.dispatch_one(self.db)
+            with self.db.db() as db:
+                db.execute("UPDATE client_stops SET deadline=0, updated=updated-901 WHERE task=?",(old,))
+            return "idle"
+        with patch.object(notify,"workbuddy",side_effect=expire) as probe:
+            stops.dispatch_one(self.db)
+            stops.dispatch_one(self.db)
+            probe.assert_called_once()
+        self.verify(None,[priority,other])
+        self.assertFalse(self.view()["stop"]["checkingIdle"])
+        self.assertTrue(self.view()["stop"]["checkOnly"])
+        self.resolve(old,"retry")
+        with patch.object(notify,"workbuddy",return_value="idle"):
+            stops.dispatch_one(self.db)
+            stops.dispatch_one(self.db)
+        self.verify(priority,[other])
+
+    def test_idle_probe_cannot_resurrect_removed_item(self):
+        old,priority,other=self.window_only()
+        def remove(*_):
+            queue.submit(self.db,self.command(action="remove",task=priority))
+            return "idle"
+        with patch.object(notify,"workbuddy",side_effect=remove):
+            stops.dispatch_one(self.db)
+        self.verify(other,[])
+        self.assertEqual(self.receive()["feedbackId"],other)
+
+    def test_exact_current_reminders_match_transcript(self):
+        import re
+        code=(Path(__file__).resolve().parents[1]/"desktop/WorkBuddyDelivery.cs").read_text("utf-8-sig")
+        endings=re.findall(r'message="可页有新留言（"\+args\[2\]\+"）。([^"]+)";',code)
+        self.assertEqual(len(endings),2)
+        task=uid()
+        p=self.root/"turn.jsonl"
+        for suffix in endings:
+            text="可页有新留言（"+task+"）。"+suffix
+            entry=dict(type="message",role="user",sessionId=self.thread,timestamp=time.time()*1000,
+                       content=[{"text":"<user_query>"+text+"</user_query>"}])
+            row=dict(started=time.time(),thread=self.thread,task=task)
+            p.write_text(json.dumps(entry),encoding="utf8")
+            self.assertEqual(workbuddy_turn.inspect(p,row),"running")
+            self.assertEqual(workbuddy_turn.inspect(p,dict(row,task=uid())),"mismatch")
+            p.write_text(json.dumps(entry)+"\n"+json.dumps(dict(type="acp-terminal-state",stopReason="end_turn")),encoding="utf8")
+            self.assertEqual(workbuddy_turn.inspect(p,row),"ended")
+
     def test_old_dsh_driver_and_orphaned_receipt_are_not_success(self):
         self.bind("DSH")
         with self.db.db() as db:

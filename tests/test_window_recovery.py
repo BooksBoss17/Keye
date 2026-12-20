@@ -56,6 +56,47 @@ class WindowRecovery(unittest.TestCase):
         sl.ack(self.store,self.token,task)
         self.assertIn("timeout=45",sl.reply(self.store,self.token,task,"收到")["next"])
 
+    def test_minimized_then_covered_resumes_same_task_and_refreshes_only_once(self):
+        first,second=self.send(),self.send()
+        with patch.object(notify,"workbuddy",return_value="window_minimized") as fn:
+            def attempt(outcome):
+                fn.return_value=outcome
+                self.expire()
+                notify.dispatch_one(self.store)
+                signal=self.status()["link"]["delivery"]
+                self.assertEqual((signal["stage"],signal["task"]),(outcome,first))
+                return fn.call_args.args[0]
+            for _ in range(7):
+                self.assertEqual(attempt("window_minimized"),"notify")
+            with self.store.db() as db:
+                db.execute("UPDATE chat_notice_attempts SET started=started-180")
+            self.assertEqual(attempt("proof_missing"),"notify")
+            self.assertEqual(attempt("proof_missing"),"refresh")
+            for _ in range(26):
+                self.assertEqual(attempt("window_minimized"),"notify")
+            self.assertEqual(attempt("proof_missing"),"notify")
+            self.assertEqual(attempt("sent"),"notify")
+            self.assertEqual(sum(c.args[0]=="refresh" for c in fn.call_args_list),1)
+            self.assertTrue(all(c.args[2]==first for c in fn.call_args_list))
+        self.receive(first)
+        with self.store.db() as db:
+            self.assertIsNone(db.execute("SELECT task FROM chat_notice_refresh").fetchone())
+        self.receive(second)
+
+    def test_minimized_during_receipt_check_does_not_resend(self):
+        task=self.send()
+        with patch.object(notify,"workbuddy",side_effect=["sent","window_minimized","sent"]) as fn:
+            for expected in ["sent","checking_receipt","followup_sent"]:
+                self.expire()
+                notify.dispatch_one(self.store)
+                self.assertEqual(self.status()["link"]["delivery"]["stage"],expected)
+            self.expire()
+            notify.dispatch_one(self.store)
+            self.assertEqual(fn.call_count,3)
+            for c in fn.call_args_list[1:]:
+                self.assertEqual(c.args[:3],("notify",sl.digest(task),task))
+        self.receive(task)
+
     def test_two_bursts_then_resume_without_manual_reset(self):
         self.assertEqual(sl.receive(self.store,self.token,1)["status"],"timeout")
         first,second=self.send(),self.send()

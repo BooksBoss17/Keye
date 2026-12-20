@@ -29,12 +29,13 @@ internal static class WorkBuddyDelivery
         using(var sha = SHA256.Create())
             return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(value))).Replace("-","").ToLowerInvariant();
     }
-    static bool HasProof(IUIAutomationElement root, string digest)
+    static bool HasProof(IUIAutomationElement root, string digest, bool visibleOnly=false)
     {
         foreach(var text in Find(root,Text)) {
             string value=text.CachedName ?? "";
             if(value.IndexOf("CP-",StringComparison.Ordinal)<0 && value.IndexOf("可页有新留言（",StringComparison.Ordinal)<0 &&
                value.IndexOf("可页已配对",StringComparison.Ordinal)<0) continue;
+            if(visibleOnly && text.CurrentIsOffscreen!=0)continue;
             var parent = Uia.ControlViewWalker.GetParentElement(text);
             bool inComposer=false;
             for(int depth=0;parent!=null && depth<32 && Uia.CompareElements(parent,root)==0;depth++) {
@@ -138,6 +139,30 @@ internal static class WorkBuddyDelivery
     static bool IsStop(string name)
     {
         return name=="停止" || name=="停止生成" || name=="停止任务" || name=="Stop" || name=="Stop generating";
+    }
+    // An empty thread identifier can never authorize a stop. Only observe
+    // the already open, proven chat, without activation, input or scrolling.
+    static IUIAutomationElement IdleComposer(IntPtr window,IUIAutomationElement root,string proof)
+    {
+        if(!IsWindowVisible(window) || IsIconic(window) || !HasProof(root,proof,true))return null;
+        var edits=Find(root,Edit).Where(x=>x.CurrentIsOffscreen==0 && x.CurrentIsPassword==0).ToArray();
+        if(edits.Length!=1 || edits[0].CurrentIsEnabled==0)return null;
+        var field=edits[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
+        if(field==null || field.CurrentIsReadOnly!=0 || !Empty(field.CurrentValue))return null;
+        var buttons=Find(root,Button).Where(x=>x.CurrentIsOffscreen==0).ToArray();
+        if(buttons.Any(x=>IsStop(x.CachedName)))return null;
+        var send=buttons.Where(x=>x.CachedName=="发送" || x.CachedName=="Send").ToArray();
+        if(send.Length!=1 || send[0].CurrentIsEnabled!=0 ||
+           send[0].GetCurrentPattern(10000)==null)return null;
+        return edits[0];
+    }
+    static string CheckIdle(IntPtr window,IUIAutomationElement root,string proof)
+    {
+        var first=IdleComposer(window,root,proof);
+        if(first==null)return "busy";
+        Thread.Sleep(650);
+        var again=IdleComposer(window,root,proof);
+        return again!=null && Uia.CompareElements(first,again)!=0 ? "idle" : "busy";
     }
     static string RequestStop(IUIAutomationElement root,string proof)
     {
@@ -392,7 +417,7 @@ internal static class WorkBuddyDelivery
     {
         if((args.Length!=3 && args.Length!=4) || !Regex.IsMatch(args[1],"^[0-9a-f]{64}(,[0-9a-f]{64}){0,5}$") ||
            !Regex.IsMatch(args[2],"^[a-zA-Z0-9_-]{1,64}$")) return "unavailable";
-        bool foundWindow=false;
+        bool foundWindow=false, minimized=false;
         string[] roots={ Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)+@"\Programs" };
         foreach(var proc in Process.GetProcessesByName("WorkBuddy-app")) using(proc) {
@@ -400,7 +425,18 @@ internal static class WorkBuddyDelivery
             string bin=Path.GetFullPath(proc.MainModule.FileName);
             if(!roots.Any(path=>bin.StartsWith(Path.Combine(path,"WorkBuddy")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)))continue;
             foundWindow=true;
+            // A minimized Electron window has no reliable composer. Let the same
+            // queue head resume when the user restores it. Never restore or type
+            // into an unverified conversation.
+            if(IsIconic(proc.MainWindowHandle) && (args[0]=="idle" || args[0]=="notify")){
+                minimized=true;
+                continue;
+            }
             var root=Uia.ElementFromHandle(proc.MainWindowHandle);
+            if(args[0]=="idle") {
+                if(!HasProof(root,args[1],true))continue;
+                return CheckIdle(proc.MainWindowHandle,root,args[1]);
+            }
             if(!HasProof(root,args[1])) {
                 if(refresh)return RefreshProof(proc.MainWindowHandle,root,args);
                 if(!(args[0]=="notify" && args.Length==4 && OpenNamedChat(root,args[3],args[1])))continue;
@@ -410,13 +446,15 @@ internal static class WorkBuddyDelivery
             if(args[0]!="notify")return "unavailable";
             return SendVerified(proc.MainWindowHandle,root,args,0);
         }
+        if(minimized)return "window_minimized";
         return args[0]=="notify" ? (foundWindow ? "proof_missing" : "window_missing") : "unavailable";
     }
     static string SendVerified(IntPtr window,IUIAutomationElement root,string[] args,uint activity)
     {
         var composers=Find(root,Edit).Where(x=>x.CurrentIsEnabled!=0 && x.CurrentIsOffscreen==0 && x.CurrentIsPassword==0).ToArray();
         var send=Find(root,Button).Where(x=>x.CachedName=="发送" && x.CurrentIsOffscreen==0).ToArray();
-        if(composers.Length!=1 || send.Length!=1)return "busy";
+        if(composers.Length!=1 || send.Length!=1 ||
+           Find(root,Button).Any(x=>x.CurrentIsOffscreen==0 && IsStop(x.CachedName)))return "busy";
         var editor=composers[0].GetCurrentPattern(10002) as IUIAutomationValuePattern;
         var invoke=send[0].GetCurrentPattern(10000) as IUIAutomationInvokePattern;
         if(editor==null || invoke==null)return "controls_missing";
@@ -448,17 +486,13 @@ internal static class WorkBuddyDelivery
             if(activity!=0 && (!OwnsView(window) || LastActivity()!=activity))return "busy";
             if(!resume && !EnterText(window,composers[0],message)) {
                 if(inputStarted || !Empty(editor.CurrentValue))return "uncertain";
-                if(activity==0 || GetForegroundWindow()!=grantedOwner || LastActivity()!=activity ||
-                   !HasProof(root,args[1]) || send[0].CurrentIsEnabled!=0 ||
-                   !Empty(editor.CurrentValue) || GetForegroundWindow()!=grantedOwner ||
-                   LastActivity()!=activity)return "busy";
-                // Only the original UIA composer can be written, with the
-                // exact identity checked again before the normal send invoke.
-                inputStarted=true;
-                editor.SetValue(message);
+                // SetValue can alter the accessibility text without changing
+                // WorkBuddy's draft. Retain the request if input did not start.
+                return "busy";
             }
             for(int i=0;i<40 && (Clean(editor.CurrentValue)!=message || send[0].CurrentIsEnabled==0);i++)Thread.Sleep(50);
-            if(!HasProof(root,args[1]) || send[0].CurrentIsEnabled==0 || Clean(editor.CurrentValue)!=message)return "uncertain";
+            if(!HasProof(root,args[1]) || send[0].CurrentIsEnabled==0 || Clean(editor.CurrentValue)!=message ||
+               Find(root,Button).Any(x=>x.CurrentIsOffscreen==0 && IsStop(x.CachedName)))return "uncertain";
             invoke.Invoke();
             return "sent";
         } finally {

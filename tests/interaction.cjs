@@ -147,6 +147,12 @@ async function call(route, body) {
       (await call("/api/state/" + id)).deck.slides.p1.elements.a.x,
       402,
     );
+    // Navigation only. shared-draft.cjs covers real pairing and delivery.
+    await p.waitForFunction(() => SessionDock.ready);
+    await p.evaluate(() => {
+      Object.defineProperty(SessionDock, "canChat", { get: () => true });
+      renderDock(true);
+    });
     const message = p.locator("#message");
     await message.fill("保留本页草稿");
     await p.locator("[data-inspector=layers]").click();
@@ -154,7 +160,7 @@ async function call(route, body) {
     await p.locator("[data-inspector=time]").click();
     assert.equal(await message.inputValue(), "保留本页草稿");
     await p.getByRole("button", { name: /^第 2 页 / }).click();
-    assert.equal(await message.inputValue(), "");
+    assert.equal(await message.inputValue(), "保留本页草稿");
     await first.click();
     assert.equal(await message.inputValue(), "保留本页草稿");
     assert(await p.locator("#designBody input[aria-label=页标题]").isVisible());

@@ -27,8 +27,10 @@ def inspect(path, row):
     if not path or not row["started"]:
         return "mismatch"
     prefix = "可页有新留言（" + row["task"] + "）。"
-    # Keep exact turn attribution across the upgrade, including the former reminder.
-    expected = (prefix + "请用原凭据调用 studio_session_receive（timeout=0）领取，确认并处理。回写后在本聊天显示问题与完整答复，再结束本轮。若已打断，立即停止。",
+    # Match the two complete WorkBuddyDelivery prompts and the older formats.
+    expected = (prefix + "请用原凭据调用 studio_session_receive（timeout=0）领取。仅处理 message，先确认再回写。在本聊天展示问题与完整答复，按回复回执 next 等候下一条。超时、取消、打断或错误时停止，不轮询。",
+                prefix + "这是同一条待领取留言的接收检查。仅当上一条还未领取时，用原凭据调用 studio_session_receive（timeout=0）。只处理返回的同编号 message，先确认再回写，按回执接续。已处理过、取消或超时则停止。",
+                prefix + "请用原凭据调用 studio_session_receive（timeout=0）领取，确认并处理。回写后在本聊天显示问题与完整答复，再结束本轮。若已打断，立即停止。",
                 prefix + "请按本会话的绑定取件、确认并提交修改，完成后结束本轮。")
     status = "mismatch"
     try:

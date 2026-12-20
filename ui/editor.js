@@ -44,7 +44,7 @@ function prepareMessageFiles(key,text,context){
   context.documentAttachments=refs;
   return [text,...refs.map(f=>f.name)].filter(Boolean).join("\n");
 }
-function apiDraftKey(key){
+function legacyApiDraft(key){
   const id="api:"+key;
   // Recover draft markers left by earlier desktop builds without reviving removed files.
   if(restoreDraft(id)==null && !draftImages(id).size){
@@ -78,8 +78,42 @@ function restoreDraft(key) {
   if (messageDraft.has(key)) return messageDraft.get(key);
   try { return sessionStorage.getItem("classpage-draft/" + key); } catch { return ""; }
 }
+// The draft belongs to this document and receiver type in this window.
+// Page, selection, step and scope are read only when sending.
+function composerDraft(apiMode) {
+  const key = (apiMode ? "api:" : "") + "chat:" + docId;
+  if (messageDraft.has(key)) return key;
+  const text = restoreDraft(key);
+  if (text != null || draftImages(key).size) {
+    messageDraft.set(key, text || "");
+    return key;
+  }
+  // Recover one old draft, never merge unrelated instructions or revive
+  // old content after a successful send.
+  const page = docId + "/" + pageId;
+  const deck = JSON.stringify([docId, "deck", ""]);
+  const scene = JSON.stringify([docId, "scene", pageId]);
+  const candidates = authoringScope === "deck" ? [deck,page,scene] :
+    authoringScope === "scene" ? [scene,page,deck] : [page,deck,scene];
+  messageDraft.set(key, "");
+  for (const old of candidates) {
+    const from = apiMode ? legacyApiDraft(old) : old;
+    const body = restoreDraft(from);
+    if (!body && !(apiMode && draftImages(from).size)) continue;
+    messageDraft.set(key, body || "");
+    messageDraft.set(from, "");
+    attachmentDrafts.set(key, draftImages(from));
+    attachmentDrafts.set(from, new Map());
+    break;
+  }
+  return key;
+}
 addEventListener("pagehide", () => {
   try {
+    if (docId && pageId) {
+      const mode = ["page","deck"].includes(authoringScope) && !region && !areaMode ? authoringScope : "auto";
+      sessionStorage.setItem("keye-feedback-scope", JSON.stringify({docId,pageId,mode}));
+    }
     for(const [key,items] of attachmentDrafts){
       if(items.size && (key.startsWith("api:") || restoreDraft(key)))sessionStorage.setItem("keye-images/"+key,JSON.stringify([...items]));
       else sessionStorage.removeItem("keye-images/"+key);
@@ -365,7 +399,7 @@ async function refresh(force = false, opening = false) {
   S = cur;
   if (historyRevision !== null && historyRevision !== cur.revision && historyPanel.matches(":popover-open")) historyPanel.hidePopover();
   if (!S.deck.slides[pageId]) {
-    pageId = S.deck.order[0];
+    changePageId(S.deck.order[0]);
     selected = [];
     region = null;
     step = 0;
@@ -494,13 +528,23 @@ async function openDeck(id, leftCurrent=false) {
   reportDeckWindow("opened", id, state.desktopPath);
   inspector = "chat";
   followChat = true;
-  setAuthoringScope("auto");
+  let initialScope = "auto", initialPage = state.deck.order[0];
+  try {
+    const remembered = JSON.parse(sessionStorage.getItem("keye-feedback-scope"));
+    sessionStorage.removeItem("keye-feedback-scope");
+    if (remembered?.docId === id && ["page","deck"].includes(remembered.mode) &&
+        state.deck.order.includes(remembered.pageId)) {
+      initialPage = remembered.pageId;
+      initialScope = remembered.mode;
+    }
+  } catch { /* Storage may be unavailable. */ }
+  setAuthoringScope(initialScope);
   startHistory(state);
   S = state;
   globalThis.KeyeDeckFonts?.activate(S.deck,source);
   if ($("editorSettings").open) $("editorSettings").close();
   $("settings").disabled = false;
-  pageId = S.deck.order[0];
+  pageId = initialPage;
   selected = [];
   region = null;
   step = 0;
@@ -618,10 +662,21 @@ document.addEventListener("keydown", (e) => {
     }
   }
 });
+function changePageId(id, following = false) {
+  if (pageId === id) return;
+  clearPendingEnter();
+  pageId = id;
+  // Following a whole-deck edit is not a manual request to narrow the next turn.
+  if (!(following && authoringScope === "deck") && workspaceOptions.resetScopeOnPageChange !== false &&
+      (authoringScope === "page" || authoringScope === "deck")) {
+    if (areaMode) updateAreaTool(false);
+    setAuthoringScope("auto");
+  }
+}
 function pickPage(id, following = false) {
   if (!following) AgentActivity.pause();
   if(viewingBoards)switchRail(false);
-  pageId = id;
+  changePageId(id, following);
   selected = [];
   region = null;
   step = 0;
@@ -1886,13 +1941,22 @@ function arrangeSelection(root) {
     );
 }
 function setAuthoringScope(scope) {
+  if (scope !== authoringScope) clearPendingEnter();
   authoringScope = scope;
-  // AI 自定义沿用本页边界，保留专用草稿和创作指令。
+  // AI 自定义沿用本页边界，保留专用创作指令。
   const mode = scope === "scene" ? "page" : scope;
   $("authoringScope").querySelector('input[value="' + mode + '"]').checked = true;
 }
 function feedbackSelection() {
-  return workspaceOptions.sendSelection === false || region ? [] : selected.filter(id => obj(id));
+  // A previous selection must not silently restrict an explicit whole-deck API request.
+  return authoringScope === "deck" || workspaceOptions.sendSelection === false || region
+    ? [] : selected.filter(id => obj(id));
+}
+function feedbackRangeLabel(ctx, pageIndex) {
+  const page = pageIndex < 0 ? "原页已删除" : "第 " + (pageIndex+1) + " 页";
+  if (ctx.adaptive) return "自适应 · " + page;
+  if (ctx.scope === "deck") return "全部幻灯片";
+  return (ctx.scope === "scene" ? "AI 自定义" : "仅当前页") + " · " + page;
 }
 let currentDraft = "",
   shownFeedback,
@@ -2000,11 +2064,11 @@ function renderDock(keepNotes = false) {
     return;
   }
   const scope = authoringScope;
-  const pageKey = scope === "page" || scope === "auto" ? docId + "/" + pageId :
-    JSON.stringify([docId, scope, scope === "deck" ? "" : pageId]);
-  const key = apiFileMode() ? apiDraftKey(pageKey) : pageKey;
+  const key = composerDraft(apiFileMode());
   if (key !== currentDraft) {
     closeCommands();
+    clearPendingEnter();
+    clearPathFlash();
     currentDraft = key;
     $("message").value = restoreDraft(key) || "";
   }
@@ -2027,7 +2091,7 @@ function renderDock(keepNotes = false) {
   $("message").placeholder = scope === "deck" ? "输入整份幻灯片的修改要求" :
     scope === "scene" ? "描述要演示的过程或互动方式" : activeModel&&workerEffort?.engine==="native" ? "输入修改要求、拖入文件，或输入 / 查看命令" : "输入修改要求，或将文件拖到这里";
   const pageLabel = "第 " + (S.deck.order.indexOf(pageId) + 1) + " 页";
-  const details = scope === "deck" ? [layers.length && pageLabel, layers.join("、"), "共 " + S.deck.order.length + " 页"] :
+  const details = scope === "deck" ? ["共 " + S.deck.order.length + " 页", selected.length && "不限选区"] :
     [pageLabel, scope === "scene" && "AI 自定义", where, "步骤 " + step];
   $("feedbackContext").textContent = details.filter(Boolean).join(" · ");
   $("feedbackContext").title = $("feedbackContext").textContent;
@@ -2062,7 +2126,7 @@ function renderChat() {
     .map(f => {
       const row = nodes("div", "", "feedback");
       const page = S.deck.order.indexOf(f.context.slide);
-      const location = page < 0 ? "原页已删除" : "第 " + (page+1) + " 页";
+      const location = feedbackRangeLabel(f.context, page);
       const status = f.link ? SessionDock.labels[f.state] : {
         pending: "待处理",
         scheduled: "排队中",
@@ -2084,6 +2148,7 @@ function renderChat() {
       ReplyReader.add(row, f, header, location);
       const steps = nodes("div","","chat-writes");
       steps.dataset.count = f.chatSteps || 0;
+      if (f.context.scope === "deck" && !f.context.adaptive) steps.dataset.entireDeck = "true";
       steps.hidden = true;
       row.querySelector(".reader-heading").after(steps);
       if(stats)row.append(nodes("small",(stats.attachments?"已读取 "+stats.attachments+" 个附件 · ":"")+stats.rounds+" 轮调用"+(stats.batches>1?" · "+stats.batches+" 批修改":"")+(stats.recoveries?" · 已恢复 "+stats.recoveries+" 次":"")+(stats.previews?" · "+stats.previews+" 次预览":"")+
@@ -2166,6 +2231,7 @@ nativeCommands.addEventListener("keydown",e=>{
 });
 window.addEventListener("resize",closeCommands);
 $("message").oninput = (e) => {
+  clearPathFlash();
   showCommands(e.target.value);
   clearPendingEnter();
   messageDraft.set(currentDraft, e.target.value);
@@ -2204,7 +2270,10 @@ async function sendFeedback(interrupt) {
       draftImages(key).clear();
       if ((restoreDraft(key)||"") === message) {
         messageDraft.set(key, "");
-        if (key === currentDraft) $("message").value = "";
+        if (key === currentDraft) {
+          clearPathFlash();
+          $("message").value = "";
+        }
       }
     }
   } catch(error) {
@@ -2248,6 +2317,7 @@ $("message").onkeydown = (e) => {
     }
     pendingEnter = {
       start: e.timeStamp, code: e.code, draft: currentDraft, text: e.currentTarget.value,
+      deck: docId, page: pageId, scope: authoringScope,
       timer: setTimeout(cancelHeldEnter, enterHoldMs),
     };
     return;
@@ -2266,6 +2336,7 @@ $("message").onkeyup = (e) => {
   if (press.code !== e.code || e.isComposing || e.keyCode === 229 || e.defaultPrevented ||
       e.ctrlKey || e.altKey || e.shiftKey || e.metaKey ||
       document.activeElement !== e.currentTarget || currentDraft !== press.draft ||
+      press.deck !== docId || press.page !== pageId || press.scope !== authoringScope ||
       e.currentTarget.value !== press.text) return;
   // The main thread may have been busy when the 700 ms timer was due.
   if (e.timeStamp - press.start >= enterHoldMs) return cancelHeldEnter();
@@ -3402,7 +3473,7 @@ async function reviewVersions(id) {
       selected=[];region=null;step=0;
       switchRail(false);
       recentPages.clear();
-      pageId=snapshot.order[index];
+      changePageId(snapshot.order[index]);
       await refresh(true);
       if (docId!==id || S.revision!==result.revision) throw Error("回档后有新的协作修改，请检查当前内容");
       startHistory(S);
@@ -3612,6 +3683,7 @@ const editorRetention = SettingsScreen.retention($("libraryRetention"));
 function updateSendOptions(options) {
   workspaceOptions.sendSelection = options.sendSelection;
   workspaceOptions.holdEnterToCancel = options.holdEnterToCancel;
+  workspaceOptions.resetScopeOnPageChange = options.resetScopeOnPageChange !== false;
   $("message").title = options.holdEnterToCancel
     ? "短按 Enter 发送，长按 0.7 秒取消发送，Ctrl+Enter 换行"
     : "Enter 发送，Ctrl+Enter 换行";
@@ -3714,20 +3786,62 @@ if (!desktop) {
   });
 }
 
+let pathFlash = null;
+function clearPathFlash() {
+  pathFlash?.remove();
+  pathFlash = null;
+}
+function revealPaths(field, lines) {
+  field.focus({preventScroll:true});
+  field.setSelectionRange(field.value.length, field.value.length);
+  field.scrollTop = field.scrollHeight;
+  clearPathFlash();
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  // A transparent copy of the new lines wraps at the same width. The
+  // actual textarea stays editable and retains its selection and focus.
+  const flash = nodes("div", lines.join("\n"), "path-flash");
+  const style = getComputedStyle(field);
+  Object.assign(flash.style, {
+    width: field.clientWidth + "px", maxHeight: field.clientHeight + "px",
+    font: style.font, lineHeight: style.lineHeight, padding: style.padding,
+    letterSpacing: style.letterSpacing,
+  });
+  flash.setAttribute("aria-hidden", "true");
+  field.parentElement.append(flash);
+  pathFlash = flash;
+  const fade = flash.animate([{opacity:1}, {opacity:0}], {duration:600,easing:"ease-out"});
+  fade.onfinish = () => { if (pathFlash === flash) clearPathFlash(); };
+}
+$("message").addEventListener("scroll", e => {
+  const f = e.target;
+  if (pathFlash && f.scrollHeight - f.scrollTop - f.clientHeight > 1) clearPathFlash();
+});
 async function addFeedbackFiles(files) {
   const key = currentDraft;
   if (!files.length || !key || !chatAvailable() || feedbackSending) return;
   if (attachingFiles.has(key)) return toast("上一批文件正在处理，请稍后添加");
+  clearPendingEnter();
+  const field = $("message"), focus = document.activeElement;
+  const initial = field.value, start = field.selectionStart, end = field.selectionEnd;
+  const scroll = field.scrollTop;
+  const apiMode = apiFileMode();
   attachingFiles.add(key);
   renderDock(true);
   function append(paths) {
-    const text = key === currentDraft ? $("message").value : restoreDraft(key) || "";
+    const visible = key === currentDraft;
+    const text = visible ? field.value : restoreDraft(key) || "";
     const lines = new Set(text.split(/\r?\n/));
     const added = [...new Set(paths)].filter(path => !lines.has(path));
     if (!added.length) return;
-    const value = text + (text && !text.endsWith("\n") ? "\n" : "") + added.join("\n");
-    messageDraft.set(key,value);
-    if (key === currentDraft) $("message").value = value;
+    const suffix = (text && !text.endsWith("\n") ? "\n" : "") + added.join("\n");
+    messageDraft.set(key,text + suffix);
+    if (!visible) return;
+    const follow = field.clientHeight && !field.disabled && field.value === initial &&
+      field.selectionStart === start && field.selectionEnd === end && field.scrollTop === scroll &&
+      (document.activeElement === focus || document.activeElement === field ||
+       (focus === $("addFeedbackFiles") && document.activeElement === document.body));
+    field.setRangeText(suffix, text.length, text.length, follow ? "end" : "preserve");
+    if (follow) revealPaths(field, added);
   }
   try {
     function imageMime(file){
@@ -3735,7 +3849,7 @@ async function addFeedbackFiles(files) {
       if(file.type && file.type!=="application/octet-stream")return "";
       return ({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif"})[file.name.split(".").pop().toLowerCase()]||"";
     }
-    if(apiFileMode()){
+    if(apiMode){
       if(!desktop && !window.confirm("将附件保存在本机幻灯片库？发送时会把内容交给所选 API。"))return;
       const items=draftImages(key);
       if(items.size+files.length>12)throw Error("每条消息最多添加 12 个附件");
@@ -3746,20 +3860,34 @@ async function addFeedbackFiles(files) {
       }
       return;
     }
-    const nativeFiles=desktop?files:[];
-    const paths=nativeFiles.length?await originalFilePaths(nativeFiles):[];
-    const originals=new Map(nativeFiles.map((file,i)=>[file,paths[i]]));
     if(!desktop && !window.confirm("在本机幻灯片库保存这些附件，并添加到留言？"))return;
-    for(const file of files){
-      const path=originals.has(file)?originals.get(file):(await api("/api/feedback-file",file,{headers:{"X-Filename":encodeURIComponent(file.name)}})).path;
-      if(!path)continue;
-      const mime=imageMime(file);
-      if(mime){
-        const result=await api("/api/asset",file,{headers:{"Content-Type":mime}});
-        draftImages(key).set(path,result.asset);
+    const paths=desktop ? await originalFilePaths(files) : [];
+    let failed=0;
+    if(!desktop){
+      for(const file of files){
+        try{
+          const result=await api("/api/feedback-file",file,{headers:{"X-Filename":encodeURIComponent(file.name)}});
+          paths.push(result.path);
+        }catch{paths.push(null);}
       }
-      append([path]);
     }
+    // Expose the whole batch immediately. Image storage can finish after
+    // that without moving the caret or rewriting a newer draft.
+    append(paths.filter(Boolean));
+    const images=new Map();
+    files.forEach((file,i)=>{
+      if(!paths[i])failed++;
+      else if(imageMime(file))images.set(paths[i],file);
+    });
+    if(failed && key===currentDraft)toast(failed+" 个文件未能添加，请重新选择。");
+    let missing=0;
+    for(const [path,file] of images){
+      try{
+        const result=await api("/api/asset",file,{headers:{"Content-Type":imageMime(file)}});
+        draftImages(key).set(path,result.asset);
+      }catch{missing++;}
+    }
+    if(missing && key===currentDraft)toast(missing+" 张图片未能保存到素材库，文件路径已保留。");
   } catch (error) { toast(error.message); }
   finally {
     attachingFiles.delete(key);
@@ -3981,6 +4109,7 @@ async function start() {
         workspaceOptions.autoSnap = r.autoSnap;
       if (!prefsDialog.open && typeof r.sendSelection === "boolean" &&
           (workspaceOptions.sendSelection !== r.sendSelection ||
+           workspaceOptions.resetScopeOnPageChange !== (r.resetScopeOnPageChange !== false) ||
            workspaceOptions.holdEnterToCancel !== r.holdEnterToCancel)) {
         updateSendOptions(r);
         renderDock(true);

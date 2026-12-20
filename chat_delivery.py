@@ -21,6 +21,17 @@ CREATE TABLE IF NOT EXISTS chat_notices(
  task TEXT PRIMARY KEY REFERENCES session_messages(id) ON DELETE CASCADE,
  failures INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL, updated REAL NOT NULL
 );
+-- A foreground search is single-use even after the rolling diagnostics expire.
+CREATE TABLE IF NOT EXISTS chat_notice_refresh(
+ task TEXT PRIMARY KEY REFERENCES session_messages(id) ON DELETE CASCADE
+);
+CREATE TRIGGER IF NOT EXISTS done_notice_refresh AFTER UPDATE OF state ON session_messages
+ WHEN NEW.state NOT IN ('queued','offered','received','scheduled') BEGIN
+ DELETE FROM chat_notice_refresh WHERE task=NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS drop_notice_refresh AFTER DELETE ON session_messages BEGIN
+ DELETE FROM chat_notice_refresh WHERE task=OLD.id;
+END;
 -- Preserve recent handoffs independently from the replaceable scheduling row.
 -- No message text, credentials, titles, window handles or third-party error strings.
 CREATE TABLE IF NOT EXISTS chat_notice_attempts(

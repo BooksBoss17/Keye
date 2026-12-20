@@ -1388,6 +1388,7 @@ button.primary:not(:disabled):hover { background: var(--keye-accent-hover); }
   #conversation > #connectAgent { transition:none; }
 }
 .message-field {
+  position:relative;
   display:flex;
   flex-direction:column;
   min-height:0;
@@ -1399,6 +1400,20 @@ button.primary:not(:disabled):hover { background: var(--keye-accent-hover); }
 }
 .message-field:focus-within { border-color:var(--keye-accent); outline:1px solid var(--keye-accent); }
 .message-field #message { flex:1; border:0; outline:none; background:transparent; }
+.message-field .path-flash {
+  position:absolute;
+  bottom:0;
+  left:0;
+  box-sizing:border-box;
+  overflow:hidden;
+  white-space:pre-wrap;
+  overflow-wrap:break-word;
+  color:transparent;
+  background:rgba(65,144,255,.16);
+  border-radius:4px;
+  pointer-events:none;
+  user-select:none;
+}
 #apiFiles, .api-sent-files { display:flex; align-items:center; gap:6px; min-width:0; }
 #apiFiles {
   overflow:auto hidden;

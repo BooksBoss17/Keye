@@ -85,11 +85,17 @@
   #chatDelivery::after {content:attr(data-short);white-space:nowrap;}
 }
 @container desk (width < 370px) {
-  #chatDelivery {display:none;}
-  .composer-actions #connectAgent[data-delivery] {font-size:0;}
-  .composer-actions #connectAgent[data-delivery]::after {content:attr(data-delivery);font-size:11px;}
+  .dock-head:has(#chatDelivery:not([hidden])) .tabs button {font-size:12px;padding-inline:3px;}
+  .dock-head:has(#chatDelivery:not([hidden])) .tabs svg {display:none;}
+  #chatDelivery {flex:none;height:22px;padding:0 4px;}
   .history .reader-preview {font-size:12px;}
   .history .read-reply,.history .copy-claim {padding-inline:0;font-size:11px;}
+}
+@container desk (width < 282px) {
+  .dock-head:has(#chatDelivery:not([hidden])) #notesTab {font-size:0;}
+  .dock-head:has(#chatDelivery:not([hidden])) #notesTab svg {display:block;}
+  #chatDelivery {min-width:23px;flex:0 1 auto;}
+  #chatDelivery::after {overflow:hidden;text-overflow:ellipsis;}
 }
 @media(max-width:600px),(max-height:450px) {
   #replyReader {height:100dvh;width:100vw;border:0;border-radius:0;}

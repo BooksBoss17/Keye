@@ -135,6 +135,8 @@ const SessionDock = (() => {
         return make("处理中","on","原聊天已取到留言，后续要求可以排队。",last.state==="received"?"已领取":"等待确认领取");
       if(last?.state==="queued"){
         const reason=status.reason || last.wake;
+        if(host==="WorkBuddy" && status.stage==="window_minimized")
+          return make("等待还原","idle","WorkBuddy 已最小化。还原配对的原聊天后会自动提醒，无需重发。","等待还原 WorkBuddy");
         if(host==="WorkBuddy" && status.stage==="proof_missing" && status.autoRetry)
           return make("核对原聊天","attention",recoveryHint(status.stage)+" 留言已保存，找到后自动提醒，无需重发。","正在核对原聊天");
         if(reason==="unavailable"){
@@ -274,6 +276,7 @@ const SessionDock = (() => {
     if(!link || !history.some(m=>m.id===id && m.link===link.id && m.state==="queued"))return "";
     const signal=link.delivery;
     if(signal?.mode==="notify" && signal.task===id){
+      if(signal.stage==="window_minimized")return "还原 WorkBuddy 原聊天后会自动继续，无需重发";
       if(signal.stage==="proof_missing" && signal.autoRetry)
         return "请打开 WorkBuddy 的原聊天，可页会自动重试，无需重发";
       if(signal.autoRetry)return "留言已保存，正在自动重试";

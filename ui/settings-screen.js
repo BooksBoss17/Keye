@@ -162,8 +162,12 @@ const SettingsScreen = (() => {
         <label class="prefs-row">长按回车取消发送
           <input id="prefHoldEnter" name="holdEnterToCancel" type="checkbox" aria-describedby="holdEnterHint" checked disabled />
         </label>
+        <label class="prefs-row">切页后恢复自适应
+          <input id="prefResetScope" name="resetScopeOnPageChange" type="checkbox" aria-describedby="resetScopeHint" checked disabled />
+        </label>
       </div>
       <p class="prefs-note" id="holdEnterHint">开启后，短按回车松开即发送，按住满 0.7 秒取消发送并保留草稿。Ctrl+Enter 换行。</p>
+      <p class="prefs-note" id="resetScopeHint">选了「仅当前页」或「全部幻灯片」后，切页时自动回到「自适应」。关闭后保留所选范围。</p>
       <p class="prefs-note" id="selectionHint">附带图层可帮助 Agent 或模型定位修改对象。以上设置适用于本机所有幻灯片。</p>
       <h3>Agent 编辑</h3>
       <div class="prefs-card">

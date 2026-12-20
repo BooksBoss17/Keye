@@ -161,6 +161,12 @@ const AgentActivity = (() => {
       changed = true;
       if (!count) continue;
       const heading = nodes("summary", "已写入 " + count + " 步");
+      if (box.dataset.entireDeck && events.length) {
+        const touched = new Set(events.flatMap(ev => ev.target?.pages || []));
+        const partial = events.length < count || events.some(ev =>
+          (ev.target?.pageCount || 0) > (ev.target?.pages?.length || 0));
+        if (touched.size) heading.textContent += " · 涉及" + (partial ? "至少 " : " ") + touched.size + " 页";
+      }
       if (!events.length) {
         box.replaceChildren(nodes("small", heading.textContent));
         continue;
@@ -224,7 +230,8 @@ const AgentActivity = (() => {
     const manual = handoff.phase==="manual";
     const name = handoff.host==="DSH" ? "DeepSeek Harness" : handoff.host;
     const label = disconnected ? "连接中断，停止状态待确认" :
-      name + (manual ? " · 等待手动确认" : " · 正在停止旧任务");
+      name + (handoff.checkingIdle && handoff.waiting ? " · 等待原聊天空闲" :
+        manual ? " · 等待手动确认" : " · 正在停止旧任务");
     const detail = handoff.reason || (handoff.priority ? "旧任务写入已拦截，确认后优先发送新消息" : "已拦截旧任务写入，等待客户端回执");
     text(el("agentState"),label);
     text(el("agentTarget"),detail);
@@ -233,7 +240,8 @@ const AgentActivity = (() => {
     confirmStop.hidden = !manual;
     retryStop.hidden = !manual || !options.allowAgentInterrupt || !handoff.retry;
     confirmStop.disabled = retryStop.disabled = busy || disconnected;
-    text(confirmStop, handoff.waiting ? "我已停止，继续" : "我已停止");
+    text(retryStop, handoff.checkOnly ? "重新检查" : "重试停止");
+    text(confirmStop, handoff.checkOnly ? "已确认结束" : handoff.waiting ? "我已停止，继续" : "我已停止");
   }
 
   function show() {

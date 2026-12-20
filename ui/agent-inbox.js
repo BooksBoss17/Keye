@@ -62,14 +62,16 @@ const AgentInbox = (() => {
     if (signature === stamp) return;
     signature = stamp;
     text(el("queueHeading"), "排队消息 · "+waiting.length);
-    text(el("queueCurrent"), blocked ? "正在等待 "+inbox.stop.host+" 停止旧任务" : inbox.current ? "当前任务 · "+inbox.current : "当前任务 · Agent 正在编辑");
-    text(el("queueHint"), blocked ? "停止确认前，所有消息都会保留在队列中。你可以继续排队或移除消息。" : (inbox.channel === "feedback" ? "本机待办由 Agent 领取。" : "") +
+    text(el("queueCurrent"), blocked && inbox.stop.checkOnly ? (inbox.stop.checkingIdle ? "等待 WorkBuddy 原聊天空闲" : "请确认 WorkBuddy 旧任务已结束") :
+      blocked ? "正在等待 "+inbox.stop.host+" 停止旧任务" : inbox.current ? "当前任务 · "+inbox.current : "当前任务 · Agent 正在编辑");
+    text(el("queueHint"), blocked && inbox.stop.checkOnly ? inbox.stop.reason :
+      blocked ? "停止确认前，所有消息都会保留在队列中。你可以继续排队或移除消息。" : (inbox.channel === "feedback" ? "本机待办由 Agent 领取。" : "") +
       (allowed ? "按顺序处理。打断并发送会优先处理所选消息，保留其他排队消息。" : "按顺序处理。已在设置中关闭打断。"));
     const head = inbox.head, channel = inbox.channel;
     const rows = waiting.map((item,i)=>{
       const li = nodes("li"), info = nodes("div","","queue-content");
       const page = S.deck.order.indexOf(item.slide);
-      info.append(nodes("small",(blocked && item.id===inbox.stop.priority?"优先发送":"第 "+(i+1)+" 条")+" · "+(page<0?"原页已删除":"第 "+(page+1)+" 页")),
+      info.append(nodes("small",(blocked && item.id===inbox.stop.priority?"优先发送":"第 "+(i+1)+" 条")+" · "+feedbackRangeLabel(item,page)),
                   nodes("span",item.text));
       li.append(info);
       for (const [op,caption] of [["promote","打断并发送"],["remove","移除"]]) {
@@ -170,6 +172,7 @@ const AgentInbox = (() => {
     if (result.awaitingStop) {
       const status = inbox?.stop;
       if (status?.task===result.interrupted) {
+        if (status.checkOnly) return status.reason;
         if (status.phase==="manual") return "新消息已保留，请确认客户端已停止";
         if (status.phase==="withdrawn") return "未送达的旧留言已撤回，新消息优先等待领取";
         if (!status.blocked) return status.phase==="interrupted" ? "客户端已停止，新消息优先处理" : "旧回合已结束，新消息优先处理";

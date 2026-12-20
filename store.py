@@ -14,6 +14,7 @@ import session_link
 import agent_activity
 import web_cache
 import document_history
+import revision_content
 import workspace_connections
 import model_profiles
 import component_resources as libraries
@@ -216,7 +217,8 @@ class Store:
 
     def workspace_options(self, changes=None, *, connection=None):
         options = {"grid": True, "autoSnap": True, "toolbarRight": False, "compact": False, "liveComponents": True,
-                   "sendSelection": True, "holdEnterToCancel": True, **agent_activity.PREFERENCES}
+                   "sendSelection": True, "holdEnterToCancel": True, "resetScopeOnPageChange": True,
+                   **agent_activity.PREFERENCES}
         widths = {"railWidth", "panelWidth"}
         with (self.db() if connection is None else nullcontext(connection)) as db:
             if changes is not None:
@@ -305,7 +307,7 @@ class Store:
             if not self._pristine_ppt_cache(db,key,fingerprint):
                 return key
             self.verify_assets(db,deck)
-            db.execute("INSERT INTO versions VALUES(?,1,?,?)", (key,dump(deck),"更新 PPT 转换"))
+            db.execute("INSERT INTO versions VALUES(?,1,?,?)", (key,dump(revision_content.snapshot(db,key,deck)),"更新 PPT 转换"))
             db.execute("UPDATE decks SET revision=1,undo='[[0,1]]',redo='[]' WHERE id=?", (key,))
             # Reopening a PPT is not a user save. Keep the original revision
             # available without consuming a rollback slot on editor close.
@@ -318,7 +320,7 @@ class Store:
         normalize(deck)
         key = uid()
         db.execute("INSERT INTO decks VALUES(?,0,'[]','[]')", (key,))
-        db.execute("INSERT INTO versions VALUES(?,0,?,?)", (key, dump(deck), actor))
+        db.execute("INSERT INTO versions VALUES(?,0,?,?)", (key, dump(revision_content.snapshot(db,key,deck)), actor))
         return key
 
     def initialize_home(self, example_factory, *, guide_digest=None):
@@ -623,7 +625,7 @@ class Store:
             "SELECT body FROM versions WHERE deck=? AND revision=?", (key, revision)
         ).fetchone()
         check(row, "未找到幻灯片版本")
-        deck=json.loads(row[0])
+        deck=revision_content.hydrate(db, key, json.loads(row[0]))
         from ppt_richtext import hydrate
         hydrate(db,key,deck)
         return normalize(deck)
@@ -692,6 +694,7 @@ class Store:
         req = cmd["request"]
         check(isinstance(req, str) and 0 < len(req) <= 100, "缺少请求 ID")
         packed = json.dumps(cmd, sort_keys=True, ensure_ascii=False, allow_nan=False)
+        receipt = revision_content.edit_receipt(cmd, packed)
         with (self.db() if connection is None else nullcontext(connection)) as db:
             if connection is None:
                 db.execute("BEGIN IMMEDIATE")
@@ -700,7 +703,7 @@ class Store:
                 (key, req),
             ).fetchone()
             if seen:
-                check(seen[0] == packed, "请求 ID 已用于其他操作")
+                check(seen[0] in (packed, receipt), "请求 ID 已用于其他操作")
                 return json.loads(seen[1])
             meta = db.execute("SELECT * FROM decks WHERE id=?", (key,)).fetchone()
             check(meta, "幻灯片不存在")
@@ -835,7 +838,7 @@ class Store:
                     raise Conflict("意见已处理或不存在")
             db.execute(
                 "INSERT INTO versions VALUES(?,?,?,?)",
-                (key, rev + 1, dump(cur), str(cmd.get("actor", "agent"))[:100]),
+                (key, rev + 1, dump(revision_content.snapshot(db,key,cur)), str(cmd.get("actor", "agent"))[:100]),
             )
             db.execute(
                 "UPDATE decks SET revision=?,undo=?,redo=? WHERE id=?",
@@ -845,7 +848,7 @@ class Store:
                 agent_activity.finish_feedback(db, key, cmd, rev + 1)
             result["revision"] = rev + 1
             db.execute(
-                "INSERT INTO requests VALUES(?,?,?,?)", (key, req, packed, dump(result))
+                "INSERT INTO requests VALUES(?,?,?,?)", (key, req, receipt, dump(result))
             )
             return result
 
