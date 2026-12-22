@@ -48,7 +48,7 @@ async function check(page, desktop) {
   await page.mouse.up();
   assert.equal((await pixel(.5,.4))[3],0);
   assert.equal((await pixel(.3,.4))[3],255);
-  await button("下一步 ›").click();
+  await button("下一步").last().click();
   assert.equal((await pixel(.3,.4))[3],0);
   async function drag(x1,y1,x2,y2,steps=1) {
     await page.mouse.move(...await point(x1,y1));
@@ -84,7 +84,7 @@ async function check(page, desktop) {
   assert.ok((await pixel(.65,.5))[3]>0, "the crossing stroke survives");
   await page.mouse.click(...await point(.65,.5));
   assert.equal((await pixel(.65,.3))[3],0, "tap erases entire stroke");
-  await button("‹ 上一步").click();
+  await button("上一步").first().click();
   assert.equal((await pixel(.3,.4))[3],255);
   assert.equal((await pixel(.5,.4))[3],0);
 

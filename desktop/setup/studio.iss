@@ -6,7 +6,7 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.26.18
+AppVersion=1.26.24
 AppMutex=Keye.Desktop.Editor
 DefaultDirName={userdesktop}\可页
 DefaultGroupName={#Product}
@@ -57,11 +57,30 @@ Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide"; ValueType: string;
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\DefaultIcon"; ValueType: string; ValueData: """{app}\app\ui\htmlppt.ico"",0"
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell"; ValueType: string; ValueData: "open"
 Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\shell\open\command"; ValueType: string; ValueData: """{app}\Keye.exe"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#Product}"
+Root: HKCU; Subkey: "Software\Classes\ClasspageStudio.Slide\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\Keye.exe"",0"
+; Per-user Open With registration. Always refresh the quoted command after a move or upgrade.
+Root: HKCU; Subkey: "Software\Classes\Applications\Keye.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "{#Product}"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\Applications\Keye.exe\DefaultIcon"; ValueType: string; ValueData: """{app}\Keye.exe"",0"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\Applications\Keye.exe\shell"; Flags: uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\Applications\Keye.exe\shell\open"; Flags: uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\Applications\Keye.exe\shell\open\command"; ValueType: string; ValueData: """{app}\Keye.exe"" ""%1"""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\Applications\Keye.exe\SupportedTypes"; ValueType: string; ValueName: ".htmlppt"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\Applications\Keye.exe\SupportedTypes"; ValueType: string; ValueName: ".html"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\Applications\Keye.exe\SupportedTypes"; ValueType: string; ValueName: ".ppt"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\Applications\Keye.exe\SupportedTypes"; ValueType: string; ValueName: ".pptx"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\Keye.exe"; ValueType: string; ValueData: "{app}\Keye.exe"; Flags: uninsdeletevalue uninsdeletekeyifempty
+; Only nominate our own extension in Default Apps. Do not claim PPT, PPTX or browser defaults.
+Root: HKCU; Subkey: "Software\ClasspageStudio\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#Product}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\ClasspageStudio\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "用可页打开、编辑和放映 HTMLPPT 互动幻灯片。"
+Root: HKCU; Subkey: "Software\ClasspageStudio\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: """{app}\Keye.exe"",0"
+Root: HKCU; Subkey: "Software\ClasspageStudio\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htmlppt"; ValueData: "ClasspageStudio.Slide"
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#Product}"; ValueData: "Software\ClasspageStudio\Capabilities"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.ppt\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.pptx\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.htmlppt\OpenWithProgids"; ValueType: string; ValueName: "ClasspageStudio.Slide"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
-Root: HKCU; Subkey: "Software\Classes\.htmlppt"; ValueType: string; ValueData: "ClasspageStudio.Slide"; Flags: createvalueifdoesntexist uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.htmlppt"; ValueType: string; ValueData: "ClasspageStudio.Slide"; Flags: uninsdeletekeyifempty; Check: HtmlpptNeedsDefault
 
 [InstallDelete]
 Type: files; Name: "{userprograms}\课页 Studio\课页播放器.lnk"
@@ -84,6 +103,20 @@ Filename: "{app}\runtime\python.exe"; Parameters: "-B -X utf8 ""{app}\setup\agen
 [Code]
 var
   AgentFailure: Boolean;
+
+function HtmlpptNeedsDefault: Boolean;
+var
+  Key, Owner: String;
+begin
+  Key := 'Software\Classes\.htmlppt';
+  Result := False;
+  { Leave existing non-empty and unknown values intact, including a machine default. }
+  if RegValueExists(HKCU, Key, '') then
+    if not RegQueryStringValue(HKCU, Key, '', Owner) or (Owner <> '') then exit;
+  if RegValueExists(HKLM, Key, '') then
+    if not RegQueryStringValue(HKLM, Key, '', Owner) or (Owner <> '') then exit;
+  Result := True;
+end;
 
 function NeedsFile(Name, Expected: String): Boolean;
 var Dest: String;

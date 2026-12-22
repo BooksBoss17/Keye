@@ -827,102 +827,25 @@ window.Classpage = (() => {
     canvas.style.transform = "scale(" + scale + ")";
     return scale;
   }
-  // Keep one control tree: moving it must not restart media, reset ink or step the slide.
-  function presenterDock(stage, controls, notes, toggle, grip, initialRight, busy, resizeLens) {
-    let drag, swallowClick = false;
-    const lifetime = new AbortController();
-    const listen = (name, fn, capture = false) =>
-      controls.addEventListener(name, fn, {capture, signal:lifetime.signal});
-    const right = () => controls.classList.contains("controls-right");
+  // Keep notes and popovers clear of the bottom bar, including when it wraps.
+  function presenterLayout(stage, controls, notes, resizeLens) {
     function measure() {
-      const side = right();
-      const width = side ? controls.offsetWidth + 20 : 0;
-      const bottom = side ? 18 : controls.offsetHeight + 18;
+      const bottom = controls.offsetHeight + 18;
       notes.style.bottom = bottom + "px";
-      notes.style.maxWidth = side ? "min(70vw, calc(97% - " + width + "px))" : "";
       controls.style.setProperty("--bar-space", bottom + "px");
-      // Anchor flyouts to their own trigger, even when the bar wraps or changes sides.
+      stage.style.setProperty("--bar-space", bottom + "px");
       const bar=controls.getBoundingClientRect();
       for (const panel of controls.querySelectorAll(".ink-settings:not([hidden])")) {
         const anchor=panel.parentElement.querySelector('[aria-expanded="true"]');
         if (!anchor || !panel.offsetWidth) continue;
         const box=anchor.getBoundingClientRect();
-        const half=(side?panel.offsetHeight:panel.offsetWidth)/2;
-        const center=side ? box.top+box.height/2 : box.left+box.width/2;
-        const extent=side ? stage.clientHeight : stage.clientWidth;
-        const offset=Math.max(half+8,Math.min(extent-half-8,center))-(side?bar.top:bar.left);
+        const half = panel.offsetWidth / 2;
+        const center = box.left + box.width / 2;
+        const offset = Math.max(half + 8, Math.min(stage.clientWidth - half - 8, center)) - bar.left;
         panel.style.setProperty("--anchor", Math.round(offset)+"px");
       }
-      stage.style.setProperty("--board-inset", width + "px");
       resizeLens();
     }
-    function dock(side) {
-      controls.classList.toggle("controls-right", side);
-      grip.setAttribute("aria-label",side ? "拖动或点击移到下方" : "拖动或点击移到右侧");
-      measure();
-    }
-    function cancel() {
-      if (!drag) return false;
-      const {target, id, moved, preview} = drag;
-      drag = null;
-      if (target.hasPointerCapture(id)) target.releasePointerCapture(id);
-      if (moved) swallowClick = true;
-      controls.classList.remove("controls-dragging");
-      preview?.remove();
-      return true;
-    }
-    function move(e) {
-      if (!drag || e.pointerId !== drag.id) return;
-      if (!drag.moved && Math.hypot(e.clientX-drag.x, e.clientY-drag.y) < 7) return;
-      drag.moved = true;
-      const bounds = stage.getBoundingClientRect();
-      const dx = bounds.right - e.clientX, dy = bounds.bottom - e.clientY;
-      // Prefer the closest edge, with a dead band at the bottom-right corner.
-      if (Math.abs(dx-dy) > 8) drag.side = dx < dy;
-      if (!drag.preview) {
-        // The inert outline retains the toolbar's content measurements, never its handlers.
-        const preview=controls.cloneNode(true);
-        preview.removeAttribute("id");
-        preview.removeAttribute("aria-label");
-        preview.setAttribute("aria-hidden","true");
-        preview.inert=true;
-        preview.classList.add("dock-preview");
-        controls.after(preview);
-        controls.classList.add("controls-dragging");
-        drag.preview=preview;
-      }
-      drag.preview.classList.toggle("controls-right", drag.side);
-    }
-    listen("pointerdown", e => {
-      if (drag || !e.isPrimary || e.button !== 0) return;
-      swallowClick = false;
-      const target = e.target.closest(".controls-grip,.controls-toggle") || e.target;
-      if (busy() || !(target === grip || target === toggle || target === controls ||
-          target.closest(".show-progress,.board-count"))) return;
-      if (!target.isConnected) return;
-      target.setPointerCapture(e.pointerId);
-      drag = {id:e.pointerId, x:e.clientX, y:e.clientY, target, side:right(), moved:false};
-    });
-    listen("pointermove", move);
-    listen("pointerup", e => {
-      if (drag?.id !== e.pointerId) return;
-      move(e);
-      const {side,moved}=drag;
-      cancel();
-      if (moved) dock(side);
-    });
-    for (const type of ["pointercancel","lostpointercapture"]) {
-      listen(type, e => { if (drag?.id === e.pointerId) cancel(); });
-    }
-    listen("click", e => {
-      // Browsers dispatch a click after a captured drag. Keep keyboard clicks usable.
-      if (swallowClick && e.detail) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-      }
-      swallowClick = false;
-    }, true);
-    grip.onclick = () => { if (!busy()) dock(!right()); };
     const observer = new ResizeObserver(measure);
     observer.observe(controls);
     observer.observe(stage);
@@ -931,14 +854,11 @@ window.Classpage = (() => {
       for (const n of controls.querySelectorAll(".ink-settings")) observer.observe(n);
     };
     observeFlyouts();
-    dock(initialRight === true);
-    return {cancel, observeFlyouts, dispose() {
-      cancel();
-      lifetime.abort();
+    measure();
+    return {observeFlyouts, dispose() {
       observer.disconnect();
-      stage.style.removeProperty("--board-inset");
       controls.style.removeProperty("--bar-space");
-      controls.classList.remove("controls-right");
+      stage.style.removeProperty("--bar-space");
     }};
   }
   function play(deck, assetURL, stage, controls, opts = {}) {
@@ -948,6 +868,7 @@ window.Classpage = (() => {
       cancel = () => {};
     stage.classList.add("show-stage");
     controls.classList.add("show-controls");
+    for (const host of [stage, controls]) host.classList.toggle("presenter-dark", opts.darkToolbar === true);
     // Center the canvas before attaching it. Otherwise the board's slide-out
     // transition also animates the first layout from translate(0, 0).
     let canvas = el("div", "slide-canvas"),
@@ -1117,7 +1038,6 @@ window.Classpage = (() => {
       const stepNumber=blocks.slice(1,step+1).filter(g=>g.length).length;
       const position=el("b"), divider=el("i","progress-divider"), progress=el("small");
       position.textContent=(page+1)+" / "+deck.order.length;
-      if (deck.order.length>=100) position.className="long-count";
       divider.textContent="　·　步骤 ";
       presenterIcon(progress,"step").append(String(stepNumber));
       progress.hidden=!blocks.slice(1).some(g=>g.length);
@@ -1232,10 +1152,6 @@ window.Classpage = (() => {
     }
     const key = (e) => {
       if (deciding || menu.visible) return;
-      if (e.key === "Escape" && dock.cancel()) {
-        e.preventDefault();
-        return;
-      }
       if (e.key === "Escape" && opts.close) {
         e.preventDefault();
         requestExit();
@@ -1316,11 +1232,7 @@ window.Classpage = (() => {
     toggleNotes(false);
     presenterIcon(screenshot,"camera","保存截图");
     if (exit) presenterIcon(exit,"leave","退出");
-    controls.replaceChildren(
-      presenterIcon(button("",previous),"prev","‹ 上一步"), status,
-      presenterIcon(button("",next),"next","下一步 ›"),
-      ink.tools, lens.tools, screenshot, notesButton
-    );
+    controls.replaceChildren(status, ink.tools, lens.tools, screenshot, notesButton);
     if (exit) controls.append(exit);
     const toggle = button("", () =>
       setControlsCollapsed(!controls.classList.contains("controls-collapsed")),
@@ -1334,9 +1246,7 @@ window.Classpage = (() => {
       toggle.setAttribute("aria-expanded", String(!collapsed));
       toggle.setAttribute("aria-label", label);
     }
-    const grip = el("button", "controls-grip");
-    grip.type = "button";
-    controls.append(grip, toggle);
+    controls.append(toggle);
     const slideTools=[...controls.children];
     let slideCollapsed=true;
     // An already open pre-update desktop host can still serve its old list of scripts.
@@ -1344,10 +1254,25 @@ window.Classpage = (() => {
       ? createPresentationBoards(deck,stage,changeBoardMode,()=>deciding)
       : {active:false,dirty:false,edits:()=>[],resize(){},dispose(){}};
     setControlsCollapsed(true);
-    const dock = presenterDock(stage, controls, notes, toggle, grip, opts.toolbarRight, () => deciding || menu.visible, lens.resize);
+    // Both sides drive the same timeline, even when the bottom tools are collapsed.
+    for (const side of ["left", "right"]) {
+      const group = el("nav", "show-side show-side-" + side);
+      group.setAttribute("aria-label", side === "left" ? "左侧放映控制" : "右侧放映控制");
+      const steps = el("div", "step-pair");
+      for (const [kind, label, action] of [["prev", "上一步", previous], ["next", "下一步", next]]) {
+        const stepButton = presenterIcon(button("", () => {
+          if (!deciding && !menu.visible && !boards.active) action();
+        }), kind, label);
+        stepButton.type = "button";
+        steps.append(stepButton);
+      }
+      group.append(steps);
+      if (boards.entry) group.append(boards.entry(side));
+      stage.append(group);
+    }
+    const layout = presenterLayout(stage, controls, notes, lens.resize);
     function changeBoardMode(enter) {
       if (deciding || boards.active===enter) return;
-      dock.cancel();
       menu.close();
       if (enter) {
         ink.end();
@@ -1360,14 +1285,14 @@ window.Classpage = (() => {
           clearTimeout(advanceTimer);
           advanceAt=0;
         }
-        controls.replaceChildren(boards.status,boards.ink.tools,screenshot,...(exit?[exit]:[]),grip,toggle);
+        controls.replaceChildren(boards.status,boards.ink.tools,screenshot,...(exit?[exit]:[]),toggle);
       } else {
         controls.replaceChildren(...slideTools);
         if(remaining!==null){scheduleAdvance(remaining);remaining=null;}
       }
       canvas.inert=enter;
       boards.setActive(enter);
-      dock.observeFlyouts();
+      layout.observeFlyouts();
       setControlsCollapsed(enter?false:slideCollapsed);
     }
 
@@ -1434,7 +1359,7 @@ window.Classpage = (() => {
         navigateByWheel(data.delta);
     }
     const click = (e) => {
-      if (deciding || ink.enabled || boards.active || e.target.closest(".board-pane,.board-tab,iframe.component-frame")) return;
+      if (deciding || ink.enabled || boards.active || e.target.closest(".show-side,.board-pane,.board-tab,iframe.component-frame")) return;
       const source=e.target.closest("[data-object]")?.dataset.object;
       if (source && !e.target.closest("audio,video,button")) {
         const action=current().elements[source];
@@ -1498,7 +1423,7 @@ window.Classpage = (() => {
       stage.classList.remove("board-active");
       cancel();
       ro.disconnect();
-      dock.dispose();
+      layout.dispose();
       transitionAnimation?.cancel();
       underlay?.remove();
       document.removeEventListener("keydown", key);
@@ -1512,11 +1437,12 @@ window.Classpage = (() => {
       controls.removeEventListener("pointerdown", menu.close);
       window.removeEventListener("message", componentMessage);
       window.removeEventListener("beforeunload",beforeUnload);
-      controls.classList.remove("controls-collapsed");
+      controls.classList.remove("controls-collapsed", "presenter-dark");
+      stage.classList.remove("presenter-dark");
       stage.replaceChildren();
       controls.replaceChildren();
     };
-    dispose.requestExit = () => { if (!dock.cancel()) menu.visible ? menu.close() : requestExit(); };
+    dispose.requestExit = () => menu.visible ? menu.close() : requestExit();
     return dispose;
   }
   function playOffline() {
@@ -1538,7 +1464,6 @@ window.Classpage = (() => {
             else parent[key] = edit.value;
           }
           const doc = document.documentElement.cloneNode(true);
-          doc.querySelector(".dock-preview")?.remove();
           for (const selector of ["#stage","#controls"]) {
             const node = doc.querySelector(selector);
             node.replaceChildren(); node.removeAttribute("class"); node.removeAttribute("style");

@@ -53,9 +53,9 @@ async function main() {
     }
     await button("展开放映控制").click();
     await saved.waitFor();await inkDot();
-    await button("下一步 ›").click();assert.match(await status.textContent(),/2 \/ 2/);
+    await button("下一步").last().click();assert.match(await status.textContent(),/2 \/ 2/);
     await inkDot();
-    await button("‹ 上一步").click();assert.ok(await sampleInk()>0);await saved.waitFor();
+    await button("上一步").first().click();assert.ok(await sampleInk()>0);await saved.waitFor();
     await openEraser();
     if (!desktop) await p.locator(".ink-settings").screenshot({path:path.join(output,"eraser-menu.png")});
     let {start,end,mid,y}=await ends();
@@ -66,10 +66,10 @@ async function main() {
     await p.mouse.up();assert.equal(await slider.inputValue(),"100");assert.ok(await sampleInk()>0);
     // A page change during the drag must disarm that gesture.
     await p.mouse.move(start,y);await p.mouse.down();await p.mouse.move(mid,y,{steps:6});
-    await button("下一步 ›").evaluate(b=>b.click());
+    await button("下一步").last().evaluate(b=>b.click());
     await p.mouse.move(end,y);await p.mouse.up();
     await saved.waitFor();assert.ok(await sampleInk()>0);
-    await button("‹ 上一步").click();await openEraser();
+    await button("上一步").first().click();await openEraser();
     ({start,end,mid,y}=await ends());
     if(!desktop){
       const cdp=await context.newCDPSession(p);
@@ -85,8 +85,8 @@ async function main() {
     }
     assert.equal(await sampleInk(),0);assert.equal(await saved.isVisible(),false);
     assert.ok(await p.locator('#stage > .slide-canvas [data-object="caption"]').isVisible());
-    await button("下一步 ›").click();await saved.waitFor();assert.ok(await sampleInk()>0);
-    await button("‹ 上一步").click();assert.equal(await saved.isVisible(),false);assert.equal(await sampleInk(),0);
+    await button("下一步").last().click();await saved.waitFor();assert.ok(await sampleInk()>0);
+    await button("上一步").first().click();assert.equal(await saved.isVisible(),false);assert.equal(await sampleInk(),0);
     const orig=JSON.parse(fs.readFileSync(file,"utf8").split("<script type='application/json' id='classpage-data'>")[1].split("</script>")[0]).deck;
     await button("退出").click();
     let slides;

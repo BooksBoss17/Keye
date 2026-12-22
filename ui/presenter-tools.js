@@ -166,9 +166,8 @@ function presenterLens(stage, controls, button, onChange) {
     if (lens.hidden) return;
     // Reserve the space for the size buttons even when the toolbar is collapsed.
     const edge = controls.getBoundingClientRect(), area = stage.getBoundingClientRect();
-    const right = controls.classList.contains("controls-right");
-    availableWidth = (right ? edge.left-area.left : area.width) - sizes.offsetWidth - 16;
-    availableHeight = (right ? area.height : edge.top-area.top - 8);
+    availableWidth = area.width - sizes.offsetWidth - 16;
+    availableHeight = edge.top - area.top - 8;
     const previous = side;
     const capacity=Math.max(1,Math.floor(Math.min(availableWidth,availableHeight)));
     side = large ? Math.min(320,capacity) : Math.min(200,Math.max(1,Math.floor(capacity*.7)));

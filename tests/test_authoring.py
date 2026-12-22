@@ -144,6 +144,122 @@ class AuthoringTests(unittest.TestCase):
                                 feedbackId=feedback["id"], reply="完成", edits=self.new_page))
         self.assertEqual(self.store.state(self.key)["deck"]["order"], ["p1"])
 
+    def test_direct_scope_repair_keeps_the_claimed_page(self):
+        self.store.transact(self.key, dict(op="edit", request=uid(), base=0, edits=self.new_page))
+        self.store.transact(self.key, dict(op="comment", request=uid(), base=1, message="改第2页标题",
+                            context=dict(slide="second", scope="page", selection=[])))
+        feedback = self.store.state(self.key)["feedback"][-1]
+        calls = []
+        def chat(config, messages, timeout):
+            content = json.loads(messages[1]["content"])
+            calls.append((len(messages), content))
+            target = "p1" if len(calls) == 1 else "second"
+            return json.dumps(dict(reply="处理", edits=[dict(path=["slides",target,"title"],value="核对")]))
+        before = self.store.state(self.key)["deck"]["slides"]["p1"]
+        with patch("agent_worker.model_profiles.chat", side_effect=chat):
+            process_one(self.store,self.key,feedback,"https://example.org","test","",config={})
+        self.assertEqual([n for n,_ in calls], [2,4])
+        for _,content in calls:
+            self.assertEqual(content["pagePath"], ["slides","second"])
+            self.assertNotIn("deck",content)
+        state = self.store.state(self.key)
+        self.assertEqual(state["deck"]["slides"]["p1"],before)
+        self.assertEqual(state["deck"]["slides"]["second"]["title"],"核对")
+        self.assertEqual(state["feedback"][-1]["state"],"resolved")
+
+    def test_direct_page_repeated_escape_is_rejected(self):
+        from authoring import ScopeError
+        feedback = self.feedback("page")
+        answer = json.dumps(dict(reply="跨页", edits=self.new_page))
+        with patch("agent_worker.model_profiles.chat",return_value=answer) as call:
+            with self.assertRaises(ScopeError):
+                process_one(self.store,self.key,feedback,"https://example.org","test","",config={})
+            self.assertEqual(call.call_count,2)
+        self.assertEqual(self.store.state(self.key)["deck"]["order"],["p1"])
+
+    def test_direct_invalid_type_repair_names_the_field(self):
+        feedback = self.feedback("deck")
+        requests = []
+        def chat(config,messages,timeout):
+            requests.append(json.loads(json.dumps(messages)))
+            page = slide("测试页面")
+            item = element("shape" if len(requests)==1 else "rect",text="",name="背景")
+            add_element(page,item,"part")
+            return json.dumps(dict(reply="图形",edits=[dict(path=["slides","p1"],value=page)]))
+        with patch("agent_worker.model_profiles.chat",side_effect=chat):
+            process_one(self.store,self.key,feedback,"https://example.org","test","",config={})
+        self.assertEqual(len(requests),2)
+        examples = json.loads(requests[0][1]["content"])["examples"]
+        self.assertEqual(examples["textExample"]["type"],"text")
+        self.assertEqual(examples["rectExample"]["type"],"rect")
+        self.assertIn("part",requests[1][-1]["content"])
+        self.assertIn("type",requests[1][-1]["content"])
+        self.assertIn("rect",requests[1][-1]["content"])
+        self.assertEqual(self.store.state(self.key)["deck"]["slides"]["p1"]["elements"]["part"]["type"],"rect")
+
+    def test_direct_bad_run_kind_is_repaired_without_losing_text(self):
+        feedback = self.feedback("deck")
+        requests = []
+        def chat(config,messages,timeout):
+            requests.append(json.loads(json.dumps(messages)))
+            page = slide("板书")
+            run = {"id":"r1", "text":"相似三角形"}
+            run["type" if len(requests)==1 else "kind"] = "text"
+            rich = {"version":1,"paragraphs":[{"id":"para","runs":[run]}]}
+            add_element(page,element(text="相似三角形",richText=rich),"part")
+            return json.dumps(dict(reply="修改内容",edits=[dict(path=["slides","p1"],value=page)]))
+        with patch("agent_worker.model_profiles.chat",side_effect=chat):
+            process_one(self.store,self.key,feedback,"https://example.org","test","",config={})
+        self.assertEqual(len(requests),2)
+        self.assertIn('"kind":"text"',requests[1][-1]["content"])
+        obj = self.store.state(self.key)["deck"]["slides"]["p1"]["elements"]["part"]
+        self.assertEqual(obj["richText"]["paragraphs"][0]["runs"][0]["text"],"相似三角形")
+
+    def test_direct_invalid_text_cannot_commit_the_rest(self):
+        feedback = self.feedback("page")
+        bad = slide("不应出现")
+        add_element(bad,element(text=["内容"]),"label")
+        answer = json.dumps(dict(reply="不应写入", edits=[dict(path=["slides","p1"],value=bad)]))
+        with patch("agent_worker.model_profiles.chat",return_value=answer) as call:
+            process_one(self.store,self.key,feedback,"https://example.org","test","",config={})
+        self.assertEqual(call.call_count,2)
+        state = self.store.state(self.key)
+        self.assertNotEqual(state["deck"]["slides"]["p1"]["title"],"不应出现")
+        self.assertEqual(state["feedback"][-1]["state"],"needs_input")
+        self.assertIn("text",state["feedback"][-1]["reply"])
+
+    def test_direct_plain_equation_uses_an_editable_math_object(self):
+        sample = slide("注水")
+        add_element(sample,element(text="V=20+5t"),"volume")
+        add_element(sample,element(text="a/b"),"ratio")
+        add_element(sample,element(text="m/s"),"speed")
+        add_element(sample,element(text="2026/12"),"date")
+        add_element(sample,element(text="单位和条件保持不变"),"prompt")
+        self.run_model(self.feedback("deck"),[{"path":["slides","p1"],"value":sample}])
+        row = self.store.state(self.key)["deck"]["slides"]["p1"]["elements"]
+        self.assertEqual(row["volume"]["type"],"formula")
+        self.assertIn("oMath",row["volume"]["omml"])
+        self.assertIn("m:f",row["ratio"]["omml"])
+        for name in ("speed","date","prompt"):
+            self.assertEqual(row[name]["type"],"text")
+
+    def test_direct_adaptive_expansion_drops_page_restriction(self):
+        self.store.transact(self.key, dict(op="edit", request=uid(), base=0, edits=self.new_page))
+        self.store.transact(self.key, dict(op="comment",request=uid(),base=1,message="修改两页",
+                            context={"slide":"second","scope":"deck","adaptive":True,"selection":[]}))
+        feedback = self.store.state(self.key)["feedback"][-1]
+        def chat(config, messages, timeout):
+            ctx=json.loads(messages[1]["content"])
+            if "deck" not in ctx:
+                self.assertEqual(ctx["pagePath"],["slides","second"])
+                return '{"needsDeck":true}'
+            self.assertNotIn("pagePath",ctx)
+            return json.dumps(dict(reply="已改",edits=[dict(path=["slides",k,"title"],value="测试") for k in ("p1","second")]))
+        with patch("agent_worker.model_profiles.chat",side_effect=chat) as call:
+            process_one(self.store,self.key,feedback,"https://example.org","test","",config={})
+        self.assertEqual(call.call_count,2)
+        self.assertTrue(all(s["title"]=="测试" for s in self.store.state(self.key)["deck"]["slides"].values()))
+
     def test_model_format_repair_is_bounded_and_atomic(self):
         feedback = self.feedback("deck")
         first = '{"edits":[{"path":["order"],"value":["missing"]}],"reply":"尝试"}'

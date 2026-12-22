@@ -369,15 +369,14 @@ async function playFromHome(item) {
     return;
   }
 
-  await loadRenderer();
-  const toolbarRight = await SettingsScreen.toolbarRight().catch(() => false);
+  const [,darkToolbar] = await Promise.all([loadRenderer(), SettingsScreen.darkToolbar().catch(() => false)]);
   const wrap = get("homePlayer");
   // Escape belongs to the presenter, including its save/discard prompt.
   wrap.oncancel = event => event.preventDefault();
   wrap.showModal();
   try {
     const stop = Classpage.play(deck, key => "/asset/" + key, get("homeStage"), get("homeControls"), {
-      deckId: id, page: 0, toolbarRight,
+      deckId: id, page: 0, darkToolbar,
       inkQuestion: "将笔迹更改保存到幻灯片库吗？",
       saveInk: (edits, request) => api("/api/presentation-ink/" + id, {base:revision, edits, request}),
       close() {
@@ -673,6 +672,15 @@ if (
   window.chrome?.webview
 ) {
   window.chrome.webview.addEventListener("message", async ({ data }) => {
+    if (data?.type === "htmlppt-default") {
+      const status = {
+        current: "已默认用此版本的可页打开 .htmlppt",
+        other: "当前由其他应用或其他版本打开 .htmlppt",
+        failed: "请手动打开 Windows 设置中的「应用 → 默认应用」",
+      };
+      get("htmlpptDefaultStatus").textContent = status[data.state] || "未能确认 .htmlppt 的默认应用";
+      return;
+    }
     if (data === "deck-redirected") {
       setBusy(false);
       showNotice("");
@@ -939,6 +947,16 @@ pptModes.onchange = async event => {
     }
   }
 };
+function checkHtmlpptDefault() {
+  window.chrome.webview.postMessage("htmlppt-default-status");
+}
+if (nativeConversion) {
+  get("htmlpptAssociation").hidden = false;
+  get("htmlpptDefaultSettings").onclick = () => window.chrome.webview.postMessage("htmlppt-default-settings");
+  window.addEventListener("focus", () => {
+    if (get("librarySettings").open && !get("librarySettings-page-library").hidden) checkHtmlpptDefault();
+  });
+}
 const homePreferences=SettingsScreen.create(get("librarySettings"),"主页设置",async key=>{
   const ticket=++settingsRead;
   stopConnectionRefresh();
@@ -949,7 +967,10 @@ const homePreferences=SettingsScreen.create(get("librarySettings"),"主页设置
     await Promise.all([loadSelectionPreference(), refreshConnections(),loadHosts()]);return;
   }
   if(key==="library"){
-    if (nativeConversion) updateFolder();
+    if (nativeConversion) {
+      checkHtmlpptDefault();
+      updateFolder();
+    }
     get("sortSummary").textContent=get("sort").querySelector("[aria-pressed=true]")?.textContent || "";
     get("layoutStatus").textContent="";get("homeLayout").disabled=true;
     get("pptModeStatus").textContent = "";

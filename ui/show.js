@@ -3,9 +3,9 @@
   const host = window.chrome.webview;
   const query = new URLSearchParams(location.search);
   const id = query.get("deck");
-  const [state,toolbarRight] = await Promise.all([
+  const [state, darkToolbar] = await Promise.all([
     fetch("/api/state/" + encodeURIComponent(id)),
-    fetch("/api/workspace-options").then(r => r.json()).then(o => o.toolbarRight === true).catch(() => false)
+    fetch("/api/workspace-options").then(r => r.json()).then(o => o.darkToolbar === true).catch(() => false)
   ]);
   if (!state.ok) throw Error("幻灯片读取失败 (" + state.status + ")");
   const {deck,revision} = await state.json();
@@ -13,7 +13,7 @@
   let closing = false;
   const dispose = Classpage.play(deck, key => "/asset/" + key,
     document.getElementById("stage"), document.getElementById("controls"), {
-      deckId:id, toolbarRight, page: Math.max(0, deck.order.indexOf(query.get("slide"))),
+      deckId:id, darkToolbar, page: Math.max(0, deck.order.indexOf(query.get("slide"))),
       close: () => { closing = true; host.postMessage("exit"); },
       inkQuestion: query.has("editor") ? "将笔迹更改保存到幻灯片库吗？" : "将笔迹更改保存到当前幻灯片文件吗？",
       saveInk: async (edits,request) => {

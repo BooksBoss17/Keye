@@ -59,9 +59,23 @@ assert 'list_mcp_resources' in sheet
 assert 'copy-pairing' in sheet
 assert 'db.row_factory=sqlite3.Row' in (root/'setup/agents.py').read_text('utf-8-sig')
 assert '本轮最多打开一次引导' in sheet
-assert 'presenterDock' in (root / "app/ui/player.js").read_text("utf-8-sig")
-assert 'prefToolbarDock' in (root / "app/ui/settings-screen.js").read_text("utf-8-sig")
+player = (root / "app/ui/player.js").read_text("utf-8-sig")
+settings = (root / "app/ui/settings-screen.js").read_text("utf-8-sig")
+assert 'presenterDock' not in player and 'prefToolbarDock' not in settings
+assert 'step-pair' in player and 'show-side-' in player and 'presenter-dark' in player
+assert 'prefToolbarColor' in settings and 'darkToolbar' in settings
+assert 'htmlpptDefaultSettings' in (root / "app/ui/home.html").read_text("utf-8-sig")
 import winreg
+with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications") as key:
+    capabilities = winreg.QueryValueEx(key, "可页")[0]
+    assert capabilities == r"Software\ClasspageStudio\Capabilities"
+with winreg.OpenKey(winreg.HKEY_CURRENT_USER, capabilities + r"\FileAssociations") as key:
+    assert winreg.QueryValueEx(key, ".htmlppt")[0] == "ClasspageStudio.Slide"
+with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Applications\Keye.exe\SupportedTypes") as key:
+    for ext in (".htmlppt", ".html", ".ppt", ".pptx"):
+        assert winreg.QueryValueEx(key, ext)[0] == ""
+with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Applications\Keye.exe\shell\open\command") as key:
+    assert winreg.QueryValueEx(key, "")[0].casefold() == f'"{root / "Keye.exe"}" "%1"'.casefold()
 with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, ".htmlppt") as key:
     assert winreg.QueryValueEx(key, "")[0] == "ClasspageStudio.Slide"
 with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"ClasspageStudio.Slide\shell\open\command") as key:
@@ -88,7 +102,7 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
                      "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
         assert (root/relative).is_file(),relative
-    assert replies[1]["serverInfo"]["version"]=="1.26.18"
+    assert replies[1]["serverInfo"]["version"]=="1.26.24"
     assert not replies[4].get("isError")
     catalog=json.loads(replies[4]["content"][0]["text"])
     assert {r["id"].split("@")[0] for r in catalog}=={"three","orbit-controls","gltf-loader","echarts","matter-js","d3"}

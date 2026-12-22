@@ -168,6 +168,11 @@ def validate(deck):
         items = ordered(slide, "elements")
         check(len(items) <= 5000, "页面对象过多")
         for object_id, obj in items.items():
+            check(isinstance(obj, dict), f"对象 {object_id} 必须是包含 type 等字段的对象")
+            check(isinstance(obj.get("type"), str) and obj["type"] in TYPES,
+                  f"对象 {object_id} 的 type 无效。允许值为 " + ", ".join(sorted(TYPES)))
+            check(string(obj.get("name"), 500), f"对象 {object_id} 的 name 必须是最多 500 个字符的字符串")
+            check(string(obj.get("text")), f"对象 {object_id} 的 text 必须是字符串，图形可用空字符串")
             if "dependencies" in obj:
                 refs = obj["dependencies"]
                 check(obj.get("type") == "component" and bool(refs)
@@ -212,12 +217,6 @@ def validate(deck):
                       all(string(a, 80) and a for a in actions) and len(actions) == len(set(actions)), "无效组件动作")
                 if "entryAction" in obj:
                     check(obj["entryAction"] in actions, "进入时动作必须在组件 actions 中声明")
-            check(
-                obj["type"] in TYPES
-                and string(obj["name"], 500)
-                and string(obj["text"]),
-                "无效对象",
-            )
             for field in ("x", "y", "rotation", "w", "h", "size"):
                 low = -100000 if field in ("x", "y", "rotation") else 0.01
                 if not number(obj.get(field), low, 100000):

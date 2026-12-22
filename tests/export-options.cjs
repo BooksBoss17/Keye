@@ -80,7 +80,8 @@ const headers = {Authorization:"Bearer "+new URLSearchParams(url.hash.slice(1)).
     await p.keyboard.press("Escape");
     await p.context().setOffline(true);
     await p.goto(pathToFileURL(path.join(out,"导出验证.html")).href);
-    await p.locator(".board-enter").waitFor();
+    await p.locator(".show-side-left .board-enter").waitFor();
+    await p.locator(".show-side-right .board-enter").waitFor();
     assert.deepEqual(report.errors,[]);
     report.pass=true;
     console.log("PASS selection, reset, cancel, keyboard, both downloads and offline open");

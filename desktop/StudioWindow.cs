@@ -447,6 +447,17 @@ internal sealed class StudioWindow : Form
                 return;
             }
             if (msg == "import-finished") { StartupPath = null; return; }
+            if (msg=="htmlppt-default-status" || msg=="htmlppt-default-settings") {
+                if (pendingSave==null && IsHome && e.Source==web.CoreWebView2.Source) {
+                    if (msg=="htmlppt-default-settings") OpenDefaultSettings();
+                    else {
+                        string state=await Task.Run(() => HtmlpptDefaultState());
+                        if (!IsDisposed && !Disposing)
+                            SendToHome(new JavaScriptSerializer().Serialize(new {type="htmlppt-default",state}));
+                    }
+                }
+                return;
+            }
             if(msg.StartsWith("keye-update:",StringComparison.Ordinal)){
                 if (msg.Length<=64 && pendingSave==null && IsHome && e.Source==web.CoreWebView2.Source)
                     application.OnHomeCommand(this,msg.Substring("keye-update:".Length));
@@ -711,6 +722,59 @@ internal sealed class StudioWindow : Form
         Show();
         Activate();
         if (loaded) web.Focus();
+    }
+
+    [System.Runtime.InteropServices.DllImport("shlwapi.dll", ExactSpelling=true,
+        CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int AssocQueryStringW(uint flags, uint query, string extension, string verb,
+        System.Text.StringBuilder buffer, ref uint size);
+
+    // Ask the shell for the effective handler, including the user's own choice.
+    internal static string HtmlpptDefaultState()
+    {
+        try {
+            var buffer=new System.Text.StringBuilder(4096);
+            uint size=(uint)buffer.Capacity;
+            const uint executable=2; // ASSOCSTR_EXECUTABLE
+            if (AssocQueryStringW(0,executable,".htmlppt","open",buffer,ref size)==0) {
+                string file=buffer.ToString();
+                if (File.Exists(file))
+                    return String.Equals(file,typeof(StudioWindow).Assembly.Location,
+                        StringComparison.OrdinalIgnoreCase) ? "current" : "other";
+            }
+        } catch (Exception) { /* Keep manual selection available on a shell query error. */ }
+        return "unknown";
+    }
+
+    private const string DefaultApps="ms-settings:defaultapps";
+
+    internal static string HtmlpptSettingsUri()
+    {
+        try {
+            // registeredAppUser must match the per-user RegisteredApplications value name.
+            int build;
+            if (Int32.TryParse(Convert.ToString(Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion","CurrentBuildNumber","")),out build)
+                    && build>=22000)
+                return DefaultApps+"?registeredAppUser="+Uri.EscapeDataString("可页");
+        } catch (Exception) { /* Use the general Default Apps page. */ }
+        return DefaultApps;
+    }
+
+    private void OpenDefaultSettings()
+    {
+        string target=HtmlpptSettingsUri();
+        for (;;) {
+            try {
+                using (System.Diagnostics.Process.Start(
+                    new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute=true })) { }
+                return;
+            } catch (Exception) {
+                if (target==DefaultApps) break;
+                target=DefaultApps;
+            }
+        }
+        SendToHome(new JavaScriptSerializer().Serialize(new {type="htmlppt-default",state="failed"}));
     }
 
     internal void SendHomePreference(string mode)

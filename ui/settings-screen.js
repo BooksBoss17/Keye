@@ -66,53 +66,51 @@ const SettingsScreen = (() => {
       select(key);entries.find(e=>e.key===key).tab.focus();
     }};
   }
-  // Both settings windows edit the same database record. Keep unsent input while switching categories.
-  // Both settings dialogs write the same machine preference. Dragging never writes it.
+  // Wait for a selection just made in this window, even if the dialog was closed immediately.
   let toolbarWrite;
-  async function toolbarRight() {
+  async function darkToolbar() {
     if (toolbarWrite) await toolbarWrite;
-    return (await api("/api/workspace-options")).toolbarRight === true;
+    return (await api("/api/workspace-options")).darkToolbar === true;
   }
   function toolbarPreference(root) {
     root.insertAdjacentHTML("beforeend", `
       <h3>放映工具栏</h3>
       <div class="prefs-card">
-        <label class="prefs-row">默认位置
-          <select id="prefToolbarDock" disabled aria-describedby="toolbarDockHint">
-            <option value="bottom">下方（横向）</option>
-            <option value="right">右侧（纵向）</option>
+        <label class="prefs-row">工具栏颜色
+          <select id="prefToolbarColor" disabled aria-describedby="toolbarColorHint">
+            <option value="white">白色</option>
+            <option value="black">黑色</option>
           </select>
         </label>
       </div>
-      <p class="prefs-note" id="toolbarDockHint">放映时拖动工具栏的点阵把手或收起时的箭头，即可在下方和右侧之间切换。下次放映仍用这里的设置。</p>
-      <p id="toolbarDockStatus" role="status"></p>`);
-    const select=root.querySelector("#prefToolbarDock"), status=root.querySelector("#toolbarDockStatus");
-    let revision=0, last="bottom";
-    async function update(save) {
-      const ticket=++revision;
-      select.disabled=true;
-      status.textContent="";
+      <p class="prefs-note" id="toolbarColorHint">底部工具栏、两侧翻步键和黑板键使用同一配色，背景透明度为 50%。下次放映生效。</p>
+      <p id="toolbarColorStatus" role="status"></p>`);
+    const select = root.querySelector("#prefToolbarColor"), status = root.querySelector("#toolbarColorStatus");
+    let current = "white", generation = 0;
+    async function sync(save) {
+      if (toolbarWrite) return;
+      const ticket = ++generation;
+      select.disabled = true;
+      status.textContent = "";
       try {
-        let right;
-        if (save) {
-          toolbarWrite=api("/api/workspace-options", {toolbarRight:select.value==="right"});
-          try { right=(await toolbarWrite).toolbarRight; } finally { toolbarWrite=null; }
-        } else {
-          right=await toolbarRight();
-        }
-        if (ticket!==revision) return;
-        select.value=last=right?"right":"bottom";
-        select.disabled=false;
+        if (save) toolbarWrite = api("/api/workspace-options", {darkToolbar:select.value === "black"});
+        const dark = save ? (await toolbarWrite).darkToolbar : await darkToolbar();
+        if (ticket !== generation) return;
+        select.value = current = dark ? "black" : "white";
+        select.disabled = false;
       } catch (error) {
-        if (ticket!==revision) return;
-        select.value=last;
-        select.disabled=!save;
-        status.textContent=error.message;
+        if (ticket !== generation) return;
+        select.value = current;
+        select.disabled = !save;
+        status.textContent = error.message;
+      } finally {
+        if (save) toolbarWrite = null;
       }
     }
-    select.onchange=()=>update(true);
-    return ()=>update(false);
+    select.onchange = () => sync(true);
+    return () => sync(false);
   }
+  // Both settings windows edit the same database record. Keep unsent input while switching categories.
   function retention(root) {
     root.innerHTML = `<h3>版本保留 <button type="button" class="rollback-help" aria-label="版本保留说明" aria-describedby="prefVersionHelp">?</button><span id="prefVersionHelp" class="rollback-tip">保存不同内容时保留小版本。静置达到设定时长后，最后保存的版本成为大版本，之前的小版本会清理。初始版本和回档前的原版会保留。</span></h3>
       <form class="prefs-card">
@@ -215,5 +213,5 @@ const SettingsScreen = (() => {
     for (const box of inputs) box.onchange = () => sync(box);
     return () => sync();
   }
-  return {create,retention,selectionPreference,toolbarRight};
+  return {create,retention,selectionPreference,darkToolbar};
 })();

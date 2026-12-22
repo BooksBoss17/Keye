@@ -3987,12 +3987,12 @@ async function present(fromStart = false) {
     desktop.postMessage("present:" + docId + ":" + id);
     return;
   }
-  const toolbarRight = await SettingsScreen.toolbarRight().catch(() => workspaceOptions.toolbarRight);
+  const darkToolbar = await SettingsScreen.darkToolbar().catch(() => workspaceOptions.darkToolbar);
   const wrap = $("presentation");
   wrap.hidden = false;
   const base = S.revision;
   stopPlay = Classpage.play(S.deck, source, $("stage"), $("controls"), {
-    deckId:docId, toolbarRight,
+    deckId:docId, darkToolbar,
     page: S.deck.order.indexOf(id),
     saveInk: async (edits,request) => {
       await api("/api/presentation-ink/" + docId, {base, edits, request});

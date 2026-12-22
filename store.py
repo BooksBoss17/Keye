@@ -216,7 +216,7 @@ class Store:
                            "parallel" if rows["ppt_parallel"] == 1 else "serial"}
 
     def workspace_options(self, changes=None, *, connection=None):
-        options = {"grid": True, "autoSnap": True, "toolbarRight": False, "compact": False, "liveComponents": True,
+        options = {"grid": True, "autoSnap": True, "darkToolbar": False, "compact": False, "liveComponents": True,
                    "sendSelection": True, "holdEnterToCancel": True, "resetScopeOnPageChange": True,
                    **agent_activity.PREFERENCES}
         widths = {"railWidth", "panelWidth"}

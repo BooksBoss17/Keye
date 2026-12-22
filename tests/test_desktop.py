@@ -22,6 +22,44 @@ class DesktopLifetime(unittest.TestCase):
         self.assertIn('Name: "{app}\\转换文件"', script)
         self.assertIn(r'ValueData: """{app}\Keye.exe"" ""%1"""', script)
 
+    def test_windows_htmlppt_registration_and_choice(self):
+        desktop = Path(__file__).resolve().parents[1] / "desktop"
+        script = (desktop / "setup/studio.iss").read_text("utf-8-sig")
+        registry = script.split("[Registry]", 1)[1].split("[InstallDelete]", 1)[0]
+        self.assertIn("ChangesAssociations=yes", script)
+        self.assertNotIn("UserChoice", script)
+        self.assertIn('Subkey: "Software\\RegisteredApplications"; ValueType: string; '
+                      'ValueName: "{#Product}"; ValueData: "Software\\ClasspageStudio\\Capabilities"; '
+                      'Flags: uninsdeletevalue', registry)
+        by_app = [row for row in registry.splitlines() if r"\Capabilities\FileAssociations" in row]
+        self.assertEqual(len(by_app), 1)
+        self.assertIn('ValueName: ".htmlppt"; ValueData: "ClasspageStudio.Slide"', by_app[0])
+        self.assertIn(r'\App Paths\Keye.exe"; ValueType: string; ValueData: "{app}\Keye.exe"', registry)
+        for program in (r"Applications\Keye.exe", "ClasspageStudio.Slide"):
+            self.assertIn(program + r'\shell\open\command"; ValueType: string; '
+                          r'ValueData: """{app}\Keye.exe"" ""%1"""', registry)
+        for ext in (".htmlppt", ".html", ".ppt", ".pptx"):
+            self.assertIn(r'\Applications\Keye.exe\SupportedTypes"; ValueType: string; ValueName: "'
+                          + ext + '"', registry)
+            self.assertIn(ext + r'\OpenWithProgids"', registry)
+        defaults = [row for row in registry.splitlines() if r'\Classes\.' in row and 'OpenWithProgids' not in row]
+        self.assertEqual(len(defaults), 1)
+        self.assertIn(r'\Classes\.htmlppt"', defaults[0])
+        self.assertIn("Check: HtmlpptNeedsDefault", defaults[0])
+        for hive in ("HKCU", "HKLM"):
+            self.assertIn(f"RegValueExists({hive}, Key, '')", script)
+        self.assertIn("Owner = 'ClasspageStudio.Slide'", script)
+
+    def test_windows_default_settings_are_home_only(self):
+        desktop = Path(__file__).resolve().parents[1] / "desktop"
+        window = (desktop / "StudioWindow.cs").read_text("utf-8-sig")
+        command = window.split('if (msg=="htmlppt-default-status"', 1)[1].split("return;", 1)[0]
+        self.assertIn('msg=="htmlppt-default-settings"', command)
+        self.assertIn("pendingSave==null && IsHome && e.Source==web.CoreWebView2.Source", command)
+        self.assertIn("OpenDefaultSettings()", command)
+        self.assertIn('AssocQueryStringW(0,executable,".htmlppt","open"', window)
+        self.assertIn('"?registeredAppUser="+Uri.EscapeDataString("可页")', window)
+
     def test_about_uses_the_installer_version(self):
         import re
         source = Path(__file__).resolve().parents[1]
