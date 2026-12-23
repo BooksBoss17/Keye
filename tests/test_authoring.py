@@ -36,6 +36,50 @@ class AuthoringTests(unittest.TestCase):
         self.new_page = [{"path": ["slides", "second"], "value": slide("第二页")},
                          {"path": ["order"], "value": ["p1", "second"]}]
 
+    def test_marked_lasso_sends_matching_objects_only(self):
+        from native_tools import Draft
+        doc = blank("手绘标记")
+        page = doc["slides"]["p1"]
+        add_element(page, element(text="圈中",x=10,y=60,w=40,h=20), "a")
+        add_element(page, element(text="凹角外",x=70,y=60,w=30,h=20), "b")
+        add_element(page, element(text="横跨",x=12,y=14,w=110,h=10), "c")
+        key = self.store.create(doc)
+        ctx = dict(slide="p1", selection=[], step=0, region=[0,0,120,96],
+                   mark=dict(type="freehand",points=[[0,0],[120,0],[120,30],[35,30],[35,96],[0,96]]))
+        self.store.transact(key,dict(op="comment",request=uid(),base=0,context=ctx,message="只核对形状内的内容"))
+        feedback = self.store.state(key)["feedback"][-1]
+        self.assertEqual(feedback["context"]["selection"], ["a","c"])
+        self.assertEqual(Draft(doc,feedback["context"]).allowed,{"a","c"})
+        self.key = key
+        self.run_model(feedback, [])
+        self.assertEqual(self.model_context["context"]["mark"],ctx["mark"])
+        self.assertEqual(self.model_context["page"]["order"],["a","c"])
+        self.assertNotIn("凹角外",str(self.model_context))
+
+    def test_empty_mark_does_not_expand_to_bounding_rect(self):
+        from native_tools import Draft
+        from agent_worker import edit_context
+        doc = blank("空标记")
+        page = doc["slides"]["p1"]
+        add_element(page,element(text="不要带上",x=80,y=80,w=24,h=22),"b")
+        ctx = session_link.marked_context(dict(slide="p1",region=[0,0,120,120],selection=[],
+            mark=dict(type="freehand",points=[[0,0],[120,0],[0,120]])),page)
+        self.assertFalse(ctx["selection"])
+        self.assertTrue(Draft(doc,ctx).readonly)
+        self.assertNotIn("不要带上",str(edit_context(doc,ctx,"只核对")[-1]))
+
+    def test_mark_checks_rotated_object_edges_and_input(self):
+        page = slide("旋转")
+        add_element(page,element(text="竖直",x=50,y=90,w=100,h=20,rotation=90),"a")
+        ctx = dict(slide="p1",selection=[],region=[96,58,8,10],mark={"type":"rect"})
+        self.assertEqual(session_link.marked_context(ctx,page)["selection"],["a"])
+        self.assertFalse(session_link.marked_context(dict(ctx,region=[51,91,8,6]),page)["selection"])
+        for bad in [dict(ctx,scope="deck"),dict(ctx,region=[0,0,1,0]),dict(ctx,selection=["a"]),
+                    dict(ctx,mark={"type":"freehand","points":[[96,58],[104,68],[96,58]]}),
+                    dict(ctx,mark={"type":"freehand","points":[[0,0]]*257})]:
+            with self.assertRaises(ValueError):
+                session_link.marked_context(bad,page)
+
     def feedback(self, scope=None):
         ctx = {"slide": "p1", "selection": [], "region": [15, 20, 180, 96], "step": 0}
         if scope is not None:
@@ -167,6 +211,36 @@ class AuthoringTests(unittest.TestCase):
         self.assertEqual(state["deck"]["slides"]["second"]["title"],"核对")
         self.assertEqual(state["feedback"][-1]["state"],"resolved")
 
+    def test_direct_repair_replaces_array_without_using_a_numeric_path(self):
+        doc = blank("当前页演示")
+        add_element(doc["slides"]["p1"], element(text="初始提问"), "ask")
+        self.key = self.store.create(doc)
+        self.store.transact(self.key, dict(op="comment", request=uid(), base=0, message="改字并分步显示",
+                            context=dict(slide="p1",scope="page",selection=[])))
+        feedback = self.store.state(self.key)["feedback"][-1]
+        calls = []
+        step = dict(target="ask",effect="appear",trigger="click",duration=0.3,delay=0)
+        def chat(config, messages, timeout):
+            request = json.loads(messages[1]["content"])
+            example = request["pathExamples"]
+            self.assertEqual(example["steps"], ["slides","p1","steps"])
+            self.assertEqual(example["textExample"], ["slides","p1","elements","ask","text"])
+            calls.append(len(messages))
+            if len(calls)==1:
+                edits = [dict(path=example["textExample"],value="不能提前提交"),
+                         dict(path=example["steps"]+[0],value=step)]
+            else:
+                self.assertIn("完整的新数组",messages[-1]["content"])
+                self.assertEqual(self.store.state(self.key)["deck"]["slides"]["p1"]["elements"]["ask"]["text"],"初始提问")
+                edits = [dict(path=example["textExample"],value="核对问题"),dict(path=example["steps"],value=[step])]
+            return json.dumps(dict(edits=edits,reply="已处理"))
+        with patch("agent_worker.model_profiles.chat",side_effect=chat):
+            process_one(self.store,self.key,feedback,"localhost","fixture","",config={})
+        self.assertEqual(calls,[2,4])
+        page=self.store.state(self.key)["deck"]["slides"]["p1"]
+        self.assertEqual(page["elements"]["ask"]["text"],"核对问题")
+        self.assertEqual(page["steps"][0]["target"],"ask")
+
     def test_direct_page_repeated_escape_is_rejected(self):
         from authoring import ScopeError
         feedback = self.feedback("page")
@@ -196,6 +270,28 @@ class AuthoringTests(unittest.TestCase):
         self.assertIn("type",requests[1][-1]["content"])
         self.assertIn("rect",requests[1][-1]["content"])
         self.assertEqual(self.store.state(self.key)["deck"]["slides"]["p1"]["elements"]["part"]["type"],"rect")
+
+    def test_direct_rich_path_stops_at_run_id(self):
+        doc=blank("单页修改")
+        rich={"version":1,"paragraphs":[{"id":"p","runs":[{"id":"r","kind":"text","text":"原句"}]}]}
+        add_element(doc["slides"]["p1"],element(text="原句",richText=rich),"part")
+        self.key=self.store.create(doc)
+        self.store.transact(self.key,dict(op="comment",request=uid(),base=0,message="替换正文",
+                            context=dict(slide="p1",scope="page",selection=["part"])))
+        feedback=self.store.state(self.key)["feedback"][-1]
+        def chat(config,messages,timeout):
+            path=["slides","p1","elements","part","richText","r"]
+            if len(messages)==2:
+                return json.dumps(dict(reply="改字",edits=[dict(path=path+["text"],value="新句")]))
+            self.assertIn("第 1 项",messages[-1]["content"])
+            self.assertIn("第六段",messages[-1]["content"])
+            self.assertIn("expected",messages[-1]["content"])
+            return json.dumps(dict(reply="改字",edits=[dict(path=path,value=dict(text="新句",expected="原句"))]))
+        with patch("agent_worker.model_profiles.chat",side_effect=chat) as call:
+            process_one(self.store,self.key,feedback,"localhost","fixture","",config={})
+        self.assertEqual(call.call_count,2)
+        obj=self.store.state(self.key)["deck"]["slides"]["p1"]["elements"]["part"]
+        self.assertEqual(obj["richText"]["paragraphs"][0]["runs"][0]["text"],"新句")
 
     def test_direct_bad_run_kind_is_repaired_without_losing_text(self):
         feedback = self.feedback("deck")
@@ -254,6 +350,7 @@ class AuthoringTests(unittest.TestCase):
                 self.assertEqual(ctx["pagePath"],["slides","second"])
                 return '{"needsDeck":true}'
             self.assertNotIn("pagePath",ctx)
+            self.assertNotIn("pathExamples",ctx)
             return json.dumps(dict(reply="已改",edits=[dict(path=["slides",k,"title"],value="测试") for k in ("p1","second")]))
         with patch("agent_worker.model_profiles.chat",side_effect=chat) as call:
             process_one(self.store,self.key,feedback,"https://example.org","test","",config={})

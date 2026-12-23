@@ -90,7 +90,7 @@ function transport(){
   await scope("page");await page(1);await chosen("page","same-page");
   await page(2);await chosen("auto","leave-page");
   await scope("deck");await page(1);await chosen("auto","leave-deck");
-  await p.evaluate(()=>setAreaMode(true));await page(2);
+  await p.click("#rectMark");await page(2);
   await chosen("auto","leave-area");
   assert.equal(await p.evaluate(()=>areaMode),false);
   await scope("deck");

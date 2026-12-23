@@ -53,18 +53,20 @@ function transport(){
   assert.equal(await scopes.getByRole("radio",{name:"自适应"}).isChecked(),true);
   await ui.locator("[data-inspector=layers]").click();
   await ui.locator("[data-object-id=arrow]").click();
+  await ui.click("#chatTab");
   for (const [name, mode] of [["自适应","auto"],["仅当前页","page"],["全部幻灯片","deck"]]) {
     await scopes.getByRole("radio",{name}).click();
     assert.equal((await scopes.innerText()).trim(),name);
     assert.equal(await scopes.locator("svg:visible").count(),2);
-    assert.match(await ui.locator("#feedbackContext").textContent(),/引力箭头标注/);
+    assert.match(await ui.locator("#feedbackContext").textContent(),mode==="deck"?/共 2 页 · 不限选区/:/引力箭头标注/);
     await ui.locator("#message").fill("图层定位 "+mode);
     await ui.locator("#sendFeedback").click();
     const item=await a.tool("session_receive",{credential:ca.credential,timeout:5});
-    assert.deepEqual(item.context.selection,["arrow"]);
+    assert.deepEqual(item.context.selection,mode==="deck"?[]:["arrow"]);
     assert.equal(item.context.adaptive===true,mode==="auto");
     assert.equal(item.context.scope||"page",mode==="page"?"page":"deck");
     assert.equal(item.objects[0].name,"引力箭头标注");
+    if(mode==="deck") assert.deepEqual(item.scopeInfo.pages.map(p=>p.id),[slide,"p2"]);
     await a.tool("session_reply",{credential:ca.credential,feedback_id:item.feedbackId,reply:"图层定位成功"});
   }
   async function toggleLayers(enabled) {
@@ -77,6 +79,7 @@ function transport(){
     await ui.waitForFunction(value=>workspaceOptions.sendSelection===value,enabled);
     await ui.locator("#editorSettings .prefs-close").click();
   }
+  await scopes.getByRole("radio",{name:"仅当前页"}).click();
   await toggleLayers(false);
   assert.doesNotMatch(await ui.locator("#feedbackContext").textContent(),/引力箭头标注/);
   assert.equal(await ui.locator("#canvas .layer.selected").count(),1);
@@ -102,11 +105,11 @@ function transport(){
   await toggleLayers(true);
   await ui.locator("#thumbs .thumb").nth(1).click();
   await ui.locator("#thumbs .thumb").first().click();
-  await ui.locator("#designBody input[aria-label=主题色]").waitFor();
-  await ui.getByLabel("主题色",{exact:true}).fill("#8844cc");
-  for (const [label,scope] of [["统一本页主题色","page"],["统一所有幻灯片主题色","deck"]]) {
-    await ui.getByRole("button",{name:label,exact:true}).click();
-    await ui.waitForFunction(()=>document.getElementById("message").value.toLowerCase().includes("#8844cc"));
+  assert.equal(await ui.locator("#designBody input[aria-label=主题色],.theme-actions").count(),0);
+  await ui.click("#chatTab");
+  for (const [label,scope] of [["仅当前页","page"],["全部幻灯片","deck"]]) {
+    await scopes.getByRole("radio",{name:label}).click();
+    await ui.locator("#message").fill("请调整"+label+"的配色，使用 #8844cc");
     const message=await ui.locator("#message").inputValue();
     assert.match(message,/#8844cc/i);
     assert.deepEqual(await a.tool("session_receive",{credential:ca.credential,timeout:0}),{status:"timeout"});
@@ -158,37 +161,21 @@ function transport(){
     else assert.equal(await ui.locator("#canvas .marquee").count(),0);
     await ui.mouse.up({button});
   }
-  for (const [control,mouse] of [["selectTool","left"],["regionTool","right"]]) {
-    await ui.locator("#"+control).click();
-    await draw(mouse);
-    await ui.locator("#canvas .marquee").waitFor({state:"detached"});
-    assert.deepEqual(await ui.locator("#canvas .layer.selected").evaluateAll(nodes=>nodes.map(n=>n.dataset.object)),["arrow"]);
-    await ui.locator("#message").fill(control);
-    await ui.locator("#sendFeedback").click();
-    const msg=await a.tool("session_receive",{credential:ca.credential,timeout:4});
-    assert.equal(msg.context.region,null);
-    assert.deepEqual(msg.context.selection,["arrow"]);
-    assert.deepEqual(msg.objects.map(o=>o.id),["arrow"]);
-    await a.tool("session_reply",{credential:ca.credential,feedback_id:msg.feedbackId,reply:"已核对元素"});
-  }
-  await ui.locator("#areaTool").click();
-  assert.equal(await ui.locator("#regionTool").getAttribute("aria-pressed"),"true");
-  await draw("left",false);
+  assert.equal(await ui.locator("#selectTool,#regionTool,#areaTool").count(),0);
+  await draw("left");
+  assert.equal(await ui.locator("#canvas .layer.selected").count(),1);
+  assert.equal(await ui.evaluate(()=>region),null);
   assert.equal(await ui.locator("#canvas .marquee").count(),0);
-  await draw("right");
-  const rightArea=await ui.evaluate(()=>region.slice());
-  assert.equal(await ui.locator("#canvas .layer.selected").count(),0);
-  await ui.locator("#selectTool").click();
-  assert.equal(await ui.locator("#areaTool").getAttribute("aria-pressed"),"true");
-  assert.deepEqual(await ui.evaluate(()=>region),rightArea);
-  await ui.locator("#areaTool").click();
-  assert.equal(await ui.locator("#selectTool").getAttribute("aria-pressed"),"true");
-  assert.equal(await ui.locator("#canvas .marquee").count(),0);
-  await ui.locator("#areaTool").click();
-  assert.equal(await ui.locator("#selectTool").getAttribute("aria-pressed"),"true");
-  await ui.evaluate(()=>document.addEventListener("contextmenu",e=>e.preventDefault(),{once:true}));
+  await ui.locator("#canvas [data-object=arrow]").click();
+  await ui.locator("#message").fill("单独选择对象");
+  await ui.locator("#sendFeedback").click();
+  const single=await a.tool("session_receive",{credential:ca.credential,timeout:4});
+  assert.equal(single.context.region,null);
+  assert.deepEqual(single.context.selection,["arrow"]);
+  assert.deepEqual(single.objects.map(o=>o.id),["arrow"]);
+  await a.tool("session_reply",{credential:ca.credential,feedback_id:single.feedbackId,reply:"已核对元素"});
+  await ui.locator("#rectMark").click();
   await draw("right",false);
-  assert.equal(await ui.locator("#canvas .marquee").count(),0);
   await draw("left");
   assert.equal(await ui.locator("#canvas .marquee").count(),1);
   assert.equal(await ui.locator("#canvas .layer.selected").count(),0);
@@ -199,8 +186,8 @@ function transport(){
   const before=(await api("/api/state/"+id)).revision;
   await api("/api/edit/"+id,{op:"edit",base:before,request:crypto.randomUUID(),edits:[{path:["slides",slide,"elements","arrow","text"],value:"发送后的新文字"}]});
   const reg=await a.tool("session_receive",{credential:ca.credential,timeout:4});
-  assert.deepEqual(reg.context.selection,[]);assert.ok(reg.context.region[2]>270 && reg.context.region[3]>100);
-  assert.equal(reg.context.slide,slide);assert.equal(reg.context.pageNumber,1);assert.equal(reg.revision,before);assert.deepEqual(reg.objects,[]);assert.equal(reg.objectCount,0);
+  assert.deepEqual(reg.context.selection,["arrow"]);assert.equal(reg.context.mark.type,"rect");assert.ok(reg.context.region[2]>270 && reg.context.region[3]>100);
+  assert.equal(reg.context.slide,slide);assert.equal(reg.context.pageNumber,1);assert.equal(reg.revision,before);assert.equal(reg.objects[0].text,"指向中心");assert.equal(reg.objectCount,1);
   await a.tool("session_reply",{credential:ca.credential,feedback_id:reg.feedbackId,reply:"已定位框选区域。"});
   const delayed=b.tool("session_receive",{credential:cb.credential,timeout:40});b.cancel(b.seq());assert.deepEqual(await delayed,{status:"cancelled"});
   // A bound editor opens its settings from the live connection status.

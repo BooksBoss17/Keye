@@ -6,8 +6,9 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.26.24
+AppVersion=1.26.31
 AppMutex=Keye.Desktop.Editor
+SetupMutex=Keye.Desktop.Setup
 DefaultDirName={userdesktop}\可页
 DefaultGroupName={#Product}
 UsePreviousGroup=no
@@ -48,7 +49,7 @@ Name: "{app}\转换文件"
 
 [Files]
 #include BuildRoot + "\files.iss"
-Source: "{#BuildRoot}\payload\Keye.exe"; DestDir: "{app}"; DestName: "ClasspageStudio.exe"; Flags: ignoreversion; Check: FileExists(ExpandConstant('{app}\ClasspageStudio.exe'))
+Source: "{#BuildRoot}\payload\Keye.exe"; DestDir: "{app}"; DestName: "ClasspageStudio.exe"; Flags: ignoreversion onlyifdoesntexist; Check: FileExists(ExpandConstant('{app}\ClasspageStudio.exe'))
 Source: "{#BuildRoot}\net48.exe"; Flags: dontcopy
 Source: "{#BuildRoot}\webview.exe"; Flags: dontcopy
 
@@ -94,7 +95,7 @@ Name: "{group}\卸载可页"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\可页"; Filename: "{app}\Keye.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\runtime\python.exe"; Parameters: "-B -X utf8 ""{app}\app\studio.py"" init-home"; StatusMsg: "正在准备可页上手指南…"; Flags: runhidden waituntilterminated
+Filename: "{app}\runtime\python.exe"; Parameters: "-B -X utf8 ""{app}\app\studio.py"" init-home"; StatusMsg: "正在准备可页上手指南…"; Flags: runhidden waituntilterminated; BeforeInstall: CheckInstalledFiles
 Filename: "{app}\Keye.exe"; Description: "打开可页"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallRun]
@@ -102,7 +103,8 @@ Filename: "{app}\runtime\python.exe"; Parameters: "-B -X utf8 ""{app}\setup\agen
 
 [Code]
 var
-  AgentFailure: Boolean;
+  AgentFailure, GuardPending, GuardExtracted, Staged, IsUpgrade: Boolean;
+  Gate: LongWord;
 
 function HtmlpptNeedsDefault: Boolean;
 var
@@ -122,6 +124,12 @@ function NeedsFile(Name, Expected: String): Boolean;
 var Dest: String;
 begin
   Dest := ExpandConstant('{app}\') + Name;
+  { Once prepared, all existing files have been checked by the guard.
+    Only genuinely missing files still belong to the copy stage. }
+  if GuardPending then begin
+    Result := not FileExists(Dest);
+    exit;
+  end;
   Result := True;
   if FileExists(Dest) then
     Result := CompareText(GetSHA256OfFile(Dest), Expected) <> 0;
@@ -172,6 +180,135 @@ begin
   Result := RuntimeAt(HKCU) or RuntimeAt(HKLM32);
 end;
 
+function SetupProcessId: LongWord;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+function OpenUpdateGate(Attributes: LongWord; InitialOwner: Boolean; Name: String): LongWord;
+  external 'CreateMutexW@kernel32.dll stdcall';
+function CloseUpdateGate(Handle: LongWord): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+procedure UnlockUpgrade;
+begin
+  if Gate <> 0 then begin
+    CloseUpdateGate(Gate);
+    Gate := 0;
+  end;
+end;
+
+function UpgradeMessage(Code: Integer): String;
+begin
+  case Code of
+    21: Result := '可页文件正在使用。请保存课件，退出可页和正在调用它的应用，再重新安装。';
+    22: Result := 'Windows 拒绝替换程序文件。请核对安装目录权限和系统防护记录，处理后再试。';
+    23: Result := '安装文件校验失败。请从可页官网重新下载安装包。';
+    24: Result := '安装盘剩余空间不足。请腾出空间后重试。';
+    27: Result := '新文件仍被系统占用，请稍后重新运行同一安装包。若提示恢复未完成，请保留备份。';
+    25: Result := '旧版恢复尚未完成。请保留安装目录内的 .keye-upgrade 备份，关闭占用程序后重新运行同一个安装包。';
+  else
+    Result := '无法安全完成更新。请关闭占用程序并检查磁盘空间，重新运行安装包。';
+  end;
+end;
+
+function Guard(Action: String): Integer;
+var Tool, Params: String; RC, Attempt, I: Integer; Details: TArrayOfString;
+begin
+  Result := 26;
+  Tool := ExpandConstant('{tmp}\KeyeGuard.exe');
+  Params := Action + ' "' + ExpandConstant('{app}') + '" ' + IntToStr(SetupProcessId);
+  { Retry only an OS sharing violation before a process has started.
+    A helper that ran and returned an error must never be replayed. }
+  for Attempt := 1 to 36 do begin
+    if (not FileExists(Tool)) or (CompareText(GetSHA256OfFile(Tool),'{#GuardDigest}') <> 0) then begin
+      Result := 23;
+      break;
+    end;
+    if Exec(Tool,Params,ExpandConstant('{tmp}'),SW_HIDE,ewWaitUntilTerminated,RC) then begin
+      Result := RC;
+      break;
+    end;
+    Log('Keye guard start failed ' + Action + ' win32=' + IntToStr(RC));
+    if RC = 5 then begin Result := 22; break; end;
+    if (RC <> 32) and (RC <> 33) then break;
+    Result := 27;
+    if Attempt < 36 then begin
+      if Action = 'begin' then begin
+        WizardForm.PreparingLabel.Caption := '正在等待系统释放安装文件，最多再等 ' + IntToStr(36 - Attempt) + ' 秒。';
+        WizardForm.PreparingLabel.Refresh;
+      end;
+      Sleep(1000);
+    end;
+  end;
+  Log('Keye upgrade ' + Action + ' result=' + IntToStr(Result));
+  if Result <> 0 then
+    if LoadStringsFromFile(ExpandConstant('{tmp}\KeyeGuard.log'), Details) then
+      for I := 0 to GetArrayLength(Details)-1 do
+        if I < 20 then Log('Keye guard detail ' + Details[I]);
+end;
+
+procedure DeinitializeSetup;
+begin
+  if GuardPending then begin
+    if Guard('undo') <> 0 then
+      SuppressibleMsgBox(UpgradeMessage(25),mbError,MB_OK,IDOK);
+  end;
+  UnlockUpgrade;
+end;
+
+function PrepareUpgrade: String;
+var RC: Integer;
+begin
+  Result := '';
+  if Gate = 0 then Gate := OpenUpdateGate(0,False,'Keye.Desktop.Updating');
+  if (Gate = 0) or CheckForMutexes('Keye.Desktop.Editor') then begin
+    Result := UpgradeMessage(21);
+    UnlockUpgrade;
+    exit;
+  end;
+  try
+    if not GuardExtracted then begin
+      ExtractTemporaryFile('KeyeGuard.exe');
+      GuardExtracted := True;
+    end;
+    IsUpgrade := FileExists(ExpandConstant('{app}\Keye.exe')) or
+                 FileExists(ExpandConstant('{app}\ClasspageStudio.exe')) or
+                 FileExists(ExpandConstant('{app}\setup\installed.sha256')) or
+                 FileExists(ExpandConstant('{app}\.keye-upgrade\pending.json'));
+    if IsUpgrade then begin
+      WizardForm.PreparingLabel.Caption := '正在核对并备份程序。遇到临时占用时会等待片刻，请勿重复安装。';
+      if not Staged then begin
+        if ExtractTemporaryFiles('{app}\*') < 2 then RaiseException(UpgradeMessage(23));
+        Staged := True;
+      end;
+      RC := Guard('begin');
+      if RC <> 0 then Result := UpgradeMessage(RC)
+      else GuardPending := True;
+    end;
+  except
+    Log('Keye setup preparation: ' + GetExceptionMessage);
+    Result := UpgradeMessage(26);
+  end;
+  if Result <> '' then UnlockUpgrade;
+end;
+
+procedure CheckInstalledFiles;
+var RC: Integer;
+begin
+  { Do not start the just-installed interpreter until every file matches. }
+  if IsUpgrade then RC := Guard('check')
+  else RC := Guard('fresh');
+  if RC <> 0 then RaiseException(UpgradeMessage(RC));
+end;
+
+procedure VerifyPrograms;
+var RC: Integer;
+begin
+  RC := 0;
+  if IsUpgrade then RC := Guard('commit');
+  if RC <> 0 then RaiseException(UpgradeMessage(RC));
+  GuardPending := False;
+  UnlockUpgrade;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var RC: Integer;
 begin
@@ -194,12 +331,16 @@ begin
     if not Exec(ExpandConstant('{tmp}\webview.exe'),'/silent /install','',SW_HIDE,ewWaitUntilTerminated,RC) or not HasWebView then
       Result := Format('WebView2 Runtime 补装未完成（%d）。检查网络连接后重试。',[RC]);
   end;
-  if Result = '' then Log('Both required runtimes verified');
+  if Result = '' then begin
+    Log('Both required runtimes verified');
+    Result := PrepareUpgrade;
+  end;
 end;
 
 procedure CurStepChanged(Step: TSetupStep);
 var Hosts, Command, OldCommand, OldLabel, EditKey: String; RC: Integer;
 begin
+  if Step = ssPostInstall then VerifyPrograms;
   if Step <> ssPostInstall then exit;
   EditKey := 'Software\Classes\ClasspageStudio.Slide\shell\edit';
   if RegQueryStringValue(HKCU, EditKey, '', OldLabel) and (OldLabel = '用课页 Studio 编辑') and
@@ -258,6 +399,20 @@ end;
 
 [Messages]
 SetupAppTitle=可页安装程序
+SetupAlreadyRunning=可页安装程序正在运行，请先完成上一次安装。
+SetupAppRunningError=请先保存课件并关闭所有 %1 窗口，在任务栏通知区域退出可页，然后点击确定。
+SetupAborted=安装没有完成。请保留安装目录和备份，处理提示的问题后重新运行同一安装包。
+AbortRetryIgnoreSelectAction=安装文件未能写入
+AbortRetryIgnoreRetry=问题处理后重试(&R)
+AbortRetryIgnoreCancel=取消安装
+AbortRetryIgnoreIgnore=忽略错误并继续（不推荐）
+RetryCancelSelectAction=安装需要确认
+RetryCancelRetry=重试(&R)
+RetryCancelCancel=取消
+FileAbortRetryIgnoreSkipNotRecommended=跳过此文件（不推荐，可能导致程序无法启动）
+FileAbortRetryIgnoreIgnoreNotRecommended=忽略此错误（不推荐）
+ErrorReplacingExistingFile=无法替换原有文件，请检查占用和权限
+ErrorRenamingTemp=无法写入目标文件，请检查文件占用和目录权限。请勿跳过主程序
 SetupWindowTitle=安装 %1
 ButtonBack=上一步(&B)
 ButtonNext=下一步(&N)

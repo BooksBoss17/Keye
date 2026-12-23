@@ -49,7 +49,7 @@ async function check(label,root="#dialog",body="#dialogbody",keys="#dismiss",one
     validate(start);
     if(size[0]===360)await snap(label+"-360");
     if(start.max>1) {
-      if(size[0]===480 && ["library","find","agent","insert","formula","edit-animation","agent-expanded"].includes(label)){
+      if(size[0]===480 && ["library","find","agent","formula","edit-animation","agent-expanded"].includes(label)){
         const box=await modal.locator(body).boundingBox();
         await p.mouse.move(box.x+6,box.y+box.height*.45);
         await p.mouse.wheel(0,950);await wait(240);
@@ -93,32 +93,56 @@ async function test() {
   await p.selectOption("#dialogbody [name=connection]","api");
   await check("editor-create","#dialog","#dialogbody","#dismiss,#dialogActions button");await dismiss();
   await click("#search");await check("find");await dismiss();
-  await click("#shapeTool");await check("insert");await dismiss();
-  await click("#shapeTool");await p.locator("#dialogbody .insert-choice").filter({hasText:"公式"}).click();
+  // The shape gallery is anchored to the button. All choices must remain reachable.
+  for (const size of sizes) {
+    await viewport(size);
+    await click("#shapeTool");
+    const panel=p.locator("#shapeMenu:popover-open");
+    await panel.waitFor();
+    assert.equal(await p.locator("dialog[open]").count(),0);
+    const r=await panel.boundingBox(),t=await p.locator("#shapeTool").boundingBox();
+    assert(r.x>=0 && r.x+r.width<=size[0] && r.y>=t.y+t.height && r.y+r.height<=size[1]);
+    assert.equal(await panel.getByRole("menuitem").count(),12);
+    await p.keyboard.press("End");
+    assert.equal(await p.locator(":focus").getAttribute("aria-label"),"对话气泡");
+    await p.keyboard.press("Escape");await panel.waitFor({state:"hidden"});
+  }
+  await viewport(sizes[0]);
+  await click("#textTool");await p.locator("#textMenu:popover-open .insert-choice").filter({hasText:"公式"}).click();
   await check("formula",".eq-editor",".eq-content",".eq-head button,.eq-footer button");
   await p.click(".eq-footer .primary");await p.locator(".eq-error").getByText(/填写/).waitFor();
   await check("formula-error",".eq-editor",".eq-content",".eq-head button,.eq-footer button",sizes[6]);
   await dismiss(".eq-head button",".eq-editor");
   await click("#connectAgent");await p.locator("#sessionSheet").waitFor();
   await check("agent");await dismiss();
-  await click("#connectAgent");await p.locator("#sessionSheet summary").filter({hasText:"查看本机 MCP 配置"}).click();
-  await p.waitForFunction(()=>document.querySelector("#sessionSheet details[open]")?.children.length>1);
-  await check("agent-expanded");await dismiss();
+  // Create a pending ticket only in the disposable test library. No client setup or clipboard writes.
+  await p.evaluate(async()=>{
+    await api("/api/session/issue",{deck:docId,room:SessionDock.room});
+    await SessionDock.refresh();
+  });
+  await p.waitForFunction(()=>SessionDock.pending);
+  await click("#connectAgent");
+  await p.locator("#sessionSheet summary").filter({hasText:"连接遇到问题？"}).click();
+  await p.locator("#sessionSheet details[open] p").waitFor();
+  await check("agent-expanded");
+  await p.getByRole("button",{name:"取消配对",exact:true}).click();
+  await p.waitForFunction(()=>!SessionDock.pending);
+  await dismiss();
   await click("#connectAgent");await click("#dialog [data-tab=api]");await check("api");await dismiss();
   await click("#export");await check("export","#dialog",".export-options","#dismiss,.export-actions button");
   await dismiss(".export-actions [type=button]");
   await p.locator("#thumbs .thumb").nth(1).click();
   await click('[data-inspector="time"]');await p.locator(".step-options").first().click();
   await check("edit-animation","#dialog","#dialogbody","#dismiss,#dialogActions button");await dismiss();
-  await click("#shapeTool");assert.equal(await p.locator("#dialogActions button").count(),0);
-  await p.keyboard.press("Escape");await p.locator("#dialog").waitFor({state:"hidden"});
+  await click("#shapeTool");assert(await p.locator("#shapeMenu:popover-open").isVisible());
+  await p.keyboard.press("Escape");await p.locator("#shapeMenu").waitFor({state:"hidden"});
   await click("#returnHome");await p.locator("#newDeck").waitFor();
   await viewport(sizes[6]);await click("#newDeck");await p.fill("#newName","仅测试窗口");
   await click("#createForm [type=submit]");await p.locator("#thumbs .thumb").first().waitFor();
   assert.equal(await p.evaluate(()=>S.deck.title),"仅测试窗口");
   report.actions.push("created in isolated library at 360x270","dialog reuse","escape");
   assert.deepEqual(report.errors,[]);
-  assert.equal(report.wheel.length,7);
+  assert.deepEqual(report.wheel.sort(),["agent","agent-expanded","edit-animation","find","formula","library"]);
   report.pass=true;
 }
 (async()=>{

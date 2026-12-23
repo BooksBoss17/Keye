@@ -246,6 +246,7 @@ def process(store,key,feedback,config,identity,stop):
               scope="选区" if draft.limited else "整稿" if draft.deck_scope else "当前页",
               canvas=[deck['width'],deck['height']],request=feedback['message'])
     if draft.limited:meta['selection']=sorted(draft.allowed)
+    if ctx.get('mark'):meta['mark']=ctx['mark']
     items=list(ctx.get("documentAttachments") or [])
     images=agent_worker.visual_parts(store,deck['slides'][ctx['slide']],ctx)
     from authoring import SCOPE_GUIDES,ADAPTIVE_GUIDE,delivery_scope

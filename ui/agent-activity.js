@@ -322,7 +322,7 @@ const AgentActivity = (() => {
     if (!S.feedback.some(f => f.id === id && f.state === "pending")) return;
     S.feedback = S.feedback.map(f => f.id === id ? {...f, state:"cancelled", reply:"已打断"} : f);
     el("pending").textContent = S.feedback.filter(f => f.state === "pending").length || "";
-    renderDock(true);
+    renderDock();
   }
 
   function receive(data) {
@@ -447,7 +447,7 @@ const AgentActivity = (() => {
   undo.onclick = () => act("undo");
   dismiss.onclick = () => { if (current) hidden.add(current.id); chosen = ""; show(); };
   document.addEventListener("pointerdown", e => {
-    if (!current || !e.target.closest?.("#holder,#thumbs,#designRibbon,#panelbody,#notesPane")) return;
+    if (!current || !e.target.closest?.("#holder,#thumbs,#designRibbon,#panelbody")) return;
     pause();
     focus.hidden = true;
   }, true);

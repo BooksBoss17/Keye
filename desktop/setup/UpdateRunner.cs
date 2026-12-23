@@ -50,17 +50,60 @@ internal static class UpdateRunner {
         File.Copy(source,target,false);
     }
     static void Recover(string root,string backup,Dictionary<string,string> files){
-        foreach(var hash in files.Values)
-            if(UpdateProtocol.HashFile(Safe(backup,hash))!=hash)throw new InvalidDataException();
-        foreach(var kv in files){
-            var target=Safe(root,kv.Key);
-            if(File.Exists(target) && UpdateProtocol.HashFile(target)==kv.Value)continue;
-            var tmp=Path.Combine(root,".keye-"+Guid.NewGuid().ToString("N")+".tmp");
-            SaveCopy(Safe(backup,kv.Value),tmp);
-            if(File.Exists(target))File.Replace(tmp,target,null);
-            else File.Move(tmp,target);
+        // The incoming installer may also be undoing an interrupted switch.
+        using(var gate=new Mutex(false,"Keye.Desktop.SetupFiles")){
+            try {if(!gate.WaitOne(45000))throw new IOException();}
+            catch(AbandonedMutexException){}
+            try {
+                var valid=new HashSet<string>();
+                bool incomplete=false;
+                foreach(var kv in files) {
+                    try{
+                        var target=Safe(root,kv.Key);
+                        if(File.Exists(target)&&UpdateProtocol.HashFile(target)==kv.Value)continue;
+                        var copy=Safe(backup,kv.Value);
+                        if(!valid.Contains(kv.Value)){
+                            if(UpdateProtocol.HashFile(copy)!=kv.Value)throw new InvalidDataException();
+                            valid.Add(kv.Value);
+                        }
+                        if(!File.Exists(target)){
+                            // Never require another rename just to recover a missing entry point.
+                            SaveCopy(copy,target);
+                        }else{
+                            string temp=Path.Combine(root,".keye-"+Guid.NewGuid().ToString("N"));
+                            string spare=temp+".previous";
+                            SaveCopy(copy,temp);
+                            if(UpdateProtocol.HashFile(temp)!=kv.Value)throw new InvalidDataException();
+                            File.Replace(temp,target,spare);
+                            if(UpdateProtocol.HashFile(target)!=kv.Value)throw new InvalidDataException();
+                            File.Delete(spare);
+                        }
+                    }catch(Exception){incomplete=true;}
+                }
+                if(incomplete||File.Exists(Safe(root,@".keye-upgrade\pending.json")))
+                    throw new IOException("无法核实完整恢复，请保留备份。");
+                Validate(root,files);
+            } finally {gate.ReleaseMutex();}
         }
-        Validate(root,files);
+    }
+    static string InstallHint(string run){
+        try{
+            string file=Path.Combine(run,"install.log");
+            if(!File.Exists(file))return "";
+            foreach(var line in File.ReadLines(file)){
+                var m=Regex.Match(line,@"Keye upgrade (?:begin|commit) result=(2[1-7])\s*$");
+                if(!m.Success)continue;
+                switch(m.Groups[1].Value){
+                    case "21": return "有文件正在使用，请先关闭正在使用可页的应用。";
+                    case "22": return "Windows 拒绝替换文件，请核对安装目录权限和系统防护记录。";
+                    case "23": return "安装文件校验未通过，请重新下载安装包。";
+                    case "27": return "新文件仍被占用，请稍后再试。";
+                    case "24": return "安装盘空间不足，请清理空间后重试。";
+                    case "25": return "请保留更新备份并重新运行同一安装包进行修复。";
+                }
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        return "";
     }
     // A rollback only ever restores app-owned files, never presentations
     // or the user's database. Never clean an arbitrary caller-provided tree.
@@ -146,7 +189,7 @@ internal static class UpdateRunner {
                     using(var entry=Registry.CurrentUser.OpenSubKey(UpdateProtocol.Registration,true)){
                         if(entry!=null)entry.SetValue("DisplayVersion",oldVersion);
                     }
-                    Alert("更新未完成，已恢复并核对旧版程序。文稿仍保留在原位置。");
+                    Alert("更新未完成，已恢复并核对旧版程序。文稿仍保留在原位置。"+InstallHint(run));
                 }else{
                     try{File.Delete(package);}catch(IOException){}catch(UnauthorizedAccessException){}
                     try{
@@ -164,8 +207,8 @@ internal static class UpdateRunner {
             }
             return success?0:1;
         }catch(Exception){
-            Alert(started?"无法确认升级结果。请保留更新备份，使用官方安装包修复。位置："+run:
-                "更新未开始。请检查磁盘空间、安装文件和下载完整性，再打开可页重试。");
+            Alert(started?"无法确认升级结果。请保留更新备份，关闭占用程序并重新运行同一安装包。备份位置 "+run:
+                "更新未开始。原程序尚未替换，请检查磁盘空间、文件占用及下载完整性。");
             return 1;
         }
     }

@@ -35,7 +35,7 @@ async function check(p) {
     await p.mouse.click(b.x+b.width*.94,b.y+b.height*.91);
     await entry.waitFor({state:"detached"});
   };
-  const stable=async()=>{await wait(180);await p.waitForFunction(()=>document.querySelector("#saved").textContent!=="保存中…");};
+  const stable=async()=>{await wait(180);await p.waitForFunction(()=>!sending && !document.querySelector("#saved").textContent.includes("正在同步"));};
   const shot=name=>p.locator("#canvas").screenshot({path:path.join(out,name+".png")});
   async function revision(expected) {
     for (let i=0;i<45;i++) {

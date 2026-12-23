@@ -278,7 +278,7 @@ def element(kind="text", **values):
             "fill": "transparent",
             "align": "left",
             "bold": False,
-            "font": "system-ui",
+            "font": "Times New Roman, Microsoft YaHei" if kind in ("text", "table", "formula") else "system-ui",
         },
         **values,
     )

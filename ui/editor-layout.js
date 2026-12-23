@@ -90,7 +90,7 @@ const EditorLayout = (() => {
   let saving = Promise.resolve();
   function limits(side) {
     const width = workspace.clientWidth, overlay = width <= 820;
-    // Reserve space for the composer and tools even with both panes at their maxima.
+    // Keep the slide visible when both panes are expanded.
     if (overlay) return side.sign === 1
       ? [56, Math.max(56, Math.min(width - 290, Math.floor(width * 0.30)))]
       : [200, Math.max(200, Math.min(640, Math.floor(width * 0.8)))];
@@ -173,11 +173,7 @@ const EditorLayout = (() => {
     const resetDone = saving.then(async () => {
       const options = await api("/api/workspace-options", {railWidth:0, panelWidth:0});
       applyWorkspaceOptions(options);
-      const dock = byId("dock");
-      dock.style.removeProperty("--dock-height");
-      dock.classList.remove("sized");
-      dockOpen = true;
-      renderDock(true);
+      showComposer();
     });
     saving = resetDone.catch(() => {});
     return resetDone;

@@ -29,7 +29,7 @@ function transport(){
  let count=0;
  p.on("pageerror",e=>faults.push(e.message));p.setDefaultTimeout(7000);
  const ready=()=>p.waitForFunction(()=>typeof S!=="undefined"&&S&&SessionDock.ready&&document.querySelector('#canvas .editor-component iframe'));
- const info=()=>p.evaluate(()=>({selected:[...selected],region,areaMode,scope:authoringScope,revision:S.revision,btn:selectionButton,where:document.getElementById("feedbackContext").textContent}));
+ const info=()=>p.evaluate(()=>({selected:[...selected],region,areaMode,scope:authoringScope,revision:S.revision,btn:markKind,where:document.getElementById("feedbackContext").textContent}));
  const control=p.frameLocator('#canvas iframe.component-frame').locator('#tick');
  const canvas=p.locator("#canvas");
  async function drag(x1,y1,x2,y2,button,alt=true,early=false,escape=false){
@@ -44,15 +44,17 @@ function transport(){
   if(alt&&!early)await p.keyboard.up("Alt");
   await p.waitForTimeout(140);
  }
- async function verify(expected,button,manual=false){
+ async function verify(expected,button="rect"){
   const r=await info();
-  assert.equal(r.areaMode,manual);
+  assert.equal(r.areaMode,false);
   assert.equal(r.scope,"page");assert.deepEqual(r.selected,[]);
-  assert.equal(r.btn,button);assert.match(r.where,/圈选区域/);
+  assert.equal(r.btn,button);assert.match(r.where,/矩形标记|任意标记/);
   assert(r.region,JSON.stringify(r));
   assert(r.region.every((v,i)=>Math.abs(v-expected[i])<4),JSON.stringify(r));
   assert.equal(await p.locator('#canvas .marquee').count(),1);
-  assert.equal(await p.locator('#areaTool').getAttribute('aria-pressed'),String(manual));
+  assert(await p.locator('#cancelMarkButton').isVisible());
+  assert.equal(await p.locator('#cancelMarkButton').textContent(),'取消 Ctrl+D');
+  assert(!await p.locator('#markShortcut').isVisible());
   count++;
   return r.region;
  }
@@ -70,33 +72,54 @@ function transport(){
   await p.locator("#settings").click();
   assert.equal(await p.locator("#prefAutoSnap").isChecked(),false);
   await p.keyboard.press("Escape");
+  assert.equal(await p.locator('#selectTool,#regionTool,#areaTool').count(),0);
+  for(const id of ['rectMark','freeMark'])
+    assert.equal(await p.locator('#'+id).getAttribute('title'),'将所划范围的内容发给模型');
+  assert.equal(await p.locator('#markHint').innerText(),'Alt + 拖动');
   await p.locator("#canvas [data-object=a]").click();
   assert.deepEqual((await info()).selected,["a"]);
   await drag(100,90,225,145,"left",true,true);
-  await verify([100,90,125,55],"left");
+  await verify([100,90,125,55]);
   await p.screenshot({path:path.join(outDir,"area.png")});
-  await p.keyboard.press("Escape");
+  await p.getByRole("button",{name:"取消标记",exact:true}).click();
+  assert.equal((await info()).region,null);
+  await drag(100,90,225,145,"left");
+  await drag(38,45,161,136,"left",true);
+  await verify([38,45,123,91]);
+  await drag(77,86,77,86,"left",true);
   assert.equal((await info()).region,null);
   await drag(28,36,205,151,"left",false);
-  assert.deepEqual((await info()).selected,["a"]);
+  assert.deepEqual((await info()).selected,[]);
   assert.equal((await info()).region,null);
   await drag(91,101,220,145,"left",true,false,true);
   assert.equal((await info()).region,null);
-  await p.locator("#areaTool").click();
-  await drag(225,145,100,90,"left");
-  await verify([100,90,125,55],"left",true);
-  await p.locator("#areaTool").click();
-  for(const button of ["left","right"]){
-   await p.locator(button==="left"?"#selectTool":"#regionTool").click();
-   await control.click();await p.waitForFunction(()=>selected.includes('c'));
-   await drag(520,234,421,161,button,true,true);
-   await verify([421,161,99,73],button);
-   await p.keyboard.press("Escape");
-   await control.click();await p.waitForFunction(()=>selected.includes('c'));
-   await drag(460,197,233,90,button);
-   await verify([233,90,227,107],button);
-   await p.keyboard.press("Escape");
+  await p.locator("#rectMark").click();
+  await drag(225,145,100,90,"left",false);
+  await verify([100,90,125,55]);
+  await p.keyboard.press("Control+d");
+  assert.equal((await info()).region,null);
+  for (const ends of [[520,234,421,161],[460,197,233,90]]) {
+    await control.click();await p.waitForFunction(()=>selected.includes('c'));
+    await drag(...ends,"left",true,true);
+    await verify([ends[2],ends[3],ends[0]-ends[2],ends[1]-ends[3]]);
+    await p.keyboard.press("Escape");
   }
+  async function lasso(){
+    await p.locator('#freeMark').click();
+    const c=await canvas.boundingBox();
+    const xy=(x,y)=>[c.x+x*c.width/w,c.y+y*c.height/h];
+    await p.mouse.move(...xy(40,25));await p.mouse.down();
+    for (const point of [[660,25],[660,91],[292,91],[292,360],[40,360],[40,25]])
+      await p.mouse.move(...xy(...point),{steps:10});
+    await p.mouse.up();await verify([40,25,620,335],"freehand");
+    assert.equal(await p.locator('#canvas .free-mark polygon').count(),1);
+  }
+  await lasso();
+  await p.screenshot({path:path.join(outDir,'lasso.png')});
+  await drag(80,81,188,148,'left');
+  await verify([80,81,108,67]);
+  await p.keyboard.press('Control+d');
+  assert.equal((await info()).region,null);
   assert.equal(before.revision,(await info()).revision);
   const first=await api("/api/state/"+id);
   assert.deepEqual(first.deck.slides[slide].elements.a.x,shape.x);
@@ -106,21 +129,64 @@ function transport(){
   const {credential}=await a.tool("session_pair",{code:issued.code,host:"其他 MCP 客户端",label:"本地验证"});
   await p.evaluate(()=>SessionDock.refresh());
   await p.waitForFunction(()=>SessionDock.bound);
-  await drag(80,81,188,148,"right");
-  const area=await verify([80,81,108,67],"right");
-  await p.locator("#message").fill("只核对选区");
-  await p.locator("#sendFeedback").click();
-  const msg=await a.tool("session_receive",{credential,timeout:5});
+  const message=p.locator('#message'),send=p.locator('#sendFeedback');
+  const idle=()=>p.waitForFunction(()=>!feedbackSending);
+  const submit=async text=>{await message.fill(text);await send.click();await idle()};
+  const receive=async()=>{
+    const r=await a.tool("session_receive",{credential,timeout:5});
+    assert.equal(r.status,"message");
+    await a.tool("session_ack",{credential,feedback_id:r.feedbackId});
+    return r;
+  };
+  const reply=async r=>a.tool("session_reply",{credential,feedback_id:r.feedbackId,reply:"已确认。"});
+  const cleared=async()=>{
+    assert.equal((await info()).region,null);
+    assert.equal(await p.locator("#canvas .marquee").count(),0);
+    assert.equal(await p.locator("#markHint").innerText(),'Alt + 拖动');
+    assert.equal(await message.inputValue(),"");
+  };
+  await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{}}}));
+  await drag(80,81,188,148,"left");
+  const area=await verify([80,81,108,67]);
+  await p.route("**/api/agent/message",r=>r.fulfill({status:409,json:{error:"模拟提交失败"}}),{times:1});
+  await submit("只核对选区");
+  assert.deepEqual((await info()).region,area);
+  assert.equal(await message.inputValue(),"只核对选区");
+  await send.click();await idle();await cleared();
+  const msg=await receive();
   assert.deepEqual(msg.context.region,area);
-  assert.deepEqual(msg.context.selection,[]);
-  assert.deepEqual(msg.objects,[]);
+  assert.equal(msg.context.mark.type,"rect");
+  assert.deepEqual(msg.context.selection,["a"]);assert.deepEqual(msg.objects.map(o=>o.id),["a"]);
   assert.equal(msg.context.scope||"page","page");
-  await a.tool("session_reply",{credential,feedback_id:msg.feedbackId,reply:"已确认。"});
+  await lasso();await submit("仅检查 L 形范围");await cleared();
+  await submit("这一条不继承上一次标记");await cleared();
+  await reply(msg);
+  const next=await receive();assert.equal(next.message,"仅检查 L 形范围");
+  assert.equal(next.context.mark.type,"freehand");assert(next.context.mark.points.length>=5);
+  assert.deepEqual(next.context.selection,["a"]);
+  assert.deepEqual(next.objects.map(o=>o.id),["a"]);await reply(next);
+  const third=await receive();assert.equal(third.message,"这一条不继承上一次标记");
+  assert.equal(third.context.region,null);assert.equal(third.context.mark,undefined);
+  assert.deepEqual(third.context.selection,[]);await reply(third);
+  await drag(85,85,141,130,"left");
+  let resume;
+  const release=new Promise(r=>{resume=r});
+  await p.route("**/api/agent/message",async r=>{
+    const response=await r.fetch();await release;await r.fulfill({response});
+  },{times:1});
+  await message.fill("回执期间重新标记");await send.click();
+  await p.waitForFunction(()=>feedbackSending);
+  try {await drag(330,100,550,320,"left");} finally {resume()}
+  await idle();await verify([330,100,220,220]);
+  const fourth=await receive();assert.deepEqual(fourth.context.selection,["a"]);await reply(fourth);
+  await message.fill("保留草稿");await message.press('Control+d');
+  assert.equal((await info()).region,null);
+  assert.equal(await message.inputValue(),"保留草稿");
   assert.deepEqual(faults,[]);
-  fs.writeFileSync(path.join(outDir,'checks.json'),JSON.stringify({count,passed:true,area,emptySelection:true,snapPersisted:true}));
-  console.log("PASS Alt region, left/right, release order, live controls, regular box, persisted snapping, real MCP scope");
+  fs.writeFileSync(path.join(outDir,'checks.json'),JSON.stringify({count,passed:true,area,queue:true,race:true,snapPersisted:true}));
+  console.log("PASS Alt redraw/cancel, Ctrl+D, iframe crossing, lasso, frozen MCP queue, failure and response race");
  }catch(e){
-  console.error("State",JSON.stringify(await info().catch(()=>({}))));
+  console.error("State",JSON.stringify(await info().catch(()=>({}))),faults);
   await p.screenshot({path:path.join(outDir,"error.png")}).catch(()=>{});throw e;
  }finally{a.close();await b.close()}
 })().catch(e=>{console.error(e.stack);process.exitCode=1})

@@ -71,7 +71,7 @@ const call = async (url, body) => {
     u.searchParams.set("deck", ids.demo);
     await p.goto(u.href);
     await p.waitForSelector("#canvas .layer");
-    await p.locator("#agentTab").click();
+    await p.locator("#chatTab").click();
     await p.getByRole("button", { name: "连接模型",exact:true }).click();
     await p.getByRole("button", { name: "连接 API",exact:true }).click();
     const ins = p.locator("#dialogbody input");

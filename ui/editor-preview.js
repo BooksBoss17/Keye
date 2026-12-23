@@ -177,7 +177,7 @@ const EditorPreview = (() => {
       start.mark=moved ? marquee(bounds) : null;
     }else{
       boxDrag=null;
-      if(op==="end" && moved){suppressContext();finishBoxSelection(bounds,start.area);}
+      if(op==="end" && moved){suppressContext();finishMark(bounds);}
     }
   }
   // When a drag crosses the sandbox boundary Chromium can retarget the
@@ -229,12 +229,12 @@ const EditorPreview = (() => {
     const x=o.x+o.w/2+dx*Math.cos(rad)-dy*Math.sin(rad);
     const y=o.y+o.h/2+dx*Math.sin(rad)+dy*Math.cos(rad);
     if(m.op==="select"){menu.hidePopover();if(!selected.includes(id))choose([id]);}
-    if(m.op==="area-left" || m.op==="area-right"){
-      if(m.op!=="area-"+selectionButton || drag || document.querySelector("dialog[open]"))return;
+    if(m.op==="area-left"){
+      if(drag || document.querySelector("dialog[open]"))return;
       menu.hidePopover();
       boxDrag?.mark?.remove();
-      boxDrag={frame,x,y,area:true,pointer:m.pointer,buttons:selectionButton==="right"?2:1};
-    }else if(m.op==="start" && selectionButton==="right"){boxDrag={frame,x,y};}
+      boxDrag={frame,x,y,area:true,pointer:m.pointer,buttons:1};
+    }
     if(boxDrag?.frame===frame && ["move","end","cancel"].includes(m.op)){
       updateBox(m.op,x,y);
     }

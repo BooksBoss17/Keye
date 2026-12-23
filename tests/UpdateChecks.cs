@@ -149,10 +149,11 @@ internal class UpdateChecks {
         }
         string app=Path.Combine(root,"测试 目录");
         Fixture(app,"old");string doc=Path.Combine(app,"保留.htmlppt");File.WriteAllText(doc,"user-data");
-        foreach(string mode in new[]{"failed","partial","ok"}){
+        foreach(string mode in new[]{"failed","partial","lost-entry","ok"}){
             bool ok=UpdateRunner.Apply(app,Path.Combine(root,"backup-"+mode),"1.23.10",delegate{
                 Fixture(app,"new");
                 if(mode=="partial")File.WriteAllText(Path.Combine(app,"Keye.exe"),"truncated");
+                if(mode=="lost-entry"){File.Delete(Path.Combine(app,"Keye.exe"));return 5;}
                 return mode=="failed"?2:0;
             },dir=>"1.23.10");
             Assert(ok==(mode=="ok")&&File.ReadAllText(Path.Combine(app,"Keye.exe"))=="version-"+(ok?"new":"old"),"install "+mode);

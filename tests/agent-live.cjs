@@ -590,6 +590,8 @@ async function queueFlow(credential){
   report.queueLayout=[];
   for(const size of [[1440,900,1],[1072,734,1.5],[818,568,1.25],[620,460,1.5],[480,320,1],[360,270,1.5]]){
     await viewport(...size);
+    if (await p.isVisible("#inspectorToggle") && !await p.isVisible("#chatTab")) await click("#inspectorToggle");
+    if (!await p.isVisible("#chatPane")) await click("#chatTab");
     await p.locator("#connectAgent").waitFor({state:"hidden"});
     const controls=await p.evaluate(()=>["addFeedbackFiles","chatDelivery","interruptFeedback","sendFeedback","queueButton"].map(id=>{
       const n=document.getElementById(id);

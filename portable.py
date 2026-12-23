@@ -282,6 +282,7 @@ def from_layers(store, folder, title, source=None, *, fingerprint=None, progress
                 w=item["w"],
                 h=item["h"],
                 size=item["fontSize"],
+                font=item.get("font") or "system-ui",  # Preserve legacy PPT fallback.
             )
             for k in ("font", "color", "bold"):
                 if item.get(k):

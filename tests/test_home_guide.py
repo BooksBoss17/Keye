@@ -61,11 +61,12 @@ class HomeGuideTests(unittest.TestCase):
     def test_canvas_edit_exercises(self):
         pages = guide_package()["deck"]["slides"]
         cases = [(6, ("点一下", "300 万元", "320 万元")),
-                 (7, ("Ctrl", "Shift", "空白处", "框选", "两个数字")),
-                 (8, ("Alt", "划区识别", "圈选区域", "初速度"))]
+                 (7, ("Ctrl", "Shift", "核对多选结果", "两个数字")),
+                 (8, ("Alt", "矩形标记", "Ctrl+D", "初速度"))]
         for number, words in cases:
             page = pages["p" + str(number)]
             scene = page["elements"]["scene"]
+            self.assertNotRegex(str(page), "从空白处框选|划区识别")
             self.assertNotRegex(str(page), "图层|文本框|插入公式")
             for word in (*words, "再练一次", "studioSaveState"):
                 self.assertTrue(word in scene["html"], (number, word))

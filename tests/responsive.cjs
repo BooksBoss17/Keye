@@ -1,6 +1,7 @@
 // Run against a disposable Keye desktop service, using the same arguments as interaction.cjs.
 "use strict";
 const {chromium} = require(process.env.STUDIO_PLAYWRIGHT || "playwright-core");
+const {ensureConnected,transport}=require("./editor-session-fixture.cjs");
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const [home, out] = process.argv.slice(2);
 const url = new URL(JSON.parse(fs.readFileSync(path.join(home, "session.json"))).url);
@@ -54,7 +55,7 @@ function measure(selector) {
         }
         await resize(1280,740);
       };
-      const editor = ".appbar button,.tools button,#designBody button,#designBody input,.rail-head button,.rail footer button,.dock-head button,.composer-actions button,#message,.canvas-zoom button,#zoom,.panel-tabs button";
+      const editor = ".appbar button,.tools button,#commandBar button,#designBody button,#designBody input,.rail-head button,.rail footer button,.dock-head button,.composer-actions button,#message,.canvas-zoom button,#zoom,.panel-tabs button";
       await p.goto(url.href);
       await p.click("#all");
       await p.click("#batch");
@@ -62,10 +63,11 @@ function measure(selector) {
       const edit = new URL(url);
       edit.searchParams.set("deck", id);
       await p.goto(edit.href);
+      await ensureConnected(home,p,id,url);
       await p.waitForSelector("#feedbackContext:not(:empty)");
       await p.fill("#message","保留这段草稿");
       await matrix("editor",editor);
-      for (const [grip,dx,dy] of [["railGrip",300,0],["panelGrip",-300,0],["dockGrip",0,-260]]) {
+      for (const [grip,dx,dy] of [["railGrip",300,0],["panelGrip",-300,0]]) {
         const handle = p.locator("#"+grip), box = await handle.boundingBox();
         const x = box.x+box.width/2, y = box.y+box.height/2;
         await p.mouse.move(x,y);
@@ -87,7 +89,7 @@ function measure(selector) {
       await p.keyboard.press("Escape");
       assert.equal(await p.locator("#inspector").isVisible(), false);
       await resize(1280,740);
-      for (const grip of ["railGrip","panelGrip","dockGrip"]) await p.locator("#"+grip).press("Home");
+      for (const grip of ["railGrip","panelGrip"]) await p.locator("#"+grip).press("Home");
       assert.equal(await p.inputValue("#message"),"保留这段草稿");
       await p.click(".thumb",{button:"right"});
       await p.waitForSelector("#thumbMenu:popover-open");

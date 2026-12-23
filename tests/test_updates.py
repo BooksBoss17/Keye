@@ -37,3 +37,24 @@ class ReleaseUpdates(unittest.TestCase):
                 run=subprocess.run(cmd,cwd=work,timeout=75,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
                 self.assertEqual(run.returncode,0,run.stdout.decode('utf8','replace')[-1800:])
             self.assertGreaterEqual(run.stdout.count(b"PASS "),28)
+
+    @unittest.skipUnless(os.name=='nt','Windows .NET Framework')
+    def test_guarded_file_switch(self):
+        csc=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        with tempfile.TemporaryDirectory() as temp:
+            work=Path(temp)
+            guard=(DESKTOP/'setup/UpgradeGuard.cs').read_text(encoding='utf-8-sig')
+            # Inject a deterministic access denial only in the test assembly.
+            call='File.Replace(next,dest,'
+            self.assertEqual(guard.count(call),1)
+            source=work/'UpgradeGuard.cs'
+            source.write_text(guard.replace(call,'UpgradeGuardChecks.Replace(next,dest,'),encoding='utf-8')
+            exe=work/'guard-test.exe'
+            args=[csc,'/nologo','/utf8output','/codepage:65001','/platform:x64','/define:GUARD_TEST',
+                  '/reference:System.Web.Extensions.dll','/out:'+str(exe),source,
+                  Path(__file__).with_name('UpgradeGuardChecks.cs')]
+            for cmd in (args,[exe,work]):
+                p=subprocess.run(cmd,cwd=work,timeout=60,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+                self.assertEqual(p.returncode,0,p.stdout.decode('utf8','replace')[-1800:])
+            self.assertGreaterEqual(p.stdout.count(b'PASS '),22)

@@ -159,8 +159,8 @@ async function exercise(){
  assert.equal(pack(file).deck.pptImportVersion,3);
  assert.equal(pack(file).deck.pptFormat,"pptx");
  assert(report.progress.some(([f,v])=>f===path.basename(first)&&v>=3&&v<99));
- await p.click("#notesTab");
- const area=p.locator("#notesPane textarea"),text=(await area.inputValue())+"\n已修改并保存";
+ const oldNotes=pack(file).deck.slides.p1.notes;
+ const area=p.getByLabel("页标题",{exact:true}),text=(await area.inputValue())+" · 已修改并保存";
  await area.fill(text);await area.blur();
  await p.waitForFunction(()=>S.unsaved);
  const savedReply=p.waitForResponse(r=>r.url().endsWith("/api/save-working"));
@@ -169,7 +169,8 @@ async function exercise(){
  const saveState=await response.json();
  assert(response.ok(),saveState.error);
  assert.equal(saveState.file,file);
- assert.equal(pack(file).deck.slides.p1.notes,text);
+ assert.equal(pack(file).deck.slides.p1.title,text);
+ assert.equal(pack(file).deck.slides.p1.notes,oldNotes);
  await back();await drag([first]);assert.equal(await opened(),id);
  assert.equal(await p.evaluate(async () => (await api("/api/imports")).at(-1).result.deck),id);
  await back();await drag([file]);assert.equal(await opened(),id);

@@ -68,6 +68,7 @@
   container-type:size;
   height:clamp(102px,calc(38px * var(--rows,1) + 40px),30dvh);
 }
+.eq-form input { font-family:var(--equation-font,inherit); }
 .eq-preview math { math-style:normal; font-size:clamp(10px,calc(74cqh / var(--rows,1)),30px); }
 .eq-preview .muted { font:14px system-ui; color:var(--keye-muted); }
 .eq-preview [data-leaf] { cursor:pointer; white-space:pre; }

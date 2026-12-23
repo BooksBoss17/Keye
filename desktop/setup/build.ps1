@@ -68,14 +68,24 @@ $managed = foreach ($file in $payloadFiles) {
 [IO.File]::WriteAllLines($inventory, [string[]]$managed, [Text.UTF8Encoding]::new($false))
 $payloadFiles += Get-Item -LiteralPath $inventory
 $payloadMB = [Math]::Ceiling(($payloadFiles | Measure-Object -Property Length -Sum).Sum / 1MB)
+# The maintenance tool runs from Setup's temporary directory. Bind it to this
+# exact inventory without including the tool in its own signed-off payload.
+$stamp = Join-Path $stage 'PackageStamp.cs'
+$guard = Join-Path $stage 'KeyeGuard.exe'
+$inventoryDigest = (Get-FileHash -LiteralPath $inventory -Algorithm SHA256).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText($stamp, 'internal static class PackageStamp { internal const string Inventory = "' + $inventoryDigest + '"; }')
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /reference:System.Web.Extensions.dll ("/out:" + $guard) (Join-Path $PSScriptRoot 'UpgradeGuard.cs') $stamp
+if ($LASTEXITCODE) {throw 'Upgrade guard compilation failed'}
+$guardHash = (Get-FileHash -LiteralPath $guard -Algorithm SHA256).Hash
+$guardEntries = @(('#define GuardDigest "' + $guardHash + '"'), ('Source: "' + $guard + '"; Flags: dontcopy'))
 $entries = foreach ($file in $payloadFiles) {
     $relative = $file.FullName.Substring($payload.Length + 1)
     if ($relative -match '["'']') {throw "Unsupported payload file name: $relative"}
     $directory = Split-Path $relative -Parent
     $dest = if ($directory) { '{app}\' + $directory } else { '{app}' }
     $digest = (Get-FileHash -LiteralPath $file.FullName).Hash
-    'Source: "' + $file.FullName + '"; DestDir: "' + $dest + '"; Flags: ignoreversion; Check: NeedsFile(''' + $relative + ''',''' + $digest + ''')'
+    'Source: "' + $file.FullName + '"; DestDir: "' + $dest + '"; Flags: ignoreversion onlyifdoesntexist; Check: NeedsFile(''' + $relative + ''',''' + $digest + ''')'
 }
-[IO.File]::WriteAllLines((Join-Path $stage 'files.iss'), [string[]]$entries, [Text.UTF8Encoding]::new($true))
+[IO.File]::WriteAllLines((Join-Path $stage 'files.iss'), [string[]]($guardEntries + $entries), [Text.UTF8Encoding]::new($true))
 & $Compiler /Qp "/DBuildRoot=$stage" "/DFullInstallMB=$payloadMB" (Join-Path $PSScriptRoot 'studio.iss')
 if ($LASTEXITCODE -ne 0) {throw 'Inno Setup compilation failed'}

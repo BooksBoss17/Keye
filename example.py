@@ -7,7 +7,7 @@ from portable import PackageReader, ROOT
 
 
 GUIDE = ROOT / "templates" / "可页上手指南.htmlppt"
-GUIDE_SHA256 = "37ea6534688b82a6a823c220813336595b94bc9df55c0b3a848935c8feada88c"
+GUIDE_SHA256 = "22bad18593b64718a8d07a009f7826f0927db3d39518376a7f6965d1830d73db"
 
 
 def guide_package():

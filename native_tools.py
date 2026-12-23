@@ -39,7 +39,7 @@ def compact(value):
 
 def _selected(page,ctx):
     selected=set(ctx.get("selection") or ())
-    if selected or not ctx.get("region"):return selected
+    if selected or ctx.get("mark") or not ctx.get("region"):return selected
     x,y,w,h=ctx["region"]
     return {k for k,o in page['elements'].items() if o['x']<x+w and o['y']<y+h
             and o['x']+o['w']>x and o['y']+o['h']>y}

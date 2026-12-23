@@ -509,8 +509,7 @@ window.Classpage = (() => {
         if (obj.type === "formula") {
           face.style.fontFamily = '"Cambria Math",serif';
           const math = obj.omml ? StudioComponent.officeFormula(obj.omml) : formula(obj.text);
-          if (math && /^(宋体|simsun|times new roman)$/i.test(obj.font))
-            for(const t of math.querySelectorAll("mtext"))t.style.fontFamily=fontFamily(obj.font);
+          StudioRichText.styleFormula(math, obj.font);
           if (math) face.replaceChildren(math);
           if (!obj.text.trim() && !math?.textContent) face.classList.add("empty-equation");
         }

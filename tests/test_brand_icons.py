@@ -50,8 +50,15 @@ class BrandIcons(unittest.TestCase):
         for name in ("home", "index", "show", "agent-guide"):
             page = (UI / (name + ".html")).read_text(encoding="utf8")
             self.assertRegex(page, r'<link [^>]*rel="icon"[^>]*href="/studio-mark\.png"')
-            if name in ("home", "index"):
+            if name == "home":
                 self.assertIn('src="/studio-symbol.png"', page)
+            if name == "index":
+                toolbar = page.split('<header class="appbar">', 1)[1].split("</header>", 1)[0]
+                self.assertNotIn('src="/studio-symbol.png"', toolbar)
+                self.assertNotIn('class="brand"', toolbar)
+                self.assertRegex(toolbar, r'^\s*<div class="quick-group"[^>]*>\s*<button id="returnHome"')
+                self.assertNotIn('id="docname"', toolbar)
+                self.assertIn('aria-describedby="saved"', toolbar)
         self.assertIn('src="/studio-mark.png"', (UI / "home.html").read_text(encoding="utf8"))
         exported = offline_pack({"deck": blank("Icon check"), "assets": {}})
         expected = base64.b64encode((UI / "studio-mark.png").read_bytes()).decode("ascii")

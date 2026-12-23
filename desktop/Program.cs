@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 [assembly: System.Reflection.AssemblyTitle("可页")]
 [assembly: System.Reflection.AssemblyProduct("可页")]
 [assembly: System.Reflection.AssemblyCompany("项目作者（GitHub 账号）：BooksBoss17")]
-[assembly: System.Reflection.AssemblyFileVersion("1.26.24.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.26.31.0")]
 
 internal static class Program
 {
@@ -83,7 +83,12 @@ internal static class Program
             System.Threading.Mutex updating;
             if (System.Threading.Mutex.TryOpenExisting("Keye.Desktop.Updating", out updating)) {
                 updating.Dispose();
-                Alert("可页正在更新，完成后会自动打开。");
+                Alert("可页正在更新。请等安装结束后再打开。");
+                return;
+            }
+            if (File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".keye-upgrade", "pending.json"))) {
+                Environment.ExitCode = 1;
+                Alert("上次升级未完成。请保留安装目录，重新运行同一版本的可页安装包修复。");
                 return;
             }
             CoreWebView2Environment.GetAvailableBrowserVersionString(null);

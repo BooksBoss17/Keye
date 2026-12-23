@@ -21,7 +21,7 @@ async function enter(id,x=15,y=12){
 }
 async function waitDone(){
   await p.locator(".rt-editing").waitFor({state:"detached"});
-  await p.waitForFunction(()=>document.querySelector("#saved").textContent!=="保存中…");
+  await p.waitForFunction(()=>!sending && !document.querySelector("#saved").textContent.includes("正在同步"));
   await sleep(130);
 }
 async function leave(){
@@ -120,7 +120,7 @@ async function basic(){
   const written=await state();assert.equal(written.unsaved,false);await p.reload();
   await box("label").locator("mtable").waitFor();
   assert.deepEqual((await state()).deck,written.deck);ok("structured templates, nested radical, undo buttons and Ctrl+S");
-  await p.click("#shapeTool");await p.locator(".insert-choice").filter({hasText:"公式"}).click();
+  await p.click("#textTool");await p.locator(".insert-choice").filter({hasText:"公式"}).click();
   await p.locator(".eq-form input").fill("(a+b)/c");await commitEq();await sleep(225);
   const s=(await state()).deck.slides.p1;assert.equal(s.order.length,2);
   const single=s.order[1];assert(s.elements[single].omml.includes("<m:f>"));
@@ -185,7 +185,18 @@ async function table(){
     }
     p.setDefaultTimeout(5500);kb=p.keyboard;
     p.on("pageerror",e=>{report.errors.push(e.message);console.error(e.stack.slice(0,350));});
-    if(!process.env.STUDIO_CDP)await p.goto(JSON.parse(fs.readFileSync(path.join(home,"session.json"))).url);
+    if(!process.env.STUDIO_CDP){
+     const url=new URL(JSON.parse(fs.readFileSync(path.join(home,"session.json"))).url);
+     if (scenario==="basic" && !url.searchParams.has("deck")) {
+     const headers={Authorization:"Bearer "+new URLSearchParams(url.hash.slice(1)).get("access"),"Content-Type":"application/json"};
+     const send=async (route,body)=>{const res=await fetch(url.origin+route,{method:"POST",headers,body:JSON.stringify(body)});assert.ok(res.ok);return res.json()};
+     const {id}=await send("/api/create",{title:"课件中的文字与公式"});
+     const label={type:"text",name:"文字",x:40,y:80,w:850,h:300,text:"甲乙丙丁 Alpha",size:28,color:"#172d49",fill:"transparent",rotation:0,align:"left",bold:false,font:"system-ui"};
+     await send("/api/edit/"+id,{op:"edit",request:crypto.randomUUID(),base:0,edits:[{path:["slides","p1","elements","label"],value:label},{path:["slides","p1","order"],value:["label"]}]});
+     url.searchParams.set("deck",id);
+     }
+     await p.goto(url.href);
+    }
     await p.locator("#canvas .layer").first().waitFor({timeout:16000});
     if(scenario==="basic")await basic();
     else if(scenario==="both")await wps();

@@ -28,6 +28,8 @@ class Session:
         self.scope=digest([key,identity["id"],identity["revision"],
                            "deck" if draft.deck_scope else draft.current,
                            ctx.get("selection",[]),ctx.get("region"),draft.readonly,self.upload])
+        if ctx.get("mark"):
+            self.scope=digest([self.scope,ctx["mark"]])
         self.signature=digest(draft.base)
         self.work=store.path.parent/"agent-work"
         self.saved=None

@@ -13,6 +13,7 @@ const StudioTextEditor = (() => {
     ? (typeof math==="function"?math(r):math):r.kind==="break"?"\v":r.text).join("")).join("\n");
   let current=null;
   const fonts={
+    [StudioRichText.defaultFont]:"微软雅黑 / Times New Roman",
     "system-ui":"系统字体","Microsoft YaHei":"微软雅黑","宋体":"宋体","Times New Roman":"Times New Roman",
     "华文细黑":"华文细黑","黑体":"黑体",KaiTi:"楷体","仿宋":"仿宋",Arial:"Arial",Calibri:"Calibri",
     "Cambria Math":"Cambria Math","Noto Sans SC":"思源黑体（内置）","Noto Serif SC":"思源宋体（内置）",serif:"衬线",
@@ -170,7 +171,7 @@ const StudioTextEditor = (() => {
     restore(c);
     const dirty=JSON.stringify(c.doc)!==c.initial;
     c.box.classList.toggle("rt-modified",dirty);
-    $("saved").textContent=dirty?"正在编辑文字":c.saved;
+    updateSaveStatus();
     c.sync?.();
   }
   const snapshot=c=>({doc:clone(c.doc),range:{...c.range}});
@@ -249,13 +250,14 @@ const StudioTextEditor = (() => {
     const seed=target?"":plain(c.doc).slice(c.range.start,c.range.end).replace(/[\n\v\ufffc]/g," ");
     c.modal=true;
     let data;
-    try {data=await StudioEquation.open({xml:target?.omml,seed});}
+    const font = target ? target.font || c.object.font : c.pending.font || StudioRichText.defaultFont;
+    try {data=await StudioEquation.open({xml:target?.omml,seed,font});}
     finally{c.modal=false;}
     if(current!==c)return;
     if(!data){restore(c);return;}
     change(c,()=>{
       if(target)target.omml=data.omml;
-      else c.range=caret(replace(c.doc,c.range,data,c.pending));
+      else c.range=caret(replace(c.doc,c.range,data,{...c.pending,font}));
       c.pending={};
     });
   }
@@ -331,10 +333,10 @@ const StudioTextEditor = (() => {
       if(action())e.preventDefault();
     },options);
     document.addEventListener("pointerdown",e=>{
-      if(c.modal||body.contains(e.target)||c.tools?.contains(e.target)||e.target.closest("#shapeTool,#designToggle"))return;
-      // Interrupting the remote task must not commit or blur a local text draft.
-      if(e.target.closest("#agentStop")){e.preventDefault();return;}
-      if(e.target.closest("#dialog") && $("dialogbody").querySelector(".insert-grid"))return;
+      if(c.modal||body.contains(e.target)||c.tools?.contains(e.target)||e.target.closest("#textTool,#shapeTool,#designToggle"))return;
+      // Keep the local text selection when folding the ribbon or stopping a remote task.
+      if(e.target.closest("#agentStop,#focusEdit")){e.preventDefault();return;}
+      if(e.target.closest(".insert-menu"))return;
       if(e.target.closest("#undo,#redo") && (c.undo.length||c.redo.length)){
         e.preventDefault();return;
       }
@@ -399,6 +401,7 @@ const StudioTextEditor = (() => {
       const family=fontName(style.font);
       if(![...font.options].some(o=>o.value===family))font.add(new Option(family,family));
       if(document.activeElement!==font)font.value=family;
+      font.title = font.selectedOptions[0]?.textContent || family;
       if(document.activeElement!==pt)pt.value=style.size;
       if(document.activeElement!==color)color.value=style.color;
       align.value=style.align;
@@ -427,7 +430,7 @@ const StudioTextEditor = (() => {
     body.contentEditable="true";body.spellcheck=false;
     box.classList.add("rt-editing");
     const c=current={doc,initial:JSON.stringify(doc),box,body,oldFace,object,oid,
-      path:ep(oid,"richText"),base:S.revision,saved:$("saved").textContent,
+      path:ep(oid,"richText"),base:S.revision,
       range:caret(0),pending:{},undo:[],redo:[],events:new AbortController()};
     renderDesign();
     bind(c);
@@ -484,13 +487,14 @@ const StudioTextEditor = (() => {
     c.events.abort();
     c.box.classList.remove("rt-editing","rt-modified");
     c.body.parentElement?.replaceWith(c.oldFace);
-    $("saved").textContent=c.saved;
+    updateSaveStatus();
     $("undo").disabled=!S.canUndo;$("redo").disabled=!S.canRedo;
     if(c.tools?.isConnected)panel();
     if(changed)return edit(edits(c),c.base);
     return true;
   }
   return {
+    get dirty(){return !!current?.box.classList.contains("rt-modified");},
     get active(){return !!current;},get dialog(){return !!current?.modal;},
     begin,finish,tools,fontChoices,fontName,inline:()=>current&&formula(current),undo:redo=>current&&history(current,redo),
   };

@@ -91,7 +91,7 @@ const StudioEquation = (() => {
     }
     return "公式文字 "+(index+1);
   }
-  function open({xml="",seed="",standalone=false}={}){
+  function open({xml="",seed="",standalone=false,font=StudioRichText.defaultFont}={}){
     const dialog=nodes("dialog","","eq-editor");
     dialog.setAttribute("aria-label",xml?"编辑公式":"插入公式");
     const header=nodes("div","","eq-head"),grid=nodes("div","","eq-templates"),
@@ -108,6 +108,7 @@ const StudioEquation = (() => {
     const cancel=button("取消",()=>dialog.close());
     footer.append(error,cancel,accept);
     const content=nodes("div","","eq-content");
+    form.style.setProperty("--equation-font",StudioRichText.family(font));
     content.append(grid,preview,options,form);
     dialog.append(header,content,footer);
     document.body.append(dialog);
@@ -162,7 +163,7 @@ const StudioEquation = (() => {
     function draw(markup){
       const math=markup&&StudioComponent.officeFormula(markup,kind!=="linear");
       preview.replaceChildren();
-      if(math)preview.append(math);
+      if(math){StudioRichText.styleFormula(math,font);preview.append(math);}
       if(!math?.textContent)preview.append(nodes("span","公式预览","muted"));
       highlight();
     }

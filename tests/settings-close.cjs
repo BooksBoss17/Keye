@@ -100,7 +100,17 @@ async function exercise(id,trigger,key) {
     assert.deepEqual(result.errors,[]);
     result.gaps=result.measurements.map(m=>m.gap);
     if(baseline)assert(result.gaps.every(x=>x<0),JSON.stringify(result.gaps));
-    else assert.equal(result.gaps.length,13*sizes.length);
+    else {
+      const tabs={
+        librarySettings:["about","agent","animation","cache","format","library","resources","versions"],
+        editorSettings:["agent","animation","canvas","keys","resources","versions"],
+      };
+      for (const [width,height,scale] of sizes) for (const [id,expected] of Object.entries(tabs)) {
+        const measured=result.measurements.filter(m=>m.id===id && m.width===width && m.height===height && m.scale===scale);
+        assert.deepEqual(measured.map(m=>m.category).sort(),expected);
+      }
+      assert.equal(result.gaps.length,14*sizes.length);
+    }
     console.log("Layouts",result.gaps.length,"gaps",Math.min(...result.gaps),Math.max(...result.gaps));
     result.pass=true;
   } catch(e) {

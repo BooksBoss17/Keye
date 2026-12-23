@@ -15,13 +15,18 @@ SYSTEM = (
     "You edit a slide presentation. Return a JSON object with edits and a Chinese reply. "
     "Use only the requested change. Each edit is {path:[...],value:...} or {path:[...],remove:true}. "
     'A page is addressed by ["slides",slideId,...]; element fields by ["slides",slideId,"elements",id,...]. '
-    "Reordering uses the entire order array. Animation steps have target, effect, trigger, duration "
+    "Every path is a JSON array of 1 to 6 nonempty strings. Use element IDs as keys, never numeric indexes. "
+    "Replace arrays such as order and steps as a whole, with the full updated list in value. "
+    "Animation steps have target, effect, trigger, duration "
     "and delay. Triggers are click, with or after. All times are in seconds. Preserve existing effect IDs. "
     "Preset groups include in-, out-, accent- and path-, e.g. in-Wipe, accent-Spin and path-PathHeart. "
     "Only these object types are valid: " + ", ".join(sorted(TYPES)) + ". "
     "Use plain text on new labels unless mixed formatting is required. "
     "For richText use version 1 with unique paragraph and run ids. A run uses kind, not type: "
     "text with a text string, math with omml, or break. "
+    "For a rich text run the path ends at the run ID, never at text or omml. "
+    'Use ["slides",slideId,"elements",id,"richText",runId] with value {"expected":"original run","text":"new run"} '
+    'or {"omml":"complete updated formula XML"}. Do not also edit the derived text of that same object. '
     "Each object needs a string name and a string text (empty for shapes). "
     "Use text for editable labels, rect for rectangles. Use complete objects from the examples. "
     "A custom object has type='component' and can expose editable parameters. "
@@ -206,6 +211,22 @@ def _request_while_active(store, deck, task, request, stop):
     return answer[0]
 
 
+def _edit_path_hint(edits):
+    if not isinstance(edits, list):
+        return ""
+    for index, edit in enumerate(edits, 1):
+        path = edit.get("path") if isinstance(edit,dict) else None
+        if not isinstance(path,list) or not path or not all(isinstance(n,str) and n for n in path):
+            return f"。第 {index} 项的 path 必须是非空字符串组成的数组，不可用数字索引"
+        if len(path)>6 and path[0]=="slides" and path[2]=="elements" and path[4]=="richText":
+            return (f"。第 {index} 项的富文本路径过长，请在第六段片段 ID 处结束。"
+                    '把改动放在 value 对象中，改字用 {"expected":"片段原文","text":"新文字"}，'
+                    '公式用 {"omml":"完整的新公式 XML"}。不要另行写入同一对象的派生 text')
+        if len(path)>6:
+            return f"。第 {index} 项的路径超过六段，请整体替换对应字段"
+    return ""
+
+
 def edit_context(deck, ctx, message):
     page = deck["slides"].get(ctx["slide"])
     check(page is not None, "反馈页面已删除")
@@ -217,7 +238,14 @@ def edit_context(deck, ctx, message):
     system += "\n富文本框只提供各片段的原生 OMML，导入排版由可页保管。优先按片段路径局部修改，不要重建整框。"
     if ctx.get("selection"):
         system += "\ncontext.selection 是 context.slide 上选中的图层 ID。优先用这些 ID 定位修改目标。"
-    if adaptive:
+    if ctx.get("mark"):
+        ids = ctx["selection"]
+        content["page"] = _model_page({
+            "title":page["title"],"order":ids,"elements":{k:page["elements"][k] for k in ids},
+            "steps":[v for v in page.get("steps",[]) if v.get("target") in ids],
+        })
+        system += "\n本条仅针对标记范围。region 是外接框，任意标记以 mark.points 的闭合轮廓为准。不要把空标记扩大到全页。"
+    elif adaptive:
         content["page"] = _model_page(page)
         content["pages"] = [{"id": pid, "title": deck["slides"][pid]["title"]} for pid in deck["order"]]
     elif scope == "deck":
@@ -229,6 +257,16 @@ def edit_context(deck, ctx, message):
         system += "\nFor a new page add ['slides', newId] and update ['order'] in the same response."
     if scope == "page" or adaptive:
         content["pagePath"] = ["slides", ctx["slide"]]
+        # Examples need real IDs from this message's visible page. Never take
+        # a numeric position or a sample element from another slide.
+        visible = content.get("page", {})
+        paths = {"notes": [*content["pagePath"], "notes"], "steps": [*content["pagePath"], "steps"]}
+        first = next((k for k in (ctx.get("selection") or visible.get("order", []))
+                      if visible.get("elements", {}).get(k, {}).get("type") == "text"), None)
+        if first:
+            field = "richText" if visible["elements"][first].get("richText") else "text"
+            paths["textExample"] = [*content["pagePath"], "elements", first, field]
+        content["pathExamples"] = paths
     content["examples"] = {
         "textExample": element(text="课堂提问"),
         "rectExample": element("rect", name="背景色块", fill="#E8F0FF"),
@@ -242,6 +280,7 @@ def edit_context(deck, ctx, message):
         initial_system += (
             "\n编辑当前页时，每条 edits 的 path 必须以用户数据 pagePath 中的两个值开头。"
             "请直接复制这两个值，再追加字段名。不要猜测页 ID，不要改顶层 order 或其他页面。"
+            "参考 pathExamples 的结构，按目标对象替换 ID。改某一步时把更新后的整个 steps 数组写入该路径，不能按序号单独写。"
         )
     if adaptive:
         initial_system += (
@@ -338,7 +377,7 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
             check(isinstance(data, dict), "模型应返回 JSON 对象")
             if page_only and data.get("needsDeck") is True:
                 page_only = False
-                del content["page"], content["pages"], content["pagePath"]
+                del content["page"], content["pages"], content["pagePath"], content["pathExamples"]
                 content["deck"] = _model_deck(deck)
                 expanded = json.dumps(content, ensure_ascii=False)
                 payload["messages"][0]["content"] = system
@@ -364,6 +403,12 @@ def process_one(store, key, feedback, endpoint, model, api_key, *, config=None, 
                 return submit([], "两次生成结果均未通过文稿校验，请调整要求后再发送。最后一次校验：" + str(error)[:200])
             repairs += 1
             hint = str(error)[:200]
+            if "无效编辑路径" in hint or "整体替换有序列表" in hint:
+                hint += _edit_path_hint(data.get("edits"))
+                hint += ("。path 必须是只含非空字符串的数组，长度 1 到 6。不要把路径写成字符串，"
+                         "也不要用数字或字符串序号逐项修改 steps、order 等数组。请把完整的新数组放在 value。")
+                if "pathExamples" in content:
+                    hint += "本页路径示例：" + json.dumps(content["pathExamples"],ensure_ascii=False)
             if "未知文字片段类型" in hint:
                 hint += '。请检查 richText.paragraphs[].runs[]，用 kind 字段，文字为 {"id":"r1","kind":"text","text":"内容"}，公式为 math，换行为 break。'
 

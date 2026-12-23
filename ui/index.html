@@ -47,6 +47,9 @@
         <symbol id="i-play-start" viewBox="0 0 24 24">
           <path d="M4 4v16 M9 4l12 8-12 8z" />
         </symbol>
+        <symbol id="i-collapse-right" viewBox="0 0 24 24">
+          <path d="M9 6l6 6-6 6" />
+        </symbol>
         <symbol id="i-panel" viewBox="0 0 24 24">
           <path d="M3 4h18v16H3z M15 4v16" />
         </symbol>
@@ -77,11 +80,6 @@
       </defs>
     </svg>
     <header class="appbar">
-      <a class="brand" href="/" id="library" aria-label="返回主页" title="返回主页"
-        ><img class="mark" src="/studio-symbol.png" alt="" /><span
-          >可页</span
-        ></a
-      >
       <div class="quick-group" aria-label="文件与编辑">
         <button id="returnHome" class="quick" aria-label="返回主页" title="返回主页">
           <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -105,6 +103,7 @@
           id="save"
           class="quick"
           aria-label="保存"
+          aria-describedby="saved"
           title="保存到幻灯片库（Ctrl+S）"
         >
           <svg class="ui-icon" aria-hidden="true">
@@ -136,10 +135,7 @@
           ><span>重做</span>
         </button>
       </div>
-      <div class="document-info">
-        <button id="docname" class="docname">幻灯片库</button
-        ><span id="saved" class="saved" role="status"></span>
-      </div>
+      <span id="saved" class="save-status" role="status" aria-live="polite"></span>
       <div class="quick-group end">
         <button class="quick" id="versionHistory" aria-haspopup="dialog" aria-label="历史版本" title="历史版本（Ctrl+J）">
           <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1.5 7M3 4v6h6M12 7v6l3 2"/></svg><span>历史版本</span>
@@ -181,22 +177,24 @@
     <section id="designRibbon" aria-label="设计与编辑">
       <div class="ribbon-strip">
         <div role="group" class="tools" aria-label="画布工具">
-          <div class="select-group">
-          <div class="selection-switch" role="group" aria-label="框选方式">
-            <svg aria-hidden="true"><use href="#i-box-select"/></svg>
-            <button id="selectTool" aria-pressed="true" aria-label="左键框选" title="在空白处按住左键拖动框选；拖动对象可移动它">
-              <span>左键<span>框选</span></span>
-            </button>
-            <button id="regionTool" aria-pressed="false" aria-label="右键框选" title="从画布任意位置按住右键拖动框选">
-              <span>右键<span>框选</span></span>
-            </button>
-          </div>
-          <button id="areaTool" type="button" aria-pressed="false" aria-label="划区识别" title="点击切换划区识别，或按住 Alt + 鼠标左键拖动，临时划区">
-            <span>划区<span>识别</span></span><kbd aria-hidden="true">Alt + 拖动</kbd>
-          </button>
+          <div class="select-group" role="group" aria-label="标记要发给模型的范围">
+            <div class="mark-tools">
+              <button id="rectMark" type="button" aria-label="矩形标记" aria-pressed="false" title="将所划范围的内容发给模型">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><use href="#i-box-select"/></svg>
+                <span>矩形<span>标记</span></span>
+              </button>
+              <button id="freeMark" type="button" aria-label="任意标记" aria-pressed="false" title="将所划范围的内容发给模型">
+                <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 13C1 12 1 7 5 5c5-3 12-1 13 3s-5 7-10 6c-4-2-6 1-4 3 1 1 3 0 3-2 0-1-1-2-2-2M7 15q2 2 6 2"/></svg>
+                <span>任意<span>标记</span></span>
+              </button>
+            </div>
+            <div id="markHint" aria-live="polite">
+              <kbd id="markShortcut">Alt + 拖动</kbd>
+              <button type="button" id="cancelMarkButton" aria-label="取消标记" aria-keyshortcuts="Control+D" hidden>取消 <kbd>Ctrl+D</kbd></button>
+            </div>
           </div>
           <div class="insert-group">
-          <button id="textTool" aria-label="文本框" title="插入文本框">
+          <button id="textTool" aria-label="文本框" title="插入文本框、表格或公式" aria-haspopup="menu" popovertarget="textMenu">
             <svg
               viewBox="0 0 20 20"
               fill="none"
@@ -210,8 +208,9 @@
             ><span>文本框</span></button
           ><button
             id="shapeTool"
-            aria-label="插入"
-            title="插入常用形状、表格或公式"
+            aria-haspopup="menu" popovertarget="shapeMenu"
+            aria-label="形状"
+            title="插入常用形状、线条或箭头"
           >
             <svg
               viewBox="0 0 20 20"
@@ -223,7 +222,7 @@
               aria-hidden="true"
             >
               <path d="m10 2 8 8-8 8-8-8z" /></svg
-            ><span>插入</span></button
+            ><span>形状</span></button
           ><button
             id="mediaTool"
             aria-label="素材"
@@ -258,7 +257,20 @@
           </button>
         </div>
         <div id="designBody" role="group" aria-label="设计"></div>
+        <nav id="commandBar" aria-label="常用工具">
+          <button id="paintFormat" aria-label="格式刷" title="复制文本框格式，点击另一文本框套用（Ctrl+Shift+C / V）" aria-pressed="false" disabled>
+            <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h14v7H3z M17 6h4v7H11v3m-2 0h4v6H9z"/></svg><span>格式刷</span>
+          </button>
+          <button id="openReplace" aria-label="查找替换" title="查找替换（Ctrl+H）">
+            <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="9" r="6"/><path d="m14 14 6 6M3 19h9m-3-3 3 3-3 3"/></svg><span>查找替换</span>
+          </button>
+          <button id="focusEdit" type="button" aria-label="专注编辑" aria-controls="designRibbon" aria-expanded="true" aria-keyshortcuts="Control+F1" title="专注编辑，收起上方工具栏（Ctrl+F1）">
+            <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path class="fold-icon" d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5M8 9h8v6H8z"/><path class="expand-icon" d="M3 5h18M5 10l7 7 7-7"/></svg><span>专注编辑</span>
+          </button>
+        </nav>
       </div>
+      <div id="textMenu" class="insert-menu" popover="auto" role="menu" aria-label="插入文本、表格或公式"></div>
+      <div id="shapeMenu" class="insert-menu" popover="auto" role="menu" aria-label="插入形状"></div>
     </section>
     <section id="agentBar" aria-label="Agent 编辑任务" hidden>
       <svg class="agent-spark" viewBox="0 0 24 24" aria-hidden="true">
@@ -313,7 +325,7 @@
           </div>
           <div class="grow"></div>
           <button id="search" title="搜索幻灯片" aria-label="搜索幻灯片">⌕</button
-          ><button id="addpage" title="添加幻灯片" aria-label="添加幻灯片">
+          ><button id="addpage" title="添加幻灯片（Ctrl+M）" aria-label="添加幻灯片">
             ＋
           </button>
         </div>
@@ -321,6 +333,7 @@
         <div id="boardThumbs" aria-label="已保存的黑板" hidden></div>
         <div id="thumbMenu" popover="auto" role="menu" aria-label="幻灯片操作">
           <button type="button" role="menuitem" data-page-action="new"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18H3V4h18v7m-3 2v8m-4-4h8"/></svg>新建幻灯片</button>
+          <button type="button" role="menuitem" data-page-action="rename"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16-1 5 5-1L21 7l-4-4zM14 6l4 4M12 21h9"/></svg>重命名</button>
           <button type="button" role="menuitem" data-page-action="copy"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7V3h14v12h-3"/><rect x="3" y="8" width="14" height="12" rx="1.5"/></svg>复制幻灯片</button>
           <button type="button" role="menuitem" data-page-action="delete"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg>删除幻灯片</button>
         </div>
@@ -350,122 +363,19 @@
           <div class="canvas-label">
             <span id="pagepos"></span><span id="pagelabel"></span>
           </div>
-          <div id="holder"><div id="canvasSpace"><div id="canvas"></div></div></div>
+          <div id="holder" tabindex="-1" aria-label="幻灯片画布">
+            <div id="canvasSpace">
+              <div id="canvas"></div>
+              <button id="rotateHandle" type="button" aria-label="旋转选中对象"
+                title="拖动旋转，按住 Shift 每次旋转 15°，按 Esc 取消。也可用左右方向键微调。" hidden>
+                <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/>
+                </svg>
+              </button>
+              <output id="rotateAngle" hidden></output>
+            </div>
+          </div>
         </div>
-        <section id="dock" class="lower" aria-label="协作与备注">
-          <div
-            id="dockGrip"
-            tabindex="0"
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="调整下方面板高度"
-            aria-controls="dock"
-            title="拖动调整高度，双击恢复自动高度"
-          ></div>
-          <div class="dock-head">
-            <div class="tabs" aria-label="画布下方工具">
-              <button id="agentTab" aria-controls="conversation">
-                <svg class="ui-icon" aria-hidden="true">
-                  <use href="#i-chat"></use></svg
-                >协作对话 <span id="pending"></span>
-              </button>
-              <button id="notesTab" aria-controls="notesPane">
-                <svg class="ui-icon" aria-hidden="true">
-                  <use href="#i-notes"></use></svg
-                >演讲备注
-              </button>
-            </div>
-            <button type="button" id="chatDelivery" hidden aria-label="查看当前接收方式"><span></span></button>
-            <button id="queueButton" type="button" popovertarget="queueMenu" aria-label="查看排队消息" hidden>
-              <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h7M3 5h.4M3 10h.4M3 15h.4"/></svg>
-              <span>排队中</span><b id="queueCount"></b>
-            </button>
-            <button
-              id="dockToggle"
-              aria-label="收起下方面板"
-              title="收起下方面板"
-              aria-expanded="true"
-            >
-              <svg class="ui-icon" aria-hidden="true">
-                <use href="#i-down"></use>
-              </svg>
-            </button>
-          </div>
-          <div id="conversation">
-            <button id="connectAgent" class="connection" type="button" disabled>连接模型</button>
-            <div class="composer" hidden>
-              <div class="feedback-scope">
-                <div id="authoringScope" role="radiogroup" aria-label="修改范围">
-                  <label title="自适应 · 根据要求判断修改范围">
-                    <input type="radio" name="scope" value="auto" aria-label="自适应" checked />
-                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M10 3c.8 5.1 2.9 7.2 8 8-5.1.8-7.2 2.9-8 8-.8-5.1-2.9-7.2-8-8 5.1-.8 7.2-2.9 8-8ZM19 2v5m-2.5-2.5h5M19 16v6m-3-3h6"/>
-                    </svg>
-                    <span>自适应</span>
-                  </label>
-                  <label title="仅当前页 · 只允许修改当前幻灯片">
-                    <input type="radio" name="scope" value="page" aria-label="仅当前页" />
-                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
-                      <rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M6.5 9h11m-11 4h6"/>
-                    </svg>
-                    <span>仅当前页</span>
-                  </label>
-                  <label title="全部幻灯片 · 逐页检查整份文稿，按要求处理所有适用页面，不限当前选区">
-                    <input type="radio" name="scope" value="deck" aria-label="全部幻灯片" />
-                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
-                      <rect x="6" y="4" width="16" height="12" rx="2"/><path d="M2 8v10a2 2 0 0 0 2 2h14"/>
-                    </svg>
-                    <span>全部幻灯片</span>
-                  </label>
-                </div>
-                <span id="feedbackContext" class="minor"></span>
-                <div id="effortPicker" hidden>
-                  <span class="effort-heading">思考强度</span><select id="messageEffort" aria-label="思考强度"></select>
-                </div>
-              </div>
-              <div class="message-field">
-                <div id="apiFiles" role="list" aria-label="已添加的附件" hidden></div>
-                <textarea
-                  id="message"
-                  disabled
-                  rows="2"
-                  aria-label="反馈给 Agent"
-                  title="Enter 发送，Ctrl+Enter 换行"
-                  aria-keyshortcuts="Control+Enter"
-                  placeholder="输入修改要求，或将文件拖到这里"
-                ></textarea>
-              </div>
-              <div class="composer-actions">
-                <input id="feedbackFiles" type="file" multiple hidden />
-                <button id="addFeedbackFiles" type="button" title="添加文件路径" aria-label="添加文件路径">＋ 文件</button>
-                <button id="contextMeter" type="button" hidden aria-label="上下文窗口" aria-describedby="contextTip">
-                  <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-                    <circle cx="10" cy="10" r="8"></circle>
-                    <circle class="used" cx="10" cy="10" r="8" pathLength="100" transform="rotate(-90 10 10)"></circle>
-                  </svg>
-                </button>
-                <button id="interruptFeedback" type="button" hidden title="打断当前任务并优先发送这条消息，保留其他排队消息" aria-label="打断并发送">
-                  <svg class="ui-icon" viewBox="0 0 18 18" aria-hidden="true">
-                    <rect x="2" y="4" width="7" height="10" rx="1.8" fill="currentColor" stroke="none"/>
-                    <path d="m12 5 4 4-4 4"/>
-                  </svg><span>打断并发送</span>
-                </button>
-                <button
-                  id="sendFeedback"
-                  disabled
-                  class="primary"
-                  title="发送（Enter）"
-                  aria-keyshortcuts="Enter"
-                >
-                  <svg class="ui-icon" aria-hidden="true">
-                    <use href="#i-send"></use></svg
-                  ><span id="sendLabel">发送</span>
-                </button>
-              </div>
-            </div>
-          </div>
-          <div id="notesPane" hidden></div>
-        </section>
         <div class="status">
           <span id="dimensions"></span><span id="selectionStatus"></span
           >
@@ -501,16 +411,109 @@
               <use href="#i-motion"></use></svg
             >动画
           </button>
-          <button id="inspectorClose" aria-label="关闭编辑工具">×</button>
-        </div>
-        <section class="history" id="chatPane" aria-labelledby="chatTab">
-          <details id="nativePlan" hidden><summary></summary><ol></ol></details>
-          <div id="feedbackLog" role="log" aria-label="对话" aria-live="polite" tabindex="0"></div>
-          <form id="nativeQuestion" hidden aria-label="回答内置 Agent" autocomplete="off"></form>
-          <button id="latestReply" hidden aria-label="跳到最新消息" title="跳到最新消息">
-            <svg class="ui-icon" aria-hidden="true"><use href="#i-down"/></svg>
+          <button id="inspectorClose" type="button" aria-label="收起右侧工具栏" title="收起右侧工具栏" aria-controls="chatPane panelbody">
+            <svg class="ui-icon" aria-hidden="true"><use href="#i-collapse-right"></use></svg>
           </button>
-        </section>
+        </div>
+        <div id="chatPane" aria-labelledby="chatTab">
+          <section class="history" id="chatHistory" aria-label="消息记录">
+            <details id="nativePlan" hidden><summary></summary><ol></ol></details>
+            <div id="feedbackLog" role="log" aria-label="对话" aria-live="polite" tabindex="0"></div>
+            <form id="nativeQuestion" hidden aria-label="回答内置 Agent" autocomplete="off"></form>
+            <button id="latestReply" hidden aria-label="跳到最新消息" title="跳到最新消息">
+              <svg class="ui-icon" aria-hidden="true"><use href="#i-down"/></svg>
+            </button>
+          </section>
+          <section id="dock" aria-label="对话输入">
+            <div class="dock-head">
+              <span id="feedbackContext" class="minor"><span></span><span></span></span>
+              <span id="pending" aria-label="待处理留言"></span>
+              <button type="button" id="chatDelivery" hidden aria-label="查看当前接收方式"><span></span></button>
+              <button id="queueButton" type="button" popovertarget="queueMenu" aria-label="查看排队消息" hidden>
+                <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h7M3 5h.4M3 10h.4M3 15h.4"/></svg>
+                <span>排队中</span><b id="queueCount"></b>
+              </button>
+            </div>
+            <div id="conversation">
+              <button id="connectAgent" class="connection" type="button" disabled>连接模型</button>
+              <div class="composer" hidden>
+                <div class="message-field">
+                  <div id="apiFiles" role="list" aria-label="已添加的附件" hidden></div>
+                  <textarea
+                    id="message"
+                    disabled
+                    rows="2"
+                    aria-label="反馈给 Agent"
+                    title="Enter 发送，Ctrl+Enter 换行"
+                    aria-keyshortcuts="Control+Enter"
+                    placeholder="输入修改要求，或将文件拖到这里"
+                  ></textarea>
+                </div>
+                <div class="composer-model">
+                  <button id="contextMeter" type="button" hidden aria-label="上下文窗口" aria-describedby="contextTip">
+                    <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+                      <circle cx="10" cy="10" r="8"></circle>
+                      <circle class="used" cx="10" cy="10" r="8" pathLength="100" transform="rotate(-90 10 10)"></circle>
+                    </svg>
+                  </button>
+                  <div id="effortPicker" hidden>
+                    <span class="effort-heading">思考强度</span><select id="messageEffort" aria-label="思考强度"></select>
+                  </div>
+                </div>
+                <div class="composer-actions">
+                  <input id="feedbackFiles" type="file" multiple hidden />
+                  <button id="addFeedbackFiles" type="button" title="添加文件路径" aria-label="添加文件路径">
+                    <svg class="ui-icon" aria-hidden="true" viewBox="0 0 20 20"><path d="M3 10h14M10 3v14"/></svg>
+                  </button>
+                  <div class="feedback-scope">
+                    <div id="authoringScope" role="radiogroup" aria-label="修改范围">
+                      <label title="自适应 · 根据要求判断修改范围">
+                        <input type="radio" name="scope" value="auto" aria-label="自适应" checked />
+                        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M10 3c.8 5.1 2.9 7.2 8 8-5.1.8-7.2 2.9-8 8-.8-5.1-2.9-7.2-8-8 5.1-.8 7.2-2.9 8-8ZM19 2v5m-2.5-2.5h5M19 16v6m-3-3h6"/>
+                        </svg>
+                        <span>自适应</span>
+                      </label>
+                      <label title="仅当前页 · 只允许修改当前幻灯片">
+                        <input type="radio" name="scope" value="page" aria-label="仅当前页" />
+                        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                          <rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M6.5 9h11m-11 4h6"/>
+                        </svg>
+                        <span>仅当前页</span>
+                      </label>
+                      <label title="全部幻灯片 · 逐页检查整份文稿，按要求处理所有适用页面，不限当前选区">
+                        <input type="radio" name="scope" value="deck" aria-label="全部幻灯片" />
+                        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
+                          <rect x="6" y="4" width="16" height="12" rx="2"/><path d="M2 8v10a2 2 0 0 0 2 2h14"/>
+                        </svg>
+                        <span>全部幻灯片</span>
+                      </label>
+                    </div>
+                  </div>
+                  <button id="interruptFeedback" type="button" hidden title="打断当前任务并优先发送这条消息，保留其他排队消息" aria-label="打断并发送">
+                    <svg class="ui-icon" viewBox="0 0 18 18" aria-hidden="true">
+                      <rect x="2" y="4" width="7" height="10" rx="1.8" fill="currentColor" stroke="none"/>
+                      <path d="m12 5 4 4-4 4"/>
+                    </svg><span>打断并发送</span>
+                  </button>
+                  <button
+                    id="sendFeedback"
+                    disabled
+                    class="primary"
+                    title="发送（Enter）"
+                    aria-keyshortcuts="Enter"
+                  >
+                    <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true">
+                      <path class="send-arrow" d="M10 17V3m-6 6 6-6 6 6"/>
+                      <g class="send-queue"><circle cx="10" cy="10" r="7.5"/><path d="M10 5v5l3 2"/></g>
+                    </svg>
+                    <span id="sendLabel">发送</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
         <div id="panelbody" hidden></div>
       </aside>
     </div>
@@ -524,8 +527,8 @@
         </div>
         <p class="prefs-note" id="snapHint">拖动对象靠近页面或其他对象的边缘、中心时，显示参考线并自动对齐。关闭后可自由移动。</p>
         <h3>面板布局</h3>
-        <div class="prefs-card"><div class="prefs-row"><span>左右侧栏及底栏</span><button class="prefs-action" id="resetEditorLayout">恢复默认布局</button></div></div>
-        <p class="prefs-note">默认布局会恢复两侧宽度和底栏高度，并展开底栏。</p>
+        <div class="prefs-card"><div class="prefs-row"><span>左右侧栏</span><button class="prefs-action" id="resetEditorLayout">恢复默认布局</button></div></div>
+        <p class="prefs-note">恢复两侧栏的默认宽度，并显示对话。</p>
         <p id="canvasPrefStatus" role="status"></p>
       </section>
       <section data-page="animation" data-title="动画与放映" data-scope="所有幻灯片文件">
@@ -647,6 +650,8 @@
       <div class="context-ratio"></div>
       <div class="context-count"></div>
     </div>
+    <div id="objectMenu" popover="auto" role="menu" aria-label="对象操作"></div>
+    <script src="/editor-commands.js"></script>
     <script src="/editor.js"></script>
   </body>
 </html>

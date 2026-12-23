@@ -27,16 +27,19 @@ async function check(page) {
   await page.click("#newDeck");
   await page.fill("#newName", "回车保护验证");
   await page.click("#createForm [type=submit]");
+  await page.waitForFunction(()=>typeof S!=="undefined" && S && docId && SessionDock.ready);
+  if (!desktop) {
+    const {ensureConnected}=require("./editor-session-fixture.cjs");
+    const url=new URL(JSON.parse(fs.readFileSync(path.join(home,"session.json"))).url);
+    await ensureConnected(home,page,await page.evaluate(()=>docId),url);
+  }
   const msg = page.locator("#message");
-  const sent = () => page.evaluate(async () => {
-    const key = new URL(location.href).searchParams.get("deck");
-    return (await (await fetch("/api/state/" + key)).json()).feedback.map(item => item.message);
-  });
+  const sent = () => page.evaluate(() => SessionDock.history.map(item => item.message));
   const fill = async text => {
     await msg.fill(text);
     await page.waitForSelector("#sendFeedback:enabled");
   };
-  const delivered = () => page.waitForFunction(() => !document.querySelector("#message").value);
+  const delivered = () => page.waitForFunction(() => !feedbackSending && !document.querySelector("#message").value);
   const kb = page.keyboard;
   await fill("立即发送");
   await kb.down("Enter");

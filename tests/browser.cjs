@@ -100,6 +100,7 @@ async function until(fn) {
     done.push("human pointer drag");
     const beforeInsert = (await state(ids.demo)).deck.slides.p1.order.length;
     await p.locator("#textTool").click();
+    await p.locator("#textMenu:popover-open .insert-choice").filter({hasText:"文本框"}).click();
     await until(
       async () => (await state(ids.demo)).deck.slides.p1.order.length === beforeInsert + 1,
     );
@@ -175,7 +176,7 @@ async function until(fn) {
       exact: true,
     });
     await target.click();
-    await p.locator("#agentTab").click();
+    await p.locator("#chatTab").click();
     await p
       .locator("#message")
       .fill(

@@ -153,6 +153,7 @@ async function call(route, body) {
       Object.defineProperty(SessionDock, "canChat", { get: () => true });
       renderDock(true);
     });
+    await p.click("#chatTab");
     const message = p.locator("#message");
     await message.fill("保留本页草稿");
     await p.locator("[data-inspector=layers]").click();
@@ -171,9 +172,10 @@ async function call(route, body) {
     await p.getByText("已保存到幻灯片库", { exact: true }).waitFor();
     assert.equal((await call("/api/state/" + id)).deck.slides.p1.title, "课件库保存测试");
     const before = await p.locator("#holder").boundingBox();
-    await p.locator("#dockToggle").click();
-    assert.ok((await p.locator("#holder").boundingBox()).height > before.height);
-    await p.locator("#agentTab").click();
+    assert.equal(await p.locator("#dockGrip, #dockToggle").count(),0);
+    await p.locator("[data-inspector=layers]").click();
+    await p.locator("#chatTab").click();
+    assert.deepEqual(await p.locator("#holder").boundingBox(),before);
     assert.equal(await message.inputValue(), "保留本页草稿");
     await p.setViewportSize({ width: 412, height: 850 });
     await p.locator("#inspectorToggle").click();

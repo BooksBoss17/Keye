@@ -214,15 +214,15 @@ const StudioComponent = (() => {
       if(!e.relatedTarget){lastEnter=-Infinity;tell("leave",e);}
     },true);
     addEventListener("pointerdown",e=>{
-      area=e.altKey && !e.ctrlKey && !e.metaKey && (e.button===0 || e.button===2);
+      area=e.altKey && !e.ctrlKey && !e.metaKey && e.button===0;
       if(area){
         e.preventDefault();
         e.stopImmediatePropagation();
       }else if(e.button===0)tell("select",e);
-      if(area || e.button===2){
+      if(area){
         pointer=e.pointerId;
         document.documentElement.setPointerCapture(pointer);
-        tell(area ? (e.button===2 ? "area-right" : "area-left") : "start",e);
+        tell("area-left",e);
       }
     },true);
     addEventListener("pointermove",e=>{

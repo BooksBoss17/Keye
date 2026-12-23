@@ -10,7 +10,9 @@ const StudioRichText = (() => {
           ({id:"p"+(i+1),runs:[{id:"r"+(i+1),kind:"text",text}]}));
     return {version:1,paragraphs};
   }
+  const defaultFont = "Times New Roman, Microsoft YaHei";
   const family = (font) => {
+    if (font === defaultFont) return '"Times New Roman","Microsoft YaHei","微软雅黑","Noto Sans SC",sans-serif';
     if (!font || ["system-ui","serif","sans-serif","monospace"].includes(font)) return font || "system-ui";
     const name = JSON.stringify(font);
     if (/^(宋体|simsun)$/i.test(font)) return '"宋体","SimSun","Songti SC","Noto Serif SC",serif';
@@ -52,6 +54,15 @@ const StudioRichText = (() => {
         " "+shadow[3]+alpha;
     }
   }
+  // Use the selected text faces for glyphs but leave stretchy operators and
+  // fraction/radical layout to a font with an OpenType MATH table.
+  function styleFormula(math, font) {
+    if (!math) return;
+    if (font === defaultFont || /^(宋体|simsun|times new roman)$/i.test(font)) {
+      for (const node of math.querySelectorAll(font === defaultFont ? "mtext,mi,mn" : "mtext"))
+        node.style.fontFamily = family(font);
+    }
+  }
   function nodeFor(run,obj,edit) {
     const span=document.createElement(run.kind==="break"?"br":"span");
     span.dataset.run=run.id;
@@ -60,8 +71,7 @@ const StudioRichText = (() => {
     style(span,run,obj);
     if(run.kind==="math"){
       const formula=StudioComponent.officeFormula(run.omml);
-      if(formula && /^(宋体|simsun|times new roman)$/i.test(run.font||obj.font))
-        for(const t of formula.querySelectorAll("mtext"))t.style.fontFamily=family(run.font||obj.font);
+      styleFormula(formula, run.font || obj.font);
       span.contentEditable="false";
       span.setAttribute("role","math");
       if(edit)span.title="点击编辑公式";
@@ -509,5 +519,5 @@ const StudioRichText = (() => {
     }
     return result;
   }
-  return {ns,id,create,family,style,populate,mount,fit,splitForMotion};
+  return {ns,id,create,defaultFont,family,styleFormula,style,populate,mount,fit,splitForMotion};
 })();

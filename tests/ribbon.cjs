@@ -1,4 +1,5 @@
 // Disposable editor service only. No provider or desktop account required.
+const {ensureConnected,transport}=require("./editor-session-fixture.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const {chromium} = require(process.env.STUDIO_PLAYWRIGHT || "playwright-core");
@@ -73,7 +74,7 @@ function layout(){
   // Hover feedback must not change the grid tracks or move adjacent ribbon tools.
   const measureTools=()=>page.evaluate(()=>{
     const rects={};
-    for(const el of document.querySelectorAll(".selection-switch, #designRibbon .tools button, #designBody, #designBody input")){
+    for(const el of document.querySelectorAll(".mark-tools, #designRibbon .tools button, #designBody, #designBody input")){
       const {x,y,width,height}=el.getBoundingClientRect();
       if(width && height)rects[el.id || el.className+"-"+Object.keys(rects).length]=[x,y,width,height];
     }
@@ -82,7 +83,7 @@ function layout(){
   report.hover=[];
   for(const width of [1236,1281,1280,1151,1150,1024,820,451,450,360]){
     await resize(width,828);
-    for (const [active,other] of [["#selectTool","#regionTool"],["#regionTool","#selectTool"]]){
+    for (const [active,other] of [["#rectMark","#freeMark"],["#freeMark","#rectMark"]]){
       await click(active);
       assert.equal(await page.getAttribute(active,"aria-pressed"),"true");
       await page.mouse.move(1,1);
@@ -101,10 +102,10 @@ function layout(){
     assert.deepEqual(sample.hovered,sample.before,"hover moved the ribbon "+sample.width+" "+sample.active+" "+sample.target);
     assert.deepEqual(sample.after,sample.before);
   }
-  await click("#selectTool");
+  await key("Escape");
   await page.mouse.move(1,1);
   await resize(1236,828);
-  report.checks.push("stable left/right selection buttons on hover and leave");
+  report.checks.push("stable marking buttons on hover and leave");
   await matrix();
   await click(".transition-picker");await click('[data-effect="fade"]');
   await wait(()=>slide().transition==="fade");
@@ -119,8 +120,15 @@ function layout(){
   const text=page.locator("#objectText");
   await text.fill("海岸线计划");await text.press("Tab");
   await wait(()=>slide().elements.a.text==="海岸线计划");
-  await page.getByLabel("宽度",{exact:true}).fill("390");await key("Tab");
-  await wait(()=>obj("a").w===390);
+  assert.equal(await page.locator('#designBody').getByText("位置与大小",{exact:true}).count(),0);
+  assert.equal(await page.locator('#designBody :is([aria-label=X],[aria-label=Y],[aria-label=宽度],[aria-label=高度],[aria-label="旋转 °"])').count(),0);
+  const handle=await page.locator('#canvas .selected [data-edge="e"]').boundingBox();
+  const priorWidth=await page.evaluate(()=>obj("a").w);
+  const factor=await page.evaluate(()=>scale);
+  const mx=handle.x+handle.width/2,my=handle.y+handle.height/2;
+  await page.mouse.move(mx,my);await page.mouse.down();
+  await page.mouse.move(mx+(390-priorWidth)*factor,my,{steps:7});await page.mouse.up();
+  await wait(()=>Math.abs(obj("a").w-390)<=1/scale);
   assert(await page.locator('[data-inspector=layers].on').isVisible());
   await select("b").click({modifiers:["Shift"]});
   await wait(()=>selected.length===2);
@@ -154,16 +162,26 @@ function layout(){
   await page.locator(".rt-done button").first().click();await wait(()=>!StudioTextEditor.active);
   await key("Escape");await resize(1236,828);await blank();
   report.checks.push("compact nested design with live text edit");
+  await click("#chatTab");
+  const credential=await ensureConnected(home,page,id,session);
   await page.fill("#message","这页想突出目的地，标题怎么改？");
   await key("Enter");
-  await wait(()=>S.feedback.length===1&&!feedbackSending);
+  await wait(()=>SessionDock.history.length===1&&!feedbackSending);
   assert(await page.locator("#chatTab.on").isVisible());
-  const fid=(await state()).feedback[0].id;
-  await click("#notesTab");
-  await command({op:"reply",feedbackId:fid,reply:"可以用 **海岸线计划**。\n\n- 保留留白\n- 用蓝色标记起点"});
-  await page.locator("#chatPane .reader-preview strong").waitFor();
-  assert(await page.isVisible("#notesPane"));
-  await click("#dockToggle");
+  const agent=transport(home);
+  try{
+    await agent.call("initialize",{protocolVersion:"2024-11-05",capabilities:{},clientInfo:{name:"test",version:"1"}});
+    const item=await agent.tool("receive",{credential,timeout:3});
+    await agent.tool("ack",{credential,feedback_id:item.feedbackId});
+  await click("[data-inspector=layers]");
+  await agent.tool("reply",{credential,feedback_id:item.feedbackId,reply:"可以用 **海岸线计划**。\n\n- 保留留白\n- 用蓝色标记起点"});
+  }finally{await agent.close()}
+  await page.locator("#chatPane .reader-preview strong").waitFor({state:"attached"});
+  assert(!await page.isVisible("#chatPane"));
+  assert(await page.isVisible("#panelbody"));
+  await click("#chatTab");
+  assert(await page.isVisible("#chatPane #message"));
+  assert.equal(await page.locator("#dockToggle,#dockGrip").count(),0);
   const send=async (message,reply)=>{
     const {feedbackId}=await command({op:"comment",context:{slide:"p1",selection:[],region:null,step:0},message});
     await command({op:"reply",feedbackId,reply});
@@ -171,7 +189,7 @@ function layout(){
   await send("路线图放在哪里？","建议放在标题下方，按游览顺序标出三处停靠点。");
   await send("有适合投影的配色吗？","**海蓝色** 适合主标题，辅助标注用深灰色。\n\n正文背景保持白色。");
   await wait(()=>feedbackLog.querySelectorAll(".reader-preview").length===3);
-  await click("#agentTab");await page.waitForTimeout(300);await shot("chat");
+  assert(await page.isVisible("#message"));await page.waitForTimeout(300);await shot("chat");
   assert.deepEqual(await page.locator("#chatPane .reader-prompt").allInnerTexts(),["这页想突出目的地，标题怎么改？","路线图放在哪里？","有适合投影的配色吗？"]);
   assert(await page.locator(".reader-location").first().innerText().then(v=>v.includes("第 1 页")));
   for(let i=0;i<5;i++)await send("第 "+i+" 个细节","步骤 "+i);
@@ -184,10 +202,13 @@ function layout(){
   assert.equal(await page.evaluate(()=>feedbackLog.scrollTop),0);
   await click("#latestReply");
   await wait(()=>Math.abs(feedbackLog.scrollHeight-feedbackLog.clientHeight-feedbackLog.scrollTop)<2);
+  const card=await page.locator("#dock").boundingBox();
+  const log=await page.locator("#feedbackLog").boundingBox();
+  assert(log.y+log.height<=card.y+1,"the input covers the last reply");
   await page.locator(".read-reply").last().click();
   assert((await page.locator("#readerText").innerText()).includes("原文结束"));
   await key("Escape");
-  report.checks.push("conversation order, latest, notes, collapsed composer, full text, safe formatting");
+  report.checks.push("conversation order, latest, switching panels, floating composer, full text, safe formatting");
   assert.deepEqual(report.errors,[]);
   assert.deepEqual(report.layouts.filter(x=>x.failures.length).slice(0,4),[]);
   report.pass=true;

@@ -786,6 +786,7 @@ class Store:
                     total+=asset[1]
                 check(total<=32*1024*1024,"图片附件合计超过 32 MB")
                 page = self.version(db, key, base)["slides"].get(ctx["slide"])
+                ctx = session_link.marked_context(ctx, page)
                 check(
                     page
                     and isinstance(ctx["selection"], list)

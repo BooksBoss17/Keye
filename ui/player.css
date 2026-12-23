@@ -428,7 +428,7 @@ body {
 .show-page-menu button:is(:hover,:focus-visible):enabled { background: var(--keye-hover); }
 .show-page-menu button:disabled { opacity: .4; cursor: default; }
 .show-page-menu button[aria-current] { color: var(--keye-accent-ink); font-weight: bold; }
-.visual[data-geometry="rounded"], .insert-icon[data-geometry="rounded"] { border-radius: 14% / 24%; }
+.visual[data-geometry="rounded"] { border-radius: 14% / 24%; }
 [data-geometry="triangle"] { clip-path: polygon(50% 0,100% 100%,0 100%); }
 [data-geometry="diamond"] { clip-path: polygon(50% 0,100% 50%,50% 100%,0 50%); }
 [data-geometry="parallelogram"] { clip-path: polygon(18% 0,100% 0,82% 100%,0 100%); }

@@ -21,6 +21,7 @@ const AgentInbox = (() => {
     el("queueItems").replaceChildren();
     el("queueCurrent").textContent = "";
     text(label,"发送");
+    sendButton.dataset.mode = "send";
   }
 
   function position() {
@@ -32,6 +33,7 @@ const AgentInbox = (() => {
   }
   menu.addEventListener("beforetoggle", e => { if (e.newState==="open") position(); });
   addEventListener("resize",()=>{if(menu.matches(":popover-open"))position()});
+  new ResizeObserver(()=>{if(menu.matches(":popover-open"))position()}).observe(el("dock"));
 
   function paint() {
     const blocked = !!inbox?.stop?.blocked;
@@ -40,6 +42,7 @@ const AgentInbox = (() => {
     const copy=!busy && SessionDock.manualSend();
     const prompt = busy ? "排队" : copy ? "保存并复制" : "发送";
     text(label,prompt);
+    sendButton.dataset.mode = busy ? "queue" : copy ? "copy" : "send";
     const local = inbox?.channel === "feedback";
     sendButton.title = busy ? (local ? "排队加入本机待办，等待 Agent 领取（Enter）" :
       "排队发送，当前任务结束后依次处理（Enter）") : copy ?
@@ -109,7 +112,7 @@ const AgentInbox = (() => {
       if (changed) {
         S.feedback = items;
         el("pending").textContent = items.filter(f=>f.state==="pending").length || "";
-        renderDock(true);
+        renderDock();
       }
     }
     paint();

@@ -166,21 +166,11 @@ body:has(#presentation:not([hidden])) :is(#agentBar,#agentGlow,#agentFocus) { vi
 #queueItems button {font-size:12px; padding:5px 7px; color:#395776; flex:none;}
 #queueItems [data-action=promote] {border-color:#bad2f5;color:#175cb7;}
 #queueItems [data-action=remove]:hover {color:#ad3838;background:#fff2f2;}
-@container conversation (width < 610px) {
-  #interruptFeedback {padding:3px 5px; gap:3px;min-height:23px;}
-  #interruptFeedback .ui-icon {display:none}
-}
-@container conversation (width < 455px) {
-  #interruptFeedback {min-width:26px;padding-inline:3px;}
-  #interruptFeedback .ui-icon {display:inline-block;}
-  #interruptFeedback span { display:none; }
-  #sendFeedback {gap:3px;}
-}
-@container desk (width < 400px) {
+@container inspector (width < 400px) {
   #queueButton {gap:3px;margin-right:1px;padding-inline:4px;}
   #queueButton span {display:none}
 }
-@container desk (width < 310px) {
+@container inspector (width < 310px) {
   #queueButton .ui-icon { display:none }
   #queueButton { font-size:11px; height:20px }
   #queueButton::before {content:"队列"}

@@ -465,6 +465,7 @@ class HTTP(BaseHTTPRequestHandler):
             "/text-editor.css",
             "/editor-preview.js",
             "/editor-layout.js",
+            "/editor-commands.js",
             "/settings-screen.js",
             "/resource-gallery.js",
             "/model-profiles.js",

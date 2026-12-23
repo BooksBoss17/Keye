@@ -78,22 +78,18 @@
 .reader-fonts {display:flex;align-items:center;border-radius:8px;border:1px solid #d4e0f2;overflow:hidden;}
 .reader-fonts output {font-size:14px;min-width:27px;text-align:center;font-variant-numeric:tabular-nums;}
 #replyReader button:focus-visible {outline:2px solid #2763ca;outline-offset:-2px;}
-@container desk (width < 565px) {
+@container inspector (width < 275px) {
   #chatDelivery {margin:0 3px 0 auto;padding:0 5px;gap:3px;font-size:11px;}
   #chatDelivery::before {display:none;}
   #chatDelivery span {display:none;}
   #chatDelivery::after {content:attr(data-short);white-space:nowrap;}
 }
-@container desk (width < 370px) {
-  .dock-head:has(#chatDelivery:not([hidden])) .tabs button {font-size:12px;padding-inline:3px;}
-  .dock-head:has(#chatDelivery:not([hidden])) .tabs svg {display:none;}
+@container inspector (width < 370px) {
   #chatDelivery {flex:none;height:22px;padding:0 4px;}
   .history .reader-preview {font-size:12px;}
   .history .read-reply,.history .copy-claim {padding-inline:0;font-size:11px;}
 }
-@container desk (width < 282px) {
-  .dock-head:has(#chatDelivery:not([hidden])) #notesTab {font-size:0;}
-  .dock-head:has(#chatDelivery:not([hidden])) #notesTab svg {display:block;}
+@container inspector (width < 282px) {
   #chatDelivery {min-width:23px;flex:0 1 auto;}
   #chatDelivery::after {overflow:hidden;text-overflow:ellipsis;}
 }

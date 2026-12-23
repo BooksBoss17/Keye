@@ -270,6 +270,75 @@ def message_context(db, context):
     return context
 
 
+def _intersects_mark(obj, outline, bounds):
+    """Test a closed, even-odd polygon against the object's rotated frame."""
+    x, y, w, h = (obj[k] for k in ("x", "y", "w", "h"))
+    cx, cy = x+w/2, y+h/2
+    angle = math.radians(obj.get("rotation", 0))
+    c, s = math.cos(angle), math.sin(angle)
+    rx, ry = (abs(c*w)+abs(s*h))/2, (abs(s*w)+abs(c*h))/2
+    left, top, width, height = bounds
+    if cx+rx <= left or cx-rx >= left+width or cy+ry <= top or cy-ry >= top+height:
+        return False
+    if not outline and not angle:
+        return True
+    points = outline or [(left,top), (left+width,top), (left+width,top+height), (left,top+height)]
+
+    def local(pt):
+        dx, dy = pt[0]-cx, pt[1]-cy
+        return dx*c + dy*s, dy*c - dx*s
+
+    # A segment entering the box counts, even when both endpoints lie outside.
+    # If no edge enters, the entire box is either inside or outside the lasso.
+    a, b = local(points[-1])
+    inside = False
+    for point in points:
+        u, v = local(point)
+        if (b > 0) != (v > 0) and a-b*(u-a)/(v-b) > 0:
+            inside = not inside
+        lo, hi = 0., 1.
+        for start, delta, half in ((a,u-a,w/2),(b,v-b,h/2)):
+            if abs(delta) < 1e-10:
+                if abs(start) >= half:
+                    break
+            else:
+                t0,t1 = (-half-start)/delta,(half-start)/delta
+                lo, hi = max(lo,min(t0,t1)), min(hi,max(t0,t1))
+                if lo >= hi:
+                    break
+        else:
+            return True
+        a, b = u, v
+    return inside
+
+
+def marked_context(context, page):
+    """Resolve the explicit one-message mark at enqueue time, before edits can move objects."""
+    if "mark" not in context:
+        return context
+    mark, bounds = context["mark"], context.get("region")
+    check(page and scope_of(context) in ("page","scene") and not context.get("adaptive") and not context.get("selection"),
+          "标记仅适用于当前页面，请重新标记")
+    check(isinstance(mark,dict) and mark.get("type") in ("rect","freehand"), "无效的标记方式")
+    def valid(n):
+        return type(n) in (int,float) and 0 <= n <= 10000000
+    check(isinstance(bounds,list) and len(bounds)==4 and all(valid(n) for n in bounds)
+          and min(bounds[2:])>0, "无效的标记范围")
+    points = None
+    if mark["type"]=="freehand":
+        points = mark.get("points")
+        check(isinstance(points,list) and 3<=len(points)<=256 and all(
+            isinstance(p,list) and len(p)==2 and all(valid(n) for n in p) for p in points), "无效的标记轮廓")
+        xs, ys = zip(*points)
+        check(bounds==[min(xs),min(ys),max(xs)-min(xs),max(ys)-min(ys)], "标记范围与轮廓不符")
+        x0,y0 = points[0]
+        x1,y1 = next((p for p in points if p!=points[0]),points[0])
+        check(any((x1-x0)*(y-y0)!=(y1-y0)*(x-x0) for x,y in points), "请圈出一个区域")
+    selected = [k for k in page["order"] if _intersects_mark(page["elements"][k],points,bounds)]
+    shape = {"type":"freehand","points":points} if points else {"type":"rect"}
+    return {**context, "mark":shape, "selection":selected}
+
+
 def send(store, deck, room, link, request, message, base, context):
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -308,6 +377,7 @@ def send_locked(db, store, deck, room, link, request, message, base, context, *,
     slide_id = context.get("slide")
     check(isinstance(slide_id,str), "无效的页面标识")
     page = doc["slides"].get(slide_id)
+    context = marked_context(context, page)
     selected = context.get("selection")
     step = context.get("step",0)
     region = context.get("region")
@@ -317,6 +387,8 @@ def send_locked(db, store, deck, room, link, request, message, base, context, *,
     check(type(step) is int and step >= 0, "无效的播放步")
     check(region is None or (isinstance(region,list) and len(region)==4 and all(type(n) in (int,float) and math.isfinite(n) for n in region) and min(region[2:])>=0), "无效的框选坐标")
     ctx = {"slide":slide_id,"selection":selected,"step":step,"region":region,"pageNumber":doc["order"].index(slide_id)+1}
+    if "mark" in context:
+        ctx["mark"] = context["mark"]
     scope = scope_of(context)
     if scope != "page":
         ctx["scope"] = scope
@@ -492,6 +564,9 @@ def _receive(store,credential,timeout,stop,wait):
                     local = {}  # Read-only clients can still submit inline edits.
                 target = delivery_scope(doc, ctx)
                 range_note = ""
+                if ctx.get("mark"):
+                    range_note = ("本条仅针对用户标记的区域。region 是外接框，任意标记以 mark.points 的闭合轮廓为准。"
+                                  "selection 是相交对象，不能把空标记扩大为整页。")
                 if target["mode"] == "deck":
                     range_note = (f"用户选择了全部幻灯片（共 {target['count']} 页）。先检查 scopeInfo.pages，"
                                   "用 studio_inspect 传入 id 和 slide 读取相关页。context.slide 和 objects 仅指示发起页，"

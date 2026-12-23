@@ -30,7 +30,7 @@ const SessionDock = (() => {
       if(firstReceive!==pending)return;
       firstReceive=null;
       if(link?.id!==pending.id || deck!==docId)return;
-      renderDock(true);
+      renderDock();
       AgentActivity.deliveryChanged();
       if(dialogDeck===deck && $("dialog").open && $("sessionSheet"))paintDialog();
     },45000);
@@ -59,7 +59,7 @@ const SessionDock = (() => {
     ready = true;
     if (value.messages) history = value.messages;
     if (changed && S && docId===deck) {
-      renderDock(true);
+      renderDock();
       AgentActivity.deliveryChanged();
       if (dialogDeck===deck && $("dialog").open && $("sessionSheet")) paintDialog();
     }
@@ -199,15 +199,15 @@ const SessionDock = (() => {
     return link?.host==="DSH" ? "DeepSeek Harness" : link?.host || agentHosts[software].name;
   }
   function emptyChatHint() {
-    if(workerDeck===deck && workerModel)return "在画布下方发送消息，答复会显示在这里。";
+    if(workerDeck===deck && workerModel)return "在下方输入修改要求，答复会显示在这里。";
     if(!ready)return "正在检查连接…";
     if(expired)return "提示词已失效。点击「连接模型」重新复制，草稿会保留。";
     if(link?.state==="pairing")return "等待 "+clientName()+" 确认。点击「连接模型」查看进度，草稿会保留。";
-    if(!link)return "点击画布下方的「连接模型」，选择 Agent 软件或 API 后即可对话。";
+    if(!link)return "点击下方「连接模型」，选择 Agent 软件或 API 即可对话。";
     if(link.private && !link.online)return "专用会话已离线。点「连接模型」重新连接。";
     const where=link.private ? "仅在可页内对话。" : clientName()+" · "+chatTitle()+"。";
     return where+(needsPrompt(link.id) && !(link.host==="WorkBuddy" && link.wakeEnabled) ? "写好留言后点「保存并复制」，再把提示发到原聊天。" :
-      "在画布下方发送消息，答复会显示在这里。");
+      "在下方输入修改要求，答复会显示在这里。");
   }
   function paintStatus(activeModel) {
     const pending=link?.state==="pairing";
@@ -722,7 +722,7 @@ const SessionDock = (() => {
     if(link?.state==="bound") {
       if(link.private) {
         body.append(nodes("h3", link.host+" · 仅在可页内对话"),
-          nodes("p",link.online ? "没有绑定客户端中的聊天。请在画布下方发送消息，在右侧「对话」看回复。关闭可页后需重新连接。" :
+          nodes("p",link.online ? "没有绑定客户端中的聊天。请在右侧「对话」中发送消息和查看回复。关闭可页后需重新连接。" :
           "专用会话已中断。请检查本机客户端登录状态，重新连接后确认是否需要重发。","minor"));
         const card=nodes("div","","receipt-card");
         const last=history.find(m=>m.link===link.id);
@@ -737,7 +737,7 @@ const SessionDock = (() => {
       if(workerModel && workerDeck===deck){
         body.append(nodes("p","当前留言由 API 模型 "+workerModel+" 处理。","minor"),
           action("改由此会话处理",async()=>{
-            await api("/api/agent",{enabled:false});workerModel="";workerDeck="";renderDock(true);paintDialog();
+            await api("/api/agent",{enabled:false});workerModel="";workerDeck="";renderDock();paintDialog();
           }));
       }
       if(link.private) {
@@ -804,7 +804,7 @@ const SessionDock = (() => {
         body.append(action(pendingNotice?"返回对话":"去写留言",()=>{
           $("dialog").close();
           selectInspector("chat");
-          showDock("chat",true);
+          showComposer(true);
         },pendingNotice?"outline":"primary"));
       }
       body.append(action(link.private?"结束专用会话":"断开绑定",async()=>{
