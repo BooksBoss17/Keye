@@ -142,11 +142,13 @@ async function first(){
   await p.emulateMedia({reducedMotion:"no-preference"});
   record("蓝色呼吸光、仅有对象高亮框、鼠标事件穿透、5 组尺寸与缩放、减少动态效果");
   for(const format of ["htmlppt","html"]){
-    const clean=await p.evaluate(async ([id,format])=>{
-      const resp=await fetch("/api/export/"+id+"?format="+format),html=await resp.text();
-      return resp.ok && html.length>2000 && !/agentGlow|agentFocus|agent-activity|agentBar|agentStop/.test(html);
-    },[id,format]);
-    assert.ok(clean);
+    const resp=await p.context().request.get(new URL("/api/export/"+id+"?format="+format,p.url()).href);
+    assert.ok(resp.ok());
+    const bytes=await resp.body();
+    const doc=require("./read-export.cjs")(bytes,format==="htmlppt");
+    assert.ok(doc.deck.order.length);
+    const content=format==="html" ? bytes.toString("utf8") : JSON.stringify(doc);
+    assert.doesNotMatch(content,/agentGlow|agentFocus|agent-activity|agentBar|agentStop/);
   }
   if(!native){
     await click("#present");await p.locator("#presentation").waitFor();

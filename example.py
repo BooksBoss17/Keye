@@ -15,6 +15,10 @@ def guide_package():
     raw = GUIDE.read_bytes()
     if hashlib.sha256(raw).hexdigest() != GUIDE_SHA256:
         raise ValueError("可页上手指南校验失败")
+    from htmlppt import MAGIC, read_htmlppt
+    if raw.startswith(MAGIC):
+        from io import BytesIO
+        return read_htmlppt(BytesIO(raw))
     reader = PackageReader()
     reader.feed(raw.decode("utf-8-sig"))
     reader.close()

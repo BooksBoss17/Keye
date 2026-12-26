@@ -368,11 +368,11 @@ class Store:
                         )""", (key,))
                 db.execute("INSERT INTO guide_deliveries VALUES (?,?,?)", (guide_digest, key, int(existing)))
 
-    def create(self, deck, fingerprint=None, *, actor="导入"):
+    def create(self, deck, fingerprint=None, *, actor="导入", connection=None):
         if deck.get("format") == "classpage/1":
             libraries.bind(deck, "classpage/1")
         validate(deck)
-        with self.db() as db:
+        with (self.db() if connection is None else nullcontext(connection)) as db:
             if fingerprint:
                 if not db.in_transaction:
                     db.execute("BEGIN IMMEDIATE")

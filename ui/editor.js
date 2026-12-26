@@ -679,15 +679,7 @@ $("oldfolder").onchange = async (e) => {
       /\/images\/\d+\.png$/i.test(f.webkitRelativePath),
     ))
       images[f.name] = await b64(f);
-    await openDeck(
-      (
-        await api("/api/import-html", {
-          name: html[0].name,
-          html: await html[0].text(),
-          images,
-        }, {headers: {"X-Studio-Open": "1"}})
-      ).id,
-    );
+    await openDeck((await importSlideFile(html[0], {"X-Studio-Open":"1"}, images)).id);
   } catch (err) {
     toast(err.message);
   } finally {
@@ -3531,13 +3523,13 @@ async function saveCurrent() {
       const current = await browserCopy.handle.getFile();
       if (current.lastModified !== browserCopy.modified || current.size !== browserCopy.size)
         throw Error("副本文件已在外部修改，请另存为新文件");
-      const {html} = await api("/api/browser-copy",{id:key,revision,working:true});
-      await writeBrowserCopy(browserCopy.handle,html);
+      const content = await browserCopyContent(current.name, {id:key, revision, working:true});
+      await writeBrowserCopy(browserCopy.handle, content);
       const saved = await browserCopy.handle.getFile();
       browserCopy.modified = saved.lastModified;
       browserCopy.size = saved.size;
       await browserCopyBinding(key,browserCopy);
-      const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(html)));
+      const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", await saved.arrayBuffer()));
       const digest = [...bytes].map(n=>n.toString(16).padStart(2,"0")).join("");
       await api("/api/browser-saved",{id:key,revision,name:saved.name,digest});
       file = saved.name;
@@ -3839,6 +3831,11 @@ async function browserCopyBinding(key, value) {
   } catch { return browserCopies.get(key); }
   finally { db?.close(); }
 }
+async function browserCopyContent(name, args) {
+  if (/\.htmlppt$/i.test(name))
+    return api("/api/browser-copy", {...args, format:"htmlppt"}, {binaryResponse:true});
+  return (await api("/api/browser-copy", {...args, format:"html"})).html;
+}
 async function writeBrowserCopy(handle,blob) {
   const writer = await handle.createWritable();
   try { await writer.write(blob); await writer.close(); }
@@ -3875,14 +3872,16 @@ $("saveAs").onclick = async () => {
       if (!window.showSaveFilePicker) throw Error("请使用可页桌面版或支持文件选择器的浏览器另存为");
       const stem = S.deck.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").slice(0,100);
       const handle = await window.showSaveFilePicker({suggestedName:stem+" - 副本.htmlppt",
-        types:[{description:"可页幻灯片",accept:{"text/html":[".htmlppt",".html"]}}]});
+        types:[{description:"可页幻灯片",accept:{"application/octet-stream":[".htmlppt"]}},
+               {description:"离线 HTML",accept:{"text/html":[".html"]}}]});
       if (!/\.(htmlppt|html)$/i.test(handle.name)) throw Error("请选择 HTMLPPT 或 HTML 文件");
       const original = await browserCopyBinding(source);
       if (original && await original.handle.isSameEntry(handle)) throw Error("请选择其他文件名或位置");
-      const {html} = await api("/api/browser-copy",{id:source,revision:S.revision,title:handle.name.replace(/\.[^.]+$/,"")});
-      await writeBrowserCopy(handle,html);
+      const content = await browserCopyContent(handle.name,
+        {id:source, revision:S.revision, title:handle.name.replace(/\.[^.]+$/,"")});
+      await writeBrowserCopy(handle, content);
       const file = await handle.getFile();
-      const {id} = await api("/api/import-html",{name:handle.name,html},{headers:{"X-Studio-Open":"1"}});
+      const {id} = await importSlideFile(file);
       await browserCopyBinding(id,{handle,modified:file.lastModified,size:file.size});
       await editSavedCopy(source,id,slideId);
     }

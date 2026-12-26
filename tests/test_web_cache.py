@@ -32,7 +32,10 @@ class WebPageCache(unittest.TestCase):
         self.assertEqual(initial,offline(self.store,self.key))
         file=self.directory/"another.htmlppt"
         copy=save_working_file(self.store,self.key,0,file)
-        self.assertNotIn("cached-value-only",file.read_text("utf8"))
+        from zipfile import ZipFile
+        with ZipFile(file) as archive:
+            for name in archive.namelist():
+                self.assertNotIn(b"cached-value-only", archive.read(name))
         self.assertEqual(web_cache.open_page(self.store,"test",copy["id"],"p1",self.asset)["items"],{})
         self.store.delete(self.key,0)
         with self.store.db() as db:

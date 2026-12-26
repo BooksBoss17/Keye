@@ -1,6 +1,5 @@
 """PPT working copies, folder settings and protection for existing user files."""
 import hashlib
-import json
 import subprocess
 import tempfile
 import unittest
@@ -13,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import portable
 from deck import blank, uid, Conflict
 from document_history import action
-from portable import import_ppt, PackageReader, source_fingerprint, _run_wps
+from htmlppt import read_htmlppt
+from portable import import_ppt, source_fingerprint, _run_wps
 from save_as import (configure_conversion_folder, conversion_folder, conversion_settings,
                      save_ppt_conversion, save_working_file)
 from store import Store
@@ -53,10 +53,8 @@ class ConversionFolderTests(unittest.TestCase):
             edits=[dict(path=["slides","p1","notes"], value=text)]))["revision"]
 
     def parse(self, path):
-        reader = PackageReader()
-        reader.feed(path.read_text("utf8"))
-        reader.close()
-        return json.loads("".join(reader.text))["deck"]
+        with path.open("rb") as f:
+            return read_htmlppt(f)["deck"]
 
     def test_drag_save_reopen_either_file_reuses_edited_deck(self):
         key = self.open()

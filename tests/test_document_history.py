@@ -208,8 +208,7 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(history,action(self.store,self.key,"timeline"))
 
     def test_file_restored_and_saved_once(self):
-        from portable import PackageReader
-        import json
+        from htmlppt import read_htmlppt
         path=self.store.path.parent/"历史.htmlppt"
         self.key=save_working_file(self.store,self.key,0,path)["id"]
         self.store.state(self.key,opened=True)
@@ -222,7 +221,6 @@ class HistoryTest(unittest.TestCase):
             self.assertEqual(result["revision"],base+1)
             with self.assertRaises(Conflict):
                 action(self.store,self.key,"commit",base=base,savedRevision=base,target=target)
-            parser=PackageReader()
-            parser.feed(path.read_text(encoding="utf8"))
-            self.assertEqual(json.loads("".join(parser.text))["deck"]["slides"]["p1"]["notes"],expected)
+            with path.open("rb") as f:
+                self.assertEqual(read_htmlppt(f)["deck"]["slides"]["p1"]["notes"], expected)
             self.assertFalse(self.store.state(self.key)["unsaved"])

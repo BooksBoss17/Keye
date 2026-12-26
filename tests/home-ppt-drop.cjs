@@ -10,7 +10,7 @@ const sample=name=>path.join(samples,name);
 const report={pass:false,steps:[],messages:[],errors:[],downloads:[],progress:[],requests:[]};
 const ok=msg=>{report.steps.push(msg);console.log("PASS",msg)};
 const delay=t=>new Promise(r=>setTimeout(r,t));
-const pack=file=>JSON.parse(fs.readFileSync(file,"utf8").split("id='classpage-data'>")[1].split("</script>")[0]);
+const pack=file=>require("./read-export.cjs")(file,true);
 const output=d=>fs.existsSync(d)?fs.readdirSync(d).filter(s=>s.toLowerCase().endsWith(".htmlppt")).sort():[];
 const write=()=>fs.writeFileSync(path.join(dir,"result.json"),JSON.stringify(report,null,2));
 let b,p,dev;

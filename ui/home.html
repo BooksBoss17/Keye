@@ -395,7 +395,7 @@
         <p>框架已随可页安装。你可以在「协作与模型」中选择支持识图和工具调用的模型。</p>
       </section>
       <section class="statement" data-page="format" data-title="HTMLPPT 格式声明" data-nav-label="HTMLPPT">
-        <p>HTMLPPT 是可页发起的开放幻灯片格式。它基于 Web 技术，把可编辑的页面、素材、动画、交互程序和播放器保存在一个 <code>.htmlppt</code> 文件中。</p>
+        <p>HTMLPPT 是可页发起的开放幻灯片格式。它把可编辑的页面、素材、动画和交互程序保存在一个 <code>.htmlppt</code> 文件中，由可页提供播放器和内置字体。</p>
         <div class="prefs-card compatibility">
           <section>
             <h3><span aria-hidden="true">↑</span>向上兼容 HTML</h3>
@@ -407,10 +407,10 @@
           </section>
         </div>
         <h3>放映与分享</h3>
-        <p>播放器能直接运行动画和交互组件，黑板与批注可随文稿保存。可页导出的 <code>.htmlppt</code> 和 <code>.html</code> 结构相同，前者方便继续编辑，后者方便用浏览器离线放映。</p>
+        <p>播放器能直接运行动画和交互组件，黑板与批注可随文稿保存。选择 <code>.htmlppt</code> 可在新版可页中继续编辑。分享给浏览器或旧版可页用户时，请导出自带播放器的 <code>.html</code>。修改后缀无法转换格式。</p>
         <details class="format-details">
           <summary>文件结构与开发规范</summary>
-          <p>HTMLPPT 采用 UTF-8 编码的单文件 HTML 结构，用 JSON 记录页序、对象和动画。开发者可以参照可页源码仓库中的 <code>FORMAT.md</code>，为其他软件开发读写和播放 HTMLPPT 的工具。</p>
+          <p>新版 HTMLPPT 采用 ZIP 封装，用 UTF-8 JSON 记录页序、对象和动画，媒体按原始字节保存。旧版单文件 HTML 结构仍可打开。开发者可以参照可页源码仓库中的 <code>FORMAT.md</code>，为其他软件开发读写和播放 HTMLPPT 的工具。</p>
         </details>
       </section>
     </dialog>
