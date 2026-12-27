@@ -81,6 +81,98 @@ internal class UpdateChecks {
             }catch(OperationCanceledException){Assert(calls.SequenceEqual(new[]{site}),"pause stops fallback");}
         }
     }
+    static void CleanupChecks(string work,byte[] valid,UpdateProtocol.Release release,string pkg){
+        string app=Path.Combine(work,"installed"),folder=Path.Combine(work,"updates");
+        Fixture(app,"old");
+        string run=Path.Combine(folder,"run-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(run);
+        var receipt=Path.Combine(run,"update.json");
+        File.WriteAllBytes(receipt,valid);
+        var backup=Path.Combine(run,"previous");
+        var index=Path.Combine(backup,"files.sha256");
+        var log=Path.Combine(run,"install.log");
+        var user=Path.Combine(app,"saved.htmlppt");
+        File.WriteAllText(log,"log");File.WriteAllText(user,"user");
+        var package=UpdateDownload.PackagePath(folder,release);
+        File.Copy(pkg,package);
+        bool ok=UpdateRunner.Apply(app,backup,release.version,delegate{
+            Fixture(app,"updated");return 0;
+        },dir=>release.version);
+        Assert(ok && File.Exists(index),"retain recovery until first working launch");
+        File.WriteAllText(log,"Keye upgrade begin result=22\nKeye guard detail switch-refused-replace Keye.exe IOException 80070499\n");
+        Assert(UpdateRunner.InstallHint(run).Contains("1177"),"exact Windows replacement error");
+        File.AppendAllText(log,"Keye upgrade undo result=25\n");
+        Assert(UpdateRunner.InstallHint(run).Contains("保留"),"incomplete recovery takes priority");
+        File.WriteAllText(log,"Keye upgrade check result=23\n");
+        Assert(UpdateRunner.InstallHint(run).Contains("校验"),"check phase diagnostic");
+        var orphan=Path.Combine(folder,"run-manual","previous");
+        Directory.CreateDirectory(orphan);
+        File.Copy(index,Path.Combine(orphan,"files.sha256"));
+        var path=Path.Combine(app,"Keye.exe");
+        var expectedEntry=UpdateProtocol.HashFile(path);
+        Assert(UpdateRunner.CheckEntry(app,expectedEntry)==path,"confirmed launch path");
+        File.WriteAllText(path,"broken");
+        Reject(()=>UpdateRunner.CheckEntry(app,expectedEntry),"replaced after recovery cannot launch");
+        Reject(()=>UpdateRunner.Finish(app,folder,release.version),"incomplete install retains backup");
+        Assert(File.Exists(index)&&File.Exists(package),"nothing retired after a bad check");
+        Fixture(app,"updated");
+        var pending=Path.Combine(app,@".keye-upgrade\pending.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(pending));File.WriteAllText(pending,"pending");
+        Reject(()=>UpdateRunner.CheckEntry(app,expectedEntry),"pending journal cannot launch");
+        UpdateRunner.Finish(app,folder,release.version);
+        Assert(File.Exists(index),"unfinished guard transaction retains backup");
+        File.Delete(pending);
+        using(UpdateProtocol.Lock(folder)){
+            bool busy=false;
+            try{UpdateRunner.Finish(app,folder,release.version);}catch(IOException){busy=true;}
+            Assert(busy && File.Exists(index),"active updater owns all its files");
+        }
+        File.WriteAllBytes(receipt,new byte[12]);
+        UpdateRunner.Finish(app,folder,release.version);
+        Assert(File.Exists(index),"unsigned run preserved");
+        File.WriteAllBytes(receipt,valid);
+        UpdateRunner.Finish(app,folder,"1.23.8");
+        Assert(File.Exists(index),"unverified recovery of older version preserved");
+        var lines=File.ReadAllLines(index);
+        var sentinel=Path.Combine(folder,"sentinel.txt");
+        File.WriteAllText(sentinel,"sentinel");
+        File.AppendAllText(index,@"..\..\sentinel.txt"+"\n");
+        UpdateRunner.Finish(app,folder,release.version);
+        Assert(File.Exists(index)&&File.Exists(sentinel),"invalid backup path rejected");
+        File.WriteAllLines(index,lines);
+        string blob=Path.Combine(backup,lines[0].Substring(0,64));
+        string oldData=File.ReadAllText(blob);
+        File.WriteAllText(blob,"changed");
+        UpdateRunner.Finish(app,folder,release.version);
+        Assert(File.Exists(index)&&File.Exists(package)&&File.ReadAllText(blob)=="changed","foreign content preserved");
+        File.WriteAllText(blob,oldData);
+        using(var blocked=File.Open(blob,FileMode.Open,FileAccess.Read,FileShare.None)){
+            UpdateRunner.Finish(app,folder,release.version);
+            Assert(File.Exists(index)&&File.Exists(blob),"busy backup retried on later launch");
+        }
+        UpdateRunner.Finish(app,folder,release.version);
+        Assert(!Directory.Exists(backup)&&!File.Exists(package),"successful upgrade frees snapshot and installer");
+        Assert(File.ReadAllText(Path.Combine(run,"update-result.log")).Contains("desktop-ready backup-retired"),
+               "completion recorded independently of installer log");
+        Assert(File.Exists(log)&&File.Exists(receipt)&&File.Exists(sentinel)&&File.Exists(user)&&
+               File.Exists(Path.Combine(orphan,"files.sha256")),"logs documents and other folders preserved");
+        File.Copy(pkg,package);
+        ok=UpdateRunner.Apply(app,backup,release.version,delegate{
+            Fixture(app,"partial");return 1;
+        },dir=>release.version);
+        Assert(!ok&&File.Exists(index),"backup retained through failed update");
+        UpdateRunner.Finish(app,folder,"1.23.8");
+        Assert(!Directory.Exists(backup)&&File.Exists(package),"restored copy verified, newer download retained");
+        UpdateRunner.Apply(app,backup,release.version,delegate{return 1;},dir=>release.version);
+        File.Delete(Path.Combine(backup,File.ReadAllLines(index)[0].Substring(0,64)));
+        var foreign=Path.Combine(backup,"保留.htmlppt");
+        File.WriteAllText(foreign,"user");
+        UpdateRunner.Finish(app,folder,"1.23.11");
+        Assert(!File.Exists(index)&&File.ReadAllText(foreign)=="user" && !File.Exists(package),
+            "later manual install finishes interrupted cleanup without removing unrelated files");
+        UpdateRunner.Finish(app,folder,"1.23.11");
+        Assert(File.Exists(foreign)&&File.Exists(user),"repeat completion harmless");
+    }
     public static int Main(string[] args){
         var root=Path.GetFullPath(args[0]);
         var pkg=Path.Combine(root,"example.bin");File.WriteAllBytes(pkg,new byte[1048576]);
@@ -92,6 +184,7 @@ internal class UpdateChecks {
             // Only a temporary copy compiled by test_updates.py has a mutable key.
             UpdateProtocol.Modulus=Convert.ToBase64String(rsa.ExportParameters(false).Modulus);
             Assert(UpdateProtocol.Verify(valid).notes==r.notes,"known signature");
+            CleanupChecks(Path.Combine(root,"completed"),valid,r,pkg);
             Routes(root,rsa,r,valid);
             valid[35]=valid[35]==65?(byte)66:(byte)65;
             Reject(()=>UpdateProtocol.Verify(valid),"changed payload");

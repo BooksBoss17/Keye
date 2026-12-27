@@ -264,9 +264,17 @@ internal sealed class UpgradeGuard {
                 Require(dest,item.Before);
             }catch(Exception e){Trace("restore-failed",e);ok=false;}
         }
+        // The entry point is the first item restored. Check it again after
+        // the rest of the journal, before removing the only recovery record.
         if(ok) {
+            foreach(var item in j.Items) {
+                if(!Names.Equals(item.Name,"Keye.exe") || item.Before==null)continue;
+                current=item.Name;
+                try { Require(Safe(root,current),item.Before); }
+                catch(Exception e){Trace("restore-entry-failed",e);return false;}
+            }
             File.Delete(pending);
-            Trace("restored",null);
+            current="";Trace("restored",null);
             Cleanup(j);
         }
         return ok;
@@ -337,6 +345,8 @@ internal sealed class UpgradeGuard {
     int Commit() {
         try {
             ValidateNew();
+            current="Keye.exe";
+            Require(Safe(root,current),target[current]);
             if(File.Exists(pending)) {
                 var j=Load();
                 File.Delete(pending);

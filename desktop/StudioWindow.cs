@@ -299,6 +299,8 @@ internal sealed class StudioWindow : Form
             }
             loaded = true;
             if (!player) {
+                if (e.NavigationId == openingNavigation && Allowed(core.Source, false))
+                    application.DesktopReady();
                 bool editing = Regex.IsMatch(new Uri(core.Source).Query, @"[?&]deck=[^&]+");
                 core.Settings.IsZoomControlEnabled = !editing;
                 core.Settings.IsPinchZoomEnabled = !editing;

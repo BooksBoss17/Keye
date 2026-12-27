@@ -9,6 +9,7 @@ using System.Threading;
 internal static class UpgradeGuardChecks {
     static string app,source,inventory,proof;
     static int count;
+    static bool failEntrySwitch;
     static readonly string[] names={"Keye.exe",@"setup\KeyeUpdate.exe",@"app\ui\index.html","NOTICE","README.md"};
     static string FileAt(string folder,string file){return Path.Combine(folder,file);}
     static void Put(string folder,string file,string text){
@@ -39,6 +40,10 @@ internal static class UpgradeGuardChecks {
     // error classification, recovery, and verification use the production code.
     internal static void Replace(string next,string dest,string backup){
         count++;
+        if(failEntrySwitch && Path.GetFileName(dest)=="Keye.exe"){
+            File.Move(dest,backup);
+            throw new IOException("synthetic Win32 1177",unchecked((int)0x80070499));
+        }
         if(count==2){
             File.Delete(dest);
             throw new UnauthorizedAccessException("synthetic rename refusal");
@@ -57,6 +62,11 @@ internal static class UpgradeGuardChecks {
         count=0;
         Check(guard.Run("begin",0)==22&&count==2&&Data(app)==original,"code 5 after one switch and loss of second name restores entire old tree");
         count=100;
+        failEntrySwitch=true;
+        Check(guard.Run("begin",0)==22 && Data(app)==original && !File.Exists(pending) &&
+              File.ReadAllText(proof).Contains("switch-refused-replace Keye.exe IOException 80070499"),
+              "1177 after the old name moved restores and verifies the entry");
+        failEntrySwitch=false;
         using(var hold=File.Open(FileAt(app,"Keye.exe"),FileMode.Open,FileAccess.Read,FileShare.Read))
             Check(guard.Run("begin",0)==21&&Data(app)==original,"locked before first write");
         using(var scan=File.Open(FileAt(source,"Keye.exe"),FileMode.Open,FileAccess.Read,FileShare.None)){

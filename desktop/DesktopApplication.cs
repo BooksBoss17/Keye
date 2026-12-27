@@ -91,6 +91,13 @@ internal sealed class DesktopApplication : ApplicationContext
         foreach (var w in windows.ToArray()) w.SendHomePreference(closeMode);
     }
 
+    internal void DesktopReady()
+    {
+#if !KEYE_PREVIEW
+        if (!stopping && !closing) updates.DesktopReady();
+#endif
+    }
+
     internal void OnHomeCommand(StudioWindow from, string command)
     {
         if (stopping || !windows.Contains(from)) return;

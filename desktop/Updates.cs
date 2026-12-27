@@ -149,6 +149,11 @@ internal sealed class Updates : IDisposable {
         var previous=stage;
         bool autoStart=false;
         try{
+            if(finishing!=null && !finishing.IsCompleted){
+                State("checking","正在完成上次更新…",manual);
+                await finishing;
+                if(disposed)return;
+            }
             using(UpdateProtocol.Lock(folder)){
                 options=Read();
                 State("checking","正在检查更新…",manual);
@@ -199,7 +204,7 @@ internal sealed class Updates : IDisposable {
             }
         }catch(InvalidDataException){CheckFailed(previous,"无法验证更新信息，已停止。");}
         catch(Exception){CheckFailed(previous,"暂时无法检查更新，请稍后再试。");}
-        finally{busy=false;manual=false;}
+        finally{busy=false;manual=false;FinishIfIdle();}
         // Permit one verified release change per check. Never loop on a moving feed.
         if(autoStart && !disposed && !Installing)Download(true,replacement==null);
     }
@@ -217,6 +222,8 @@ internal sealed class Updates : IDisposable {
         byte[] refresh=null;
         try{
             var token=download.Token;
+            if(finishing!=null && !finishing.IsCompleted)await finishing;
+            token.ThrowIfCancellationRequested();
             using(UpdateProtocol.Lock(folder)){
                 options=Read();
                 if(!Newer(current,options.highest,release.version))throw new InvalidDataException();
@@ -255,13 +262,13 @@ internal sealed class Updates : IDisposable {
                 }
             }else State("failed","下载未完成，请检查网络和磁盘空间后重试。");
         }
-        finally{busy=false;download.Dispose();download=null;}
+        finally{busy=false;download.Dispose();download=null;FinishIfIdle();}
         // A second rotation advances the signed high-water mark but does not
         // immediately start yet another download.
         if(refresh!=null && !disposed){manual=!automatic;RunCheck(refresh,allowRefresh);}
     }
 
-    internal void Handle(string action){
+    internal async void Handle(string action){
         if(disposed || Installing || confirming)return;
         try{
             if(action=="ready"){if(Installed())Publish();return;}
@@ -271,6 +278,10 @@ internal sealed class Updates : IDisposable {
             }
             if(action=="cancel"){if(download!=null)download.Cancel();return;}
             if(busy){Publish();return;}
+            if(finishing!=null && !finishing.IsCompleted){
+                await finishing;
+                if(disposed || Installing || confirming || busy){Publish();return;}
+            }
             int minutes=0;
             bool interval=action.StartsWith("interval:",StringComparison.Ordinal)
                 && int.TryParse(action.Substring(9),out minutes) && Options.ValidInterval(minutes);
@@ -339,6 +350,45 @@ internal sealed class Updates : IDisposable {
             }
             return true;
         }catch(Exception){Deferred();return false;}
+    }
+    // Update checks and the finalizer share update.lock. Whichever owns it
+    // first completes before the other starts; never wait on the UI thread.
+    bool desktopReady;
+    Task finishing;
+    internal void DesktopReady(){
+        desktopReady=true;
+        FinishIfIdle();
+    }
+    void FinishIfIdle(){
+        if(!desktopReady || finishing!=null || busy || disposed || Installing)return;
+        finishing=Task.Run(delegate {
+            try{
+                if(!Installed() || !Directory.Exists(folder) ||
+                   (File.GetAttributes(folder)&FileAttributes.ReparsePoint)!=0)return;
+                foreach(string run in Directory.EnumerateDirectories(folder,"run-*")){
+                    if((File.GetAttributes(run)&FileAttributes.ReparsePoint)!=0)continue;
+                    string previous=Path.Combine(run,"previous");
+                    if(!Directory.Exists(previous) || (File.GetAttributes(previous)&FileAttributes.ReparsePoint)!=0 ||
+                       !File.Exists(Path.Combine(previous,"files.sha256")))continue;
+                    string exe=Path.Combine(root,"setup","KeyeUpdate.exe");
+                    if((File.GetAttributes(exe)&FileAttributes.ReparsePoint)!=0 ||
+                       (File.GetAttributes(Path.GetDirectoryName(exe))&FileAttributes.ReparsePoint)!=0)return;
+                    string updaterHash=UpdateProtocol.HashFile(exe);
+                    bool valid=false;
+                    foreach(var line in File.ReadLines(Path.Combine(root,"setup","installed.sha256"))){
+                        if(String.Equals(line,updaterHash+@"  setup\KeyeUpdate.exe",StringComparison.OrdinalIgnoreCase)){
+                            valid=true;break;
+                        }
+                    }
+                    if(!valid)return;
+                    using(var child=Process.Start(new ProcessStartInfo(exe,"--finish"){
+                        WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true})){
+                        if(child!=null)child.WaitForExit();
+                    }
+                    break;
+                }
+            }catch(Exception){ /* Best effort. A later launch retries unfinished cleanup. */ }
+        });
     }
     public void Dispose(){
         if(disposed)return;
