@@ -35,6 +35,14 @@ for name in ("GUIDE.md", "README.md", "THIRD_PARTY_NOTICES.md", "FORMAT.md"):
         target = (root / link.split("#")[0]).resolve()
         assert target.is_relative_to(root) and target.exists(), (name, link)
 assert (root/"app/ui/vendor/mtx-decompressor/LICENSE").is_file()
+assert (root/"app/htmlppt.py").is_file()
+font_dir=root/"app/ui/fonts"
+assert len(list(font_dir.glob("*.ttf")))==13
+assert len(list(font_dir.glob("*-OFL.txt")))==7
+assert (font_dir/"HarfBuzz-LICENSE.txt").is_file()
+assert (font_dir/"open-fonts.json").is_file()
+assert (root/"app/uharfbuzz-0.57.0.dist-info/licenses/LICENSE").is_file()
+
 for name in ("native/node.exe", "native/THIRD_PARTY.txt", "native/NODE-LICENSE",
              "native/node_modules/@deepseek-ai/dsh/lib/bin.js","app/native_agent.py","app/reasoning.py"):
     assert (root/name).is_file(), name
@@ -102,7 +110,7 @@ with tempfile.TemporaryDirectory(prefix="studio-installed-smoke-") as folder:
     for relative in ("app/richtext.py", "app/ppt_richtext.py", "app/ui/rich-text.js",
                      "app/ui/text-editor.js", "app/ui/text-editor.css", "app/ui/equation-editor.js"):
         assert (root/relative).is_file(),relative
-    assert replies[1]["serverInfo"]["version"]=="1.26.35"
+    assert replies[1]["serverInfo"]["version"]=="1.26.36"
     assert not replies[4].get("isError")
     catalog=json.loads(replies[4]["content"][0]["text"])
     assert {r["id"].split("@")[0] for r in catalog}=={"three","orbit-controls","gltf-loader","echarts","matter-js","d3"}

@@ -1,4 +1,3 @@
-import json
 import sys
 import tempfile
 import unittest
@@ -7,7 +6,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str((Path(__file__).resolve().parents[1])))
 from deck import blank, Conflict
-from portable import PackageReader
+from htmlppt import read_htmlppt
 from save_as import save_working_file
 from store import Store
 from studio import import_path
@@ -28,9 +27,8 @@ class SaveAsTests(unittest.TestCase):
             save_working_file(store,copy,1)
             self.assertEqual(import_path(store,path,reopen=True),copy)
             self.assertEqual(store.state(source)["deck"]["slides"]["p1"]["notes"],"")
-            parser=PackageReader()
-            parser.feed(path.read_text(encoding="utf8"))
-            self.assertEqual(json.loads("".join(parser.text))["deck"],store.state(copy)["deck"])
+            with path.open("rb") as f:
+                self.assertEqual(read_htmlppt(f)["deck"], store.state(copy)["deck"])
             with self.assertRaises(ValueError): save_working_file(store,copy,1,path)
             path.write_text("外部修改",encoding="utf8")
             with self.assertRaises(Conflict): save_working_file(store,copy,1)

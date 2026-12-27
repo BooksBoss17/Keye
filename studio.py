@@ -28,8 +28,9 @@ import webbrowser
 from deck import Conflict, apply_edits, blank, check, uid
 from authoring import animation_review, brief, canvas
 from example import GUIDE_SHA256, guide_package
+from htmlppt import MAGIC, MAX_TOTAL, read_document, stream_htmlppt
 from portable import ROOT, export_suffix, filename, import_ppt, offline, read_html
-from ppt_fonts import FONTS, font_css
+from ppt_fonts import FONT_FILES, font_css
 from store import Store, dump
 from import_queue import ImportJob, ImportQueue, ImportStore, PRESENTATIONS
 import session_link
@@ -72,10 +73,10 @@ def convert_presentation(source, dest, *, progress=None, ppt_mode="serial", ppt_
                                      ppt_engine=ppt_engine, local_video=local_video)
                     if progress:
                         progress(99, "正在生成 HTMLPPT 文件")
-                    payload = offline(library, key).encode("utf8")
-                    digest = hashlib.sha256(payload).hexdigest()
-                    output.write(payload)
-                    report = library.state(key)["deck"].get("importReport", [])
+                    deck = library.state(key)["deck"]
+                    with library.db() as db:
+                        digest = stream_htmlppt(output, db, deck, poll=getattr(progress, "check", None))
+                    report = deck.get("importReport", [])
         with ConversionOutput() as pending, (output_store.db() if output_store else nullcontext()) as db:
             if db is not None:
                 if isinstance(progress, ImportJob):
@@ -134,8 +135,6 @@ def save_presentation_ink(server, key, args):
     state = store.state(key)
     check(command["base"] == state["revision"], "放映版本已变化，请重新打开")
     deck = apply_edits(state["deck"], state["deck"], command["edits"])
-    content = offline(store, key, deck=deck).encode("utf8")
-    digest = hashlib.sha256(content).digest()
     lock = source.with_name("." + source.name + ".classpage-lock")
     try:
         handle = lock.open("xb")
@@ -146,7 +145,13 @@ def save_presentation_ink(server, key, args):
         handle.close()
         with tempfile.NamedTemporaryFile(dir=source.parent, delete=False) as out:
             temporary = Path(out.name)
-            out.write(content)
+            if source.suffix.lower() == ".htmlppt":
+                with store.db() as db:
+                    digest = bytes.fromhex(stream_htmlppt(out, db, deck))
+            else:
+                content = offline(store, key, deck=deck).encode("utf8")
+                digest = hashlib.sha256(content).digest()
+                out.write(content)
             out.flush()
             os.fsync(out.fileno())
         with source.open("rb") as current:
@@ -197,24 +202,19 @@ def _read_path(store, path, *, reopen, progress=None, save_converted=False):
         return import_ppt(store, path, reopen=reopen, progress=progress, save_converted=save_converted)
     check(path.suffix.lower() in {".html", ".htmlppt"}, "支持 PPT、PPTX、可页 HTMLPPT 或 HTML")
     images = path.parent / "images"
-    raw = path.read_bytes()
-    working_file = None
-    if reopen:
-        working_file = (path,hashlib.sha256(raw).hexdigest())
-        with store.db() as db:
-            known = db.execute("""SELECT w.deck FROM working_files w JOIN working_file_sync s ON s.deck=w.deck
-                                  WHERE w.path=? COLLATE NOCASE AND w.digest=?""",
-                               (str(path),working_file[1])).fetchone()
-        if known:
-            return known[0]
-    return read_html(
-        store,
-        raw.decode("utf-8-sig").replace("\r\n","\n").replace("\r","\n"),
-        path.name,
-        images if images.is_dir() else None,
-        reopen=reopen,
-        working_file=working_file,
-    )
+    with path.open("rb") as source:
+        working_file = None
+        if reopen:
+            working_file = (path, hashlib.file_digest(source, "sha256").hexdigest())
+            source.seek(0)
+            with store.db() as db:
+                known = db.execute("""SELECT w.deck FROM working_files w JOIN working_file_sync s ON s.deck=w.deck
+                                      WHERE w.path=? COLLATE NOCASE AND w.digest=?""",
+                                   (str(path), working_file[1])).fetchone()
+            if known:
+                return known[0]
+        return read_document(store, source, path.name, images if images.is_dir() else None,
+                             reopen=reopen, working_file=working_file, poll=getattr(progress, "check", None))
 
 
 def record_open_source(store, key, name, header):
@@ -280,10 +280,13 @@ def agent_call(store, name, args):
         return {"file": str(dest)}
     if name == "export":
         suffix = export_suffix(args)
+        state = store.state(key)
+        dest = Path(args["directory"]).resolve(strict=True) / filename(state["deck"]["title"], suffix)
+        if suffix == ".htmlppt":
+            from save_as import export_htmlppt
+            export_htmlppt(store, key, state, dest)
+            return {"file": str(dest)}
         html = offline(store, key)
-        dest = Path(args["directory"]).resolve(strict=True) / filename(
-            store.state(key)["deck"]["title"], suffix
-        )
         if dest.exists():
             check(
                 dest.read_text("utf8") == html, "导出目标已存在且内容不同，请选择新目录"
@@ -423,7 +426,8 @@ class WorkspaceHTTPServer(ThreadingHTTPServer):
                                  local_video=False)
             else:
                 # A browser upload is a temporary copy, never a writable source.
-                key = read_html(store, source.read_text("utf-8-sig"), source.name, reopen=True)
+                with source.open("rb") as stream:
+                    key = read_document(store, stream, source.name, reopen=True, poll=job.check)
             row = db.execute("SELECT path FROM working_files WHERE deck=?", (key,)).fetchone()
             report = db.execute("""SELECT json_extract(v.body,'$.importReport') FROM decks d
                 JOIN versions v ON d.id=v.deck AND d.revision=v.revision WHERE d.id=?
@@ -484,6 +488,38 @@ class HTTP(BaseHTTPRequestHandler):
         self.wfile.write((dump(record)+"\n").encode("utf8"))
         self.wfile.flush()
 
+    def send_download(self, stream, name):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(stream.seek(0, 2)))
+        self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(name))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        stream.seek(0)
+        shutil.copyfileobj(stream, self.wfile)
+
+    def send_htmlppt(self, key, *, copy=None):
+        from save_as import current_deck, named_copy
+        store = self.server.store
+        with tempfile.SpooledTemporaryFile(max_size=8 * 1024**2) as output:
+            with store.db() as db:
+                db.execute("BEGIN")
+                ident = None
+                if copy is not None:
+                    deck = current_deck(store, db, key, copy["revision"])
+                    ident = key
+                    if not copy.get("working"):
+                        deck = named_copy(deck, copy["title"])
+                        ident = uid()
+                else:
+                    row = db.execute("SELECT revision FROM decks WHERE id=?", (key,)).fetchone()
+                    check(row, "幻灯片不存在")
+                    deck = store.version(db, key, row[0])
+                stream_htmlppt(output, db, deck, ident)
+            # Finish validation and release the read transaction before serving a slow client.
+            self.send_download(output, filename(deck["title"], ".htmlppt"))
+
     def send(self, code, body, mime="application/json; charset=utf-8", headers=None):
         if getattr(self,"streaming_ppt",False):
             self.send_progress_record(body)
@@ -509,7 +545,7 @@ class HTTP(BaseHTTPRequestHandler):
         addr = f"127.0.0.1:{self.server.server_port}"
         check(self.headers.get("Host") == addr, "无效服务地址")
         path = urlsplit(self.path).path
-        if not write and path in {f"/fonts/{name}.ttf" for name in FONTS.values()}:
+        if not write and path in {f"/fonts/{file}" for file in FONT_FILES}:
             self.send(200,(ROOT/"ui"/path[1:]).read_bytes(),"font/ttf")
             return
         if not write and path in {
@@ -646,6 +682,24 @@ class HTTP(BaseHTTPRequestHandler):
                 name = unquote(self.headers.get("X-Filename", ""))
                 result = save_feedback_file(store.path.parent, name, self.rfile, size)
                 self.send(201, {"path": result})
+                return
+            if path == "/api/import-html" and self.headers.get_content_type() == "application/octet-stream":
+                name = unquote(self.headers.get("X-Filename", ""))
+                check(name and name == Path(name).name and Path(name).suffix.lower() == ".htmlppt"
+                      and not self.headers.get("X-Keye-Open"), "请选择 HTMLPPT 文件")
+                check(0 < size <= MAX_TOTAL, "HTMLPPT 文件大小无效")
+                with tempfile.SpooledTemporaryFile(max_size=8 * 1024**2) as stream:
+                    while size:
+                        part = self.rfile.read(min(size, 512 * 1024))
+                        check(part, "文件传输中断")
+                        if not stream.tell() and size > 512 * 1024**2:
+                            check(part.startswith(MAGIC), "旧版 HTMLPPT 上传文件过大")
+                        stream.write(part)
+                        size -= len(part)
+                    stream.seek(0)
+                    key = read_document(store, stream, name, reopen=self.headers.get("X-Studio-Open") == "1")
+                record_open_source(store, key, name, self.headers.get("X-Studio-Source"))
+                self.send(201, {"id": key})
                 return
             check(0 <= size <= 512 * 1024**2, "文件过大")
             data = self.rfile.read(size)
@@ -792,6 +846,9 @@ class HTTP(BaseHTTPRequestHandler):
                 self.send(200,result)
                 return
             if path == "/api/browser-copy":
+                if export_suffix(args) == ".htmlppt":
+                    self.send_htmlppt(args["id"], copy=args)
+                    return
                 from save_as import current_deck, named_copy
                 from portable import offline_pack
                 with store.db() as db:
@@ -810,9 +867,14 @@ class HTTP(BaseHTTPRequestHandler):
                     db.execute("BEGIN IMMEDIATE")
                     key = args["id"]
                     deck = store.version(db,key,args["revision"])
-                    saved = offline_pack(store.pack_deck(db,deck),key).encode("utf8")
-                    check(hmac.compare_digest(hashlib.sha256(saved).hexdigest(),args["digest"]), "文件内容与保存版本不符")
-                    check(Path(args["name"]).suffix.lower() in {".htmlppt",".html"}, "无效的幻灯片文件名")
+                    suffix = Path(args["name"]).suffix.lower()
+                    check(suffix in {".htmlppt", ".html"}, "无效的幻灯片文件名")
+                    if suffix == ".htmlppt":
+                        expected = stream_htmlppt(None, db, deck, key)
+                    else:
+                        saved = offline_pack(store.pack_deck(db, deck), key).encode("utf8")
+                        expected = hashlib.sha256(saved).hexdigest()
+                    check(hmac.compare_digest(expected, args["digest"]), "文件内容与保存版本不符")
                     check(not db.execute("SELECT 1 FROM opened_sources WHERE fingerprint=? AND deck!=?",(fingerprint,key)).fetchone(),
                           "文件已关联其他幻灯片")
                     db.execute("INSERT OR IGNORE INTO opened_sources VALUES(?,?)",(fingerprint,key))
@@ -1185,13 +1247,7 @@ class HTTP(BaseHTTPRequestHandler):
                 name=filename(query.get("title",["幻灯片"])[0],".htmlppt")
                 check(file.is_file(),"转换文件已取走或已过期，请重新转换")
                 with file.open("rb") as stream:
-                    self.send_response(200)
-                    self.send_header("Content-Type","application/octet-stream")
-                    self.send_header("Content-Length",str(os.fstat(stream.fileno()).st_size))
-                    self.send_header("Content-Disposition","attachment; filename*=UTF-8''"+quote(name))
-                    self.send_header("Cache-Control","no-store")
-                    self.end_headers()
-                    shutil.copyfileobj(stream,self.wfile)
+                    self.send_download(stream, name)
                 # Downloads from the import list remain available until cleared.
                 with self.server.imports.lock:
                     if ticket not in self.server.imports.jobs:
@@ -1200,7 +1256,10 @@ class HTTP(BaseHTTPRequestHandler):
             key = path.split("/")[-1]
             export_format = parse_qs(urlsplit(self.path).query).get("format", ["html"])
             check(export_format in (["html"], ["htmlppt"]), "未知的幻灯片导出格式")
-            name = filename(store.state(key)["deck"]["title"], "." + export_format[0])
+            if export_format == ["htmlppt"]:
+                self.send_htmlppt(key)
+                return
+            name = filename(store.state(key)["deck"]["title"], ".html")
             self.send(
                 200,
                 offline(store, key).encode(),

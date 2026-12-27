@@ -71,7 +71,7 @@ const waitHome = () => p.waitForFunction(()=>!!document.querySelector("#convertP
       const [file]=await Promise.all([p.waitForEvent("download"),link.click()]);
       const target=path.join(work,file.suggestedFilename());
       await file.saveAs(target);
-      assert(fs.readFileSync(target,"utf8").includes("id='classpage-data'"));
+      assert(require("./read-export.cjs")(target,true).deck.order.length);
       downloads.push(file.suggestedFilename());
     }
     assert.deepEqual(downloads.sort(),["图形 演示.htmlppt","逐字播放.htmlppt"].sort());

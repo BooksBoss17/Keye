@@ -35,7 +35,7 @@ window.addEventListener("keydown", e => {
 },true);
 
 async function api(url, body, extra = {}) {
-  const opt = { ...extra };
+  const { binaryResponse, ...opt } = extra;
   if (body !== undefined) {
     opt.method = "POST";
     opt.body =
@@ -48,6 +48,11 @@ async function api(url, body, extra = {}) {
     };
   }
   const res = await fetch(url, opt);
+  if (res.ok && binaryResponse) {
+    if (res.headers.get("Content-Type") !== "application/octet-stream")
+      throw Error("当前服务不支持新版 HTMLPPT，请更新可页后重试");
+    return res.blob();
+  }
   const data = await res.json();
   if (!res.ok) {
     const err = Error(data.error || res.statusText);
@@ -131,13 +136,21 @@ async function openHtmlFile(file) {
     if (result?.paths?.[0]) headers["X-Studio-Source"] = encodeURIComponent(result.paths[0]);
     if (result?.grant) headers["X-Keye-Open"] = result.grant;
   }
-  if (/\.(html|htmlppt)$/i.test(file.name))
-    return api(
-      "/api/import-html",
-      { name: file.name, html: await file.text() },
-      { headers },
-    );
+  if (/\.(html|htmlppt)$/i.test(file.name)) {
+    if (headers["X-Keye-Open"]) return api("/api/import-html", {name:file.name}, {headers});
+    return importSlideFile(file, headers);
+  }
   throw Error("请选择 HTML 或 HTMLPPT 文件。");
+}
+
+async function importSlideFile(file, headers = {"X-Studio-Open":"1"}, images) {
+  // Never decode ZIP bytes with File.text(). Legacy HTMLPPT remains readable.
+  if (/\.htmlppt$/i.test(file.name) && (!images || await file.slice(0, 4).text() === "PK\x03\x04")) {
+    return api("/api/import-html", file, {headers: {
+      ...headers, "Content-Type":"application/octet-stream", "X-Filename":encodeURIComponent(file.name),
+    }});
+  }
+  return api("/api/import-html", {name:file.name, html:await file.text(), images}, {headers});
 }
 
 // Only the trusted desktop bridge may update a local Agent profile.

@@ -23,7 +23,7 @@ async function scene(page,selector='#canvas iframe.component-frame'){
  assert(read.ready&&!read.fallback);
  return read;
 }
-function pack(){return JSON.parse(fs.readFileSync(doc,'utf8').split("id='classpage-data'>")[1].split("</script>")[0])}
+function pack(){return require("./read-export.cjs")(doc)}
 async function gallery(home=false){
  const id=home?"#librarySettings":"#editorSettings",label=home?"home":"editor";
  const calls=[];

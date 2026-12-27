@@ -1,6 +1,5 @@
 """Synthetic font-container tests. Never put a font from a personal document in a fixture."""
 from pathlib import Path
-from types import SimpleNamespace
 import sys
 import json
 import struct
@@ -8,7 +7,8 @@ import hashlib
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from deck import asset_ids,blank,element,validate
-from ppt_native_fonts import embedding,font_usage,retain
+from ppt_native_fonts import embedding,font_usage
+from ppt_fonts import apply_import_fonts
 from ppt_native_ooxml import read_xml
 from ppt_native_draw import shape_text_insets
 from ppt_native_text import text_body
@@ -50,21 +50,12 @@ class FontHandling(unittest.TestCase):
         self.assertNotIn('mtx-decompressor',player_script(deck))
         data=fake()
         key=hashlib.sha256(data).hexdigest()
-        xml=read_xml(b"""<presentation xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-          <embeddedFontLst><embeddedFont><font typeface="Example"/>
-            <regular r:id="f1"/><bold r:id="f2"/></embeddedFont>
-          <embeddedFont><font typeface="Other"/><regular r:id="f3"/></embeddedFont>
-          </embeddedFontLst></presentation>""")
-        requested=[]
-        def lookup(path,size):
-            requested.append(path)
-            return data
-        reader=SimpleNamespace(root=xml,main='ppt/presentation.xml',messages=set(),
-                path=lambda p,k:k+'.fntdata',data=lookup,
-                archive=SimpleNamespace(getinfo=lambda p:SimpleNamespace(file_size=len(data))),
-                assets=SimpleNamespace(put=lambda m,d:hashlib.sha256(d).hexdigest()))
-        retain(reader,deck)
-        self.assertEqual(requested,["f1.fntdata"])
+        apply_import_fonts(deck)
+        self.assertNotIn("pptFonts",deck)
+        self.assertFalse(asset_ids(deck))
+        self.assertEqual(label["richText"]["paragraphs"][0]["runs"][0]["latin"],"Noto Sans SC")
+        # Legacy documents must continue to resolve their existing asset references.
+        deck["pptFonts"]=[dict(family="Example",bold=False,italic=False,asset=key)]
         self.assertEqual(asset_ids(deck),{key})
         validate(deck)
         runtime=player_script(deck)

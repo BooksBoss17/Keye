@@ -28,6 +28,8 @@ def prepare(target, cache, abi, manifest='math_packages.json'):
                 if member.is_dir():
                     continue
                 filename=member.filename
+                if name.startswith("uharfbuzz-") and filename.endswith("_harfbuzz_test.pyd"):
+                    continue
                 if name.startswith("pypdfium2-") and filename.startswith("pypdfium2_cli/"):
                     continue
                 if name=="mathtypejx.zip":
@@ -49,4 +51,5 @@ def prepare(target, cache, abi, manifest='math_packages.json'):
 if __name__=="__main__":
     prepare(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3])
     prepare(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3],"attachment_packages.json")
+    prepare(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3],"font_packages.json")
 

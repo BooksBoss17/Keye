@@ -246,14 +246,18 @@ class NativeBatch(unittest.TestCase):
         reader.assert_not_called()
         self.assertFalse(self.db.library())
 
-    def test_parallel_save_output_matches_the_normal_offline_writer(self):
+    def test_parallel_save_output_matches_the_normal_native_writer(self):
         self.db.home_preferences({"pptMode": "parallel"})
         job = self.job("mixed.pptx")
         self.convert([job])
         target = Path(job.result["file"])
         key = job.result["deck"]
-        expected = portable.offline_pack(self.db.portable(key), key).encode("utf8")
-        self.assertEqual(target.read_bytes(), expected)
+        from htmlppt import read_htmlppt, stream_htmlppt
+        with target.open("rb") as f:
+            self.assertEqual(read_htmlppt(f), self.db.portable(key))
+        with self.db.db() as db:
+            expected = stream_htmlppt(None, db, self.db.state(key)["deck"], key)
+        self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(), expected)
 
     def test_cancel_when_another_client_holds_the_library_write_lock(self):
         for mode in ("open", "convert"):

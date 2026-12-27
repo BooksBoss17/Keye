@@ -541,7 +541,7 @@ window.Classpage = (() => {
           face.style.whiteSpace = "pre";
         }
         if (obj.type === "formula") {
-          face.style.fontFamily = '"Cambria Math",serif';
+          face.style.fontFamily = '"STIX Two Math","Cambria Math",serif';
           const math = obj.omml ? StudioComponent.officeFormula(obj.omml) : formula(obj.text);
           StudioRichText.styleFormula(math, obj.font);
           if (math) face.replaceChildren(math);
@@ -1490,7 +1490,7 @@ window.Classpage = (() => {
     function start() {
       dispose = play(pack.deck, id=>pack.assets[id],stage,controls,{
         inkQuestion:"保存笔迹并下载一份带批注的 HTML 幻灯片吗？",
-        boardQuestion:"将幻灯片、黑板和笔迹合并下载为一份 HTMLPPT 文件吗？",
+        boardQuestion:"将幻灯片、黑板和笔迹合并下载为一份离线 HTML 文件吗？",
         saveInk(edits) {
           const updated = {...pack, deck:structuredClone(pack.deck)};
           for (const edit of edits) {
@@ -1510,7 +1510,7 @@ window.Classpage = (() => {
           const url = URL.createObjectURL(new Blob(["<!doctype html>",doc.outerHTML],{type:"text/html;charset=utf-8"}));
           const a = document.createElement("a");
           const boardsChanged=edits.some(e=>e.path[0]==="boards");
-          a.href = url; a.download = (document.title || "幻灯片") + (boardsChanged?".htmlppt":"-批注.html"); a.click();
+          a.href = url; a.download = (document.title || "幻灯片") + (boardsChanged?"-黑板.html":"-批注.html"); a.click();
           setTimeout(()=>URL.revokeObjectURL(url),60000);
           pack.deck = updated.deck;
         },

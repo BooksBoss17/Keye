@@ -89,14 +89,14 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(len(self.store.library()),1)
 
     def test_cancel_at_99_rolls_back_database_assets_and_staged_file(self):
-        publish = save_as.offline_pack
+        publish = save_as.stream_htmlppt
         job = self.job()
-        def race(*args):
-            payload = publish(*args)
+        def race(*args, **kwargs):
+            payload = publish(*args, **kwargs)
             self.assertEqual(job.percent,99)
             self.queue.change("cancel",[job.id])
             return payload
-        with patch("save_as.offline_pack", side_effect=race):
+        with patch("save_as.stream_htmlppt", side_effect=race):
             self.queue.submit([job])
             self.wait()
         self.assertEqual(job.state,"cancelled",job.detail)
@@ -104,10 +104,12 @@ class ImportTests(unittest.TestCase):
 
     def test_cancel_at_99_in_convert_only(self):
         job = self.job("convert")
-        def race(*args):
+        publish = studio.stream_htmlppt
+        def race(*args, **kwargs):
+            digest = publish(*args, **kwargs)
             self.queue.change("cancel",[job.id])
-            return "not published"
-        with patch("studio.offline",side_effect=race):
+            return digest
+        with patch("studio.stream_htmlppt",side_effect=race):
             self.queue.submit([job])
             self.wait()
         self.assertEqual(job.state,"cancelled",job.detail)

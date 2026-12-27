@@ -15,6 +15,12 @@ const StudioRichText = (() => {
     if (font === defaultFont) return '"Times New Roman","Microsoft YaHei","微软雅黑","Noto Sans SC",sans-serif';
     if (!font || ["system-ui","serif","sans-serif","monospace"].includes(font)) return font || "system-ui";
     const name = JSON.stringify(font);
+    if (font === "Noto Sans SC" || font === "Noto Serif SC")
+      return name + ',"STIX Two Math"' + (font === "Noto Sans SC" ? ",sans-serif" : ",serif");
+    if (["LXGW WenKai","Ma Shan Zheng","Carlito","Comic Neue"].includes(font))
+      return name + ',"Noto Sans SC","STIX Two Math",sans-serif';
+    if (font === "STIX Two Math")
+      return name + ',"Noto Sans SC",sans-serif';
     if (/^(宋体|simsun)$/i.test(font)) return '"宋体","SimSun","Songti SC","Noto Serif SC",serif';
     if (/^times new roman$/i.test(font)) return '"Times New Roman",Times,"宋体","SimSun","Noto Serif SC",serif';
     if (/^(Arial|Calibri|Cambria|Courier New)$/i.test(font))
@@ -33,7 +39,7 @@ const StudioRichText = (() => {
     Object.assign(span.style,{
       color:run.color||obj.color,
       fontSize:size*(shift?.65:1)+"px",
-      fontFamily:math?'"Cambria Math","STIX Two Math",serif':
+      fontFamily:math?'"STIX Two Math","Cambria Math",serif':
         (run.latin && run.latin!==ea ? embed(run.latin)+JSON.stringify(run.latin)+","+script(run.latin) : "")+
         embed(ea)+(/^monotype corsiva$/i.test(ea)?JSON.stringify(ea)+","+script(ea)+"cursive":family(ea)),
       fontWeight:(run.bold??obj.bold)?"700":"400",fontStyle:!math&&run.italic?"italic":"normal",

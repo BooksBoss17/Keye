@@ -1,5 +1,4 @@
 import concurrent.futures
-import json
 import sys
 import tempfile
 import unittest
@@ -7,7 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from deck import Conflict, blank, uid
-from portable import PackageReader, offline_pack, read_html
+from htmlppt import read_htmlppt
+from portable import offline_pack, read_html
 from save_as import refresh_working_file, save_working_file
 from store import Store
 from studio import import_path
@@ -41,9 +41,8 @@ class WorkingFileTests(unittest.TestCase):
             rev = self.edit(key, 2*n, "编辑器 "+str(n))
             save_working_file(self.store,key,rev)
             self.assertEqual(self.open(),key)
-            parser = PackageReader()
-            parser.feed(self.path.read_text("utf8"))
-            self.assertEqual(json.loads("".join(parser.text))["deck"]["slides"]["p1"]["notes"],"编辑器 "+str(n))
+            with self.path.open("rb") as f:
+                self.assertEqual(read_htmlppt(f)["deck"]["slides"]["p1"]["notes"], "编辑器 "+str(n))
             self.write_source("外部 "+str(n))
             self.assertEqual(self.open(),key)
             state = self.store.state(key, opened=True)

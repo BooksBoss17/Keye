@@ -23,6 +23,9 @@ foreach ($item in @(
     }
 }
 $support = [IO.Directory]::CreateDirectory((Join-Path $payload 'setup')).FullName
+# The portable subsetter must ship with the application and work without a network.
+& (Join-Path $payload 'runtime/python.exe') -B -X utf8 -c "import uharfbuzz as hb; from ppt_fonts import CATALOG, FONT_FILES, ROOT, _web_data, SANS; assert hb.__version__ == '0.57.0' and set(CATALOG)==FONT_FILES; assert _web_data(SANS,ROOT/'NotoSansSC.ttf',{0x9875})[0][:4] == b'wOFF'"
+if ($LASTEXITCODE -ne 0) {throw 'Bundled font runtime validation failed'}
 # Check the actual staged guide with the private interpreter before packaging.
 & (Join-Path $payload 'runtime/python.exe') -B -X utf8 -c "from example import guide_package; from deck import validate; from portable import decode_assets; p=guide_package(); validate(p['deck']); list(decode_assets(p['assets']))"
 if ($LASTEXITCODE -ne 0) {throw 'Bundled Keye guide validation failed'}

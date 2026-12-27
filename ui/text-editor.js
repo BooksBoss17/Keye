@@ -16,7 +16,9 @@ const StudioTextEditor = (() => {
     [StudioRichText.defaultFont]:"微软雅黑 / Times New Roman",
     "system-ui":"系统字体","Microsoft YaHei":"微软雅黑","宋体":"宋体","Times New Roman":"Times New Roman",
     "华文细黑":"华文细黑","黑体":"黑体",KaiTi:"楷体","仿宋":"仿宋",Arial:"Arial",Calibri:"Calibri",
-    "Cambria Math":"Cambria Math","Noto Sans SC":"思源黑体（内置）","Noto Serif SC":"思源宋体（内置）",serif:"衬线",
+    "Cambria Math":"Cambria Math","Noto Sans SC":"思源黑体（内置）","Noto Serif SC":"思源宋体（内置）",
+    "LXGW WenKai":"霞鹜文楷（内置）","Ma Shan Zheng":"马善政毛笔楷书（内置）",
+    Carlito:"Carlito（内置）","Comic Neue":"Comic Neue（内置）","STIX Two Math":"STIX Two Math（内置）",serif:"衬线",
   };
   const fontName=name=>/^simsun$/i.test(name)?"宋体":name==="楷体"?"KaiTi":name||"system-ui";
   const fontChoices=name=>Object.hasOwn(fonts,fontName(name))?fonts:{...fonts,[name]:name};

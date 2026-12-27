@@ -91,7 +91,7 @@ body {
 .rt-cell-content { position:absolute; width:100%; transform-origin:0 0; }
 .rt-paragraph { display:block; min-width:0; font-weight:400; }
 .rt-math { display:inline-block; line-height:1; white-space:nowrap; vertical-align:baseline; }
-.rt-math math { font-family:"Cambria Math","STIX Two Math",serif; math-style:normal; }
+.rt-math math { font-family:"STIX Two Math","Cambria Math",serif; math-style:normal; }
 .rt-math mtext { white-space:pre; }
 .visual table {
   border-collapse: collapse;

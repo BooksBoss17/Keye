@@ -235,15 +235,12 @@ class Reader:
         # Convert with the installed HTMLPPT exporter, in a clean directory. Never import
         # into the user's library or look up videos next to the original.
         from studio import convert_presentation
-        from portable import PackageReader
+        from htmlppt import read_htmlppt
         target = self.folder / "converted.htmlppt"
         convert_presentation(path, target, ppt_engine="native", ppt_mode="serial", local_video=False)
-        require(target.stat().st_size <= 96 * 1024**2, "转换后的 HTML 过大，请拆分幻灯片。")
-        reader = PackageReader()
-        reader.feed(target.read_text(encoding="utf-8-sig"))
-        reader.close()
-        require(reader.has_package)
-        package = json.loads("".join(reader.text))
+        require(target.stat().st_size <= 96 * 1024**2, "转换后的 HTMLPPT 过大，请拆分幻灯片。")
+        with target.open("rb") as stream:
+            package = read_htmlppt(stream)
         deck = package["deck"]
         require(len(deck["order"]) <= MAX_PAGES, "幻灯片超过 120 页，请拆分文件。")
         for number, pid in enumerate(deck["order"], 1):
