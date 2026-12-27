@@ -6,7 +6,7 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.26.36
+AppVersion=1.26.37
 AppMutex=Keye.Desktop.Editor
 SetupMutex=Keye.Desktop.Setup
 DefaultDirName={userdesktop}\可页
@@ -105,6 +105,52 @@ Filename: "{app}\runtime\python.exe"; Parameters: "-B -X utf8 ""{app}\setup\agen
 var
   AgentFailure, GuardPending, GuardExtracted, Staged, IsUpgrade: Boolean;
   Gate: LongWord;
+  UpdateForm: TSetupForm;
+  UpdateText: TNewStaticText;
+  UpdateBar: TNewProgressBar;
+
+{ The old updater starts /VERYSILENT while holding the update mutex.
+  Check before taking the installer's own lock. Leave unattended installs alone. }
+procedure ShowUpdateStage(Stage: Integer; MessageText: String);
+begin
+  if UpdateForm = nil then exit;
+  UpdateText.Caption := MessageText;
+  UpdateBar.Position := Stage;
+  UpdateForm.Refresh;
+  Log('Keye progress ' + IntToStr(Stage) + ' ' + MessageText);
+end;
+
+procedure InitializeWizard;
+var Hint: TNewStaticText;
+begin
+  if not WizardSilent then exit;
+  if (ExpandConstant('{param:KEYEUPDATE|0}') <> '1') and
+     (not CheckForMutexes('Keye.Desktop.Updating')) then exit;
+  UpdateForm := CreateCustomForm(ScaleX(380), ScaleY(128), False, True);
+  UpdateForm.Caption := '正在更新可页';
+  UpdateForm.BorderIcons := [];
+  UpdateForm.Color := clWhite;
+  UpdateText := TNewStaticText.Create(UpdateForm);
+  UpdateText.Parent := UpdateForm;
+  UpdateText.Left := ScaleX(22);
+  UpdateText.Top := ScaleY(19);
+  UpdateText.Font.Size := 11;
+  UpdateText.Font.Style := [fsBold];
+  UpdateBar := TNewProgressBar.Create(UpdateForm);
+  UpdateBar.Parent := UpdateForm;
+  UpdateBar.SetBounds(ScaleX(22), ScaleY(55), ScaleX(336), ScaleY(12));
+  UpdateBar.Max := 5;
+  Hint := TNewStaticText.Create(UpdateForm);
+  Hint.Parent := UpdateForm;
+  Hint.Left := ScaleX(22);
+  Hint.Top := ScaleY(85);
+  Hint.Font.Color := $695444;
+  Hint.Caption := '请勿关闭电脑。更新完成后，可页会自动重新打开。';
+  ShowUpdateStage(0, '正在检查运行环境…');
+  UpdateForm.Show;
+  UpdateForm.Refresh;
+end;
+
 
 function HtmlpptNeedsDefault: Boolean;
 var
@@ -234,6 +280,7 @@ begin
       if Action = 'begin' then begin
         WizardForm.PreparingLabel.Caption := '正在等待系统释放安装文件，最多再等 ' + IntToStr(36 - Attempt) + ' 秒。';
         WizardForm.PreparingLabel.Refresh;
+    ShowUpdateStage(2, '正在等待系统释放安装文件…');
       end;
       Sleep(1000);
     end;
@@ -248,10 +295,12 @@ end;
 procedure DeinitializeSetup;
 begin
   if GuardPending then begin
+    ShowUpdateStage(0, '更新未完成，正在恢复旧版…');
     if Guard('undo') <> 0 then
       SuppressibleMsgBox(UpgradeMessage(25),mbError,MB_OK,IDOK);
   end;
   UnlockUpgrade;
+  if UpdateForm <> nil then UpdateForm.Free;
 end;
 
 function PrepareUpgrade: String;
@@ -275,10 +324,12 @@ begin
                  FileExists(ExpandConstant('{app}\.keye-upgrade\pending.json'));
     if IsUpgrade then begin
       WizardForm.PreparingLabel.Caption := '正在核对并备份程序。遇到临时占用时会等待片刻，请勿重复安装。';
+      ShowUpdateStage(1, '正在解压更新文件…');
       if not Staged then begin
         if ExtractTemporaryFiles('{app}\*') < 2 then RaiseException(UpgradeMessage(23));
         Staged := True;
       end;
+      ShowUpdateStage(2, '正在备份并更新程序文件…');
       RC := Guard('begin');
       if RC <> 0 then Result := UpgradeMessage(RC)
       else GuardPending := True;
@@ -340,7 +391,13 @@ end;
 procedure CurStepChanged(Step: TSetupStep);
 var Hosts, Command, OldCommand, OldLabel, EditKey: String; RC: Integer;
 begin
-  if Step = ssPostInstall then VerifyPrograms;
+  if Step = ssInstall then ShowUpdateStage(3, '正在安装可页…');
+  if Step = ssPostInstall then begin
+    ShowUpdateStage(4, '正在核对程序文件…');
+    VerifyPrograms;
+    ShowUpdateStage(4, '正在更新协作配置…');
+  end;
+  if Step = ssDone then ShowUpdateStage(5, '安装完成，正在交回更新程序…');
   if Step <> ssPostInstall then exit;
   EditKey := 'Software\Classes\ClasspageStudio.Slide\shell\edit';
   if RegQueryStringValue(HKCU, EditKey, '', OldLabel) and (OldLabel = '用课页 Studio 编辑') and

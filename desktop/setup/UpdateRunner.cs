@@ -265,7 +265,7 @@ internal static class UpdateRunner {
         other.Dispose();return true;
     }
     static int Install(string root,string package,string run){
-        string args="/VERYSILENT /SP- /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DIR=\""+
+        string args="/VERYSILENT /KEYEUPDATE=1 /SP- /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS /DIR=\""+
             root+"\" /LOG=\""+Path.Combine(run,"install.log")+"\"";
         using(var process=Process.Start(new ProcessStartInfo(package,args){UseShellExecute=false,WorkingDirectory=run})){
             process.WaitForExit();

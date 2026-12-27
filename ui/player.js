@@ -698,11 +698,19 @@ window.Classpage = (() => {
       }
       return [node];
     }
+    // The animated visual sits inside the hit target. Hiding only the child
+    // leaves a transparent box above media. Paragraphs share one layer.
+    function visibility(node, value) {
+      node.style.visibility = value;
+      const layer = node.parentElement;
+      if (layer?.hasAttribute("data-object")) layer.inert = value === "hidden";
+    }
     const animatedNodes=new Set(nodes.values());
     for(const s of slide.steps)for(const node of targets(s))animatedNodes.add(node);
     for (const node of animatedNodes) {
       if (!initialStyles.has(node)) initialStyles.set(node, node.style.cssText);
       node.style.cssText = initialStyles.get(node);
+      if (node.parentElement?.inert) visibility(node, node.style.visibility);
       // Animation snapshots can precede the first layout or a webfont load.
       // Restore the measured size as well when seeking or stepping backwards.
       if (fittedTextSizes.has(node)) node.style.fontSize = fittedTextSizes.get(node);
@@ -712,7 +720,7 @@ window.Classpage = (() => {
     const seen = new Set();
     for (const s of slide.steps) {
       for(const node of targets(s)){
-        if (!seen.has(node) && StudioMotion.describe(s.effect).group === "in") node.style.visibility = "hidden";
+        if (!seen.has(node) && StudioMotion.describe(s.effect).group === "in") visibility(node, "hidden");
         seen.add(node);
       }
     }
@@ -747,15 +755,15 @@ window.Classpage = (() => {
       }
       const frames = StudioMotion.frames(s, box, slide.elements[s.target]);
       const finish = () => {
-        if (spec.group === "out") node.style.visibility = "hidden";
-        else if (spec.group === "in") node.style.visibility = "visible";
+        if (spec.group === "out") visibility(node, "hidden");
+        else if (spec.group === "in") visibility(node, "visible");
         else {
           for (const [key, value] of Object.entries(frames.at(-1)))
             if (key !== "offset") node.style[key] = value;
         }
       };
       if (spec.group === "in" || spec.group === "out")
-        node.style.visibility = "visible";
+        visibility(node, "visible");
       if (animated && s.duration && spec.name === "Peek") {
         // Reveal the moving object through its stationary bounds.
         const mask = node.parentElement.animate([{clipPath: "inset(0%)"}, {clipPath: "inset(0%)"}],
@@ -1387,7 +1395,13 @@ window.Classpage = (() => {
         if (!menu.visible && document.activeElement === frame) navigateKey(data.key);
         return;
       }
-      if (data.type === "studio-web-exit" && frame.classList.contains("web-page-frame")) { requestExit(); return; }
+      if (data.type === "studio-web-exit") {
+        if (document.activeElement === frame && !frame.closest("[inert]")) {
+          if (menu.visible) menu.close();
+          else requestExit();
+        }
+        return;
+      }
       if (data.type === "studio-contextmenu" && Number.isFinite(data.x) && Number.isFinite(data.y)) {
         const rect = frame.getBoundingClientRect();
         openMenu(rect.left + rect.width*Math.min(1,Math.max(0,data.x)), rect.top + rect.height*Math.min(1,Math.max(0,data.y)));

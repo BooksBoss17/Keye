@@ -1842,12 +1842,32 @@ setupLocalWorks(async ({component, steps}) => {
   item.y = (S.deck.height-item.h)/2;
   await insert("component", item, steps);
 });
+// Read intrinsic dimensions only. Upload the original bytes, including all GIF frames.
+async function insertedImageBox(file, deck) {
+  const image = new Image(), url = URL.createObjectURL(file);
+  try {
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(Error("无法读取图片，请检查文件是否完整"));
+      image.src = url;
+    });
+    const {naturalWidth:w, naturalHeight:h} = image;
+    if (!w || !h) throw Error("无法读取图片尺寸");
+    const scale = Math.min(deck.width * 0.32 / w, deck.height * 0.5 / h);
+    return {w:w * scale, h:h * scale};
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 $("asset").onchange = async (e) => {
-  const f = e.target.files[0];
+  const f = e.target.files[0], originalDoc = docId, originalPage = pageId;
   try {
     if (f) {
+      const kind = f.type.split("/")[0];
+      const size = kind === "image" ? await insertedImageBox(f, S.deck) : {};
       const res = await api("/api/asset", f);
-      await insert(f.type.split("/")[0], { asset: res.asset, name: f.name });
+      if (docId !== originalDoc || pageId !== originalPage) return toast("已切换页面，请重新插入素材");
+      await insert(kind, { asset: res.asset, name: f.name, ...size });
     }
   } catch (err) {
     toast(err.message);

@@ -10,6 +10,18 @@ DESKTOP = Path(__file__).resolve().parents[1]/'desktop'
 
 
 class ReleaseUpdates(unittest.TestCase):
+    def test_update_progress_for_current_and_legacy_runners(self):
+        runner=(DESKTOP/'setup/UpdateRunner.cs').read_text('utf-8-sig')
+        setup=(DESKTOP/'setup/studio.iss').read_text('utf-8-sig')
+        self.assertIn('/VERYSILENT /KEYEUPDATE=1',runner)
+        wizard=setup.split('procedure InitializeWizard;',1)[1].split('function HtmlpptNeedsDefault',1)[0]
+        for item in ('if not WizardSilent then exit', '{param:KEYEUPDATE|0}',
+                     "CheckForMutexes('Keye.Desktop.Updating')", 'UpdateForm.Show'):
+            self.assertIn(item,wizard)
+        self.assertIn("ShowUpdateStage(0, '更新未完成",setup)
+        self.assertLess(setup.index('VerifyPrograms;',setup.index('procedure CurStepChanged')),
+                        setup.index('ShowUpdateStage(5,'))
+
     def test_notify_and_install_are_separate(self):
         text=(DESKTOP/'Updates.cs').read_text('utf-8-sig')
         self.assertIn('MessageBoxDefaultButton.Button2', text)

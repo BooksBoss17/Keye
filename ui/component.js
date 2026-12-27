@@ -100,6 +100,16 @@ const StudioComponent = (() => {
       if (event.target === pointerRange) pointerRange = null;
     }, true);
     addEventListener("keydown", event => {
+      if (event.key === "Escape" && !event.isComposing && !event.repeat &&
+          !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+          !document.querySelector("dialog[open]") && !document.fullscreenElement) {
+        // The page may consume Escape in a later handler, e.g. to close a tool.
+        requestAnimationFrame(() => {
+          if (!event.defaultPrevented && !document.querySelector("dialog[open]"))
+            parent.postMessage({type:"studio-web-exit"}, "*");
+        });
+        return;
+      }
       const key = navigationKey(event, pointerRange);
       if (!key || document.querySelector("dialog[open]")) return;
       event.preventDefault();
@@ -163,12 +173,30 @@ const StudioComponent = (() => {
         x:event.clientX / innerWidth, y:event.clientY / innerHeight}, "*");
     }, {capture:true, passive:false});
   }
+  function frameWheel(manual, deltaFor) {
+    addEventListener("contextmenu", event => {
+      event.preventDefault();
+      parent.postMessage({type:"studio-contextmenu", x:event.clientX/innerWidth, y:event.clientY/innerHeight}, "*");
+    });
+    addEventListener("load", () => addEventListener("wheel", event => {
+      const delta = deltaFor(event), root = document.scrollingElement;
+      if (!delta || document.querySelector("dialog[open]")) return;
+      // The document itself can scroll even with the default overflow:visible.
+      if (root && root.scrollHeight > root.clientHeight + 1 &&
+          !/^(hidden|clip)$/.test(getComputedStyle(root).overflowY)) return;
+      const advance = () => parent.postMessage({type:"studio-wheel", delta}, "*");
+      if (manual) setTimeout(() => { if (!event.defaultPrevented) advance(); }, 0);
+      else { event.preventDefault(); advance(); }
+    }, {passive:false}), {once:true});
+  }
+  function presenterBridge(manual) {
+    return frameNavigation + "("+frameWheel.toString()+")("+manual+","+slideWheelDelta.toString()+");";
+  }
   async function loadWebPage(frame, url, presenting, scope) {
     if(loadingPages.has(frame))return;
     loadingPages.add(frame);
     const policy = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'";
-    const bridge = presenting ? "<script>" + frameNavigation +
-      "addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&!document.querySelector('dialog[open]'))parent.postMessage({type:'studio-web-exit'},'*')});<\/script>" :
+    const bridge = presenting ? "<script>" + presenterBridge(true) + "<\/script>" :
       frame.inert ? "" : "<script>("+editorZoomEvents.toString()+")();<\/script>";
     try {
       const response = await fetch(url);
@@ -433,17 +461,8 @@ const StudioComponent = (() => {
     );
     const policy =
       "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
-    const manualWheel = mode === "interactive" || mode === "hybrid";
     const wheelBridge = wheelNavigation
-      ? frameNavigation + slideWheelDelta.toString() +
-        ";addEventListener('load',()=>addEventListener('wheel',event=>{" +
-        "const delta=slideWheelDelta(event);if(!delta)return;" +
-        (manualWheel
-          ? "setTimeout(()=>{if(!event.defaultPrevented)parent.postMessage({type:'studio-wheel',delta},'*')},0);"
-          : "event.preventDefault();parent.postMessage({type:'studio-wheel',delta},'*');") +
-        "},{passive:false}),{once:true});" +
-        "addEventListener('contextmenu',e=>{e.preventDefault();parent.postMessage({type:'studio-contextmenu',x:e.clientX/innerWidth,y:e.clientY/innerHeight},'*')});"
-      : "";
+      ? presenterBridge(mode === "interactive" || mode === "hybrid") : "";
     const local = (mode === "step" || mode === "auto") && obj.localPlayback;
     const config = [mode, resume?.value ?? null, !!obj.rememberState &&
       (mode === "interactive" || mode === "hybrid"), !resume?.manual, !!local];
