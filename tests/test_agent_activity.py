@@ -37,6 +37,81 @@ class ActivityTests(unittest.TestCase):
             add_element(page, element(text="原内容"), "label")
         self.key = self.db.create(deck)
 
+    def test_live_cursor_observes_external_commit_even_between_requests(self):
+        from studio import LiveChanges
+        channel = LiveChanges()
+        self.addCleanup(channel.close)
+        token = channel.wait(self.db, "")
+        self.assertTrue(token)
+        self.other.create(blank("其他进程"))
+        self.assertNotEqual(channel.wait(self.db, token), token)
+        self.assertFalse(channel.db.in_transaction)
+
+    def test_live_wait_releases_on_pulse_and_shutdown(self):
+        from studio import LiveChanges
+        channel = LiveChanges()
+        self.addCleanup(channel.close)
+        token = channel.wait(self.db, "")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            waiting = [pool.submit(channel.wait, self.db, token) for _ in range(3)]
+            channel.pulse()
+            updated = [f.result(timeout=2) for f in waiting]
+            self.assertEqual(len(set(updated)), 1)
+            self.assertNotEqual(updated[0], token)
+            final = pool.submit(channel.wait, self.db, updated[0])
+            channel.close()
+            self.assertIsNone(final.result(timeout=2))
+            self.assertIsNone(channel.db)
+            self.assertEqual(channel.waiters, 0)
+
+    def test_live_wait_saturation_returns_to_snapshot_without_opening_reader(self):
+        from studio import LiveChanges
+        channel = LiveChanges()
+        self.addCleanup(channel.close)
+        channel.waiters = 12
+        self.assertIsNone(channel.wait(self.db, ""))
+        self.assertEqual(channel.waiters, 12)
+        self.assertIsNone(channel.db)
+
+    def test_interrupt_window_requires_a_live_processing_room(self):
+        b = self.bind()
+        task = self.send(b, claim=False)
+        self.assertFalse(live.interrupt_visible(self.db, self.key, self.room, task)["recorded"])
+        link.receive(self.other, b["credential"], 0)
+        link.ack(self.other, b["credential"], task)
+        self.assertFalse(live.interrupt_visible(self.db, self.key, self.room, task)["recorded"])
+        link.editor_room(self.db, self.key, uid(), self.room)
+        with self.assertRaises(ValueError):
+            live.interrupt_visible(self.db, self.key, uid(), task)
+        self.assertTrue(live.interrupt_visible(self.db, self.key, self.room, task)["recorded"])
+        self.cancel(task)
+        with self.db.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM agent_interrupt_window").fetchone()[0], 0)
+        with self.assertRaises(Conflict):
+            link.reply(self.other, b["credential"], task, "迟到", edits=title("拒绝"))
+
+    def test_interrupt_window_counts_once_and_cannot_transfer_to_another_client(self):
+        client = uid()
+        link.editor_room(self.db, self.key, client, self.room)
+        task = self.send(self.bind())
+        def delay():
+            with self.db.db() as db:
+                row = live._row(db, self.key, task)
+                return live._review_delay(self.db, db, self.key, row)
+        self.assertEqual(delay(), live.REVIEW_SECONDS)
+        with patch.object(live.time, "monotonic", return_value=120.):
+            live.interrupt_visible(self.db, self.key, self.room, task)
+        with patch.object(live.time, "monotonic", return_value=120.5):
+            live.interrupt_visible(self.db, self.key, self.room, task)
+            self.assertAlmostEqual(delay(), live.REVIEW_SECONDS - .5)
+        with patch.object(live.time, "monotonic", return_value=123.):
+            self.assertEqual(delay(), 0)
+        link.room_lease(self.db, self.key, self.room, client, release=True)
+        link.editor_room(self.db, self.key, uid(), self.room)
+        self.assertEqual(delay(), live.REVIEW_SECONDS)
+        self.db.workspace_options({"allowAgentInterrupt":False})
+        self.assertEqual(delay(), 0)
+
     def state(self):
         return self.db.state(self.key)
 

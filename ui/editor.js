@@ -408,7 +408,24 @@ function startHistory(state) {
   openedRevision = state.revision;
   state.canUndo = state.canRedo = false;
 }
-async function refresh(force = false, opening = false) {
+function pageAfterEdit(before, after, current, action) {
+  const index = before.order.indexOf(current);
+  if (!after.slides[current]) {
+    // Undoing an insertion returns to its source. Deleting a page selects
+    // the next one, or the previous page if the last page was removed.
+    const next = action === "undo" ? index - 1 : index;
+    return after.order[Math.max(0, Math.min(next, after.order.length - 1))];
+  }
+  if (action === "undo" || action === "redo") {
+    const restored = after.order.filter(id => !before.slides[id]);
+    if (restored.length === 1 && after.order.length === before.order.length + 1 &&
+        Math.abs(after.order.indexOf(restored[0]) - after.order.indexOf(current)) === 1) {
+      return restored[0];
+    }
+  }
+  return current;
+}
+async function refresh(force = false, opening = false, localChange = null) {
   const key = docId,
     ticket = ++refreshTicket,
     cur = opening ? await api("/api/open/" + key, {}) : await api("/api/state/" + key+"?since="+openedRevision);
@@ -418,8 +435,13 @@ async function refresh(force = false, opening = false) {
   const previous = S;
   S = cur;
   if (historyRevision !== null && historyRevision !== cur.revision && historyPanel.matches(":popover-open")) historyPanel.hidePopover();
-  if (!S.deck.slides[pageId]) {
-    changePageId(S.deck.order[0]);
+  const action = localChange && localChange.page === pageId && localChange.revision === cur.revision &&
+    localChange.base === previous?.revision && !viewingBoards ? localChange.op : null;
+  const target = !opening && previous && (action || !S.deck.slides[pageId])
+    ? pageAfterEdit(previous.deck, S.deck, pageId, action)
+    : S.deck.slides[pageId] ? pageId : S.deck.order[0];
+  if (target !== pageId) {
+    changePageId(target);
     selected = [];
     region = null;
     step = 0;
@@ -476,6 +498,7 @@ function command(op, opts = {}, base = S.revision) {
   return result;
 }
 async function commandNow(key, op, opts, base, onCommit) {
+  const page = pageId;
   sending = true;
   updateSaveStatus();
   try {
@@ -488,7 +511,7 @@ async function commandNow(key, op, opts, base, onCommit) {
     });
     onCommit?.(receipt.revision);
     failedWrites.delete(key);
-    if (docId === key) await refresh(true);
+    if (docId === key) await refresh(true, false, {op, page, base, revision:receipt.revision});
     return true;
   } catch (e) {
     if (["history","undo","redo"].includes(op)) {
@@ -575,6 +598,7 @@ async function openDeck(id, leftCurrent=false) {
   reportDeckWindow("opened", id, state.desktopPath);
   inspector = "chat";
   followChat = true;
+  followedTop = 0;
   let initialScope = "auto", initialPage = state.deck.order[0];
   try {
     const remembered = JSON.parse(sessionStorage.getItem("keye-feedback-scope"));
@@ -967,6 +991,7 @@ function drawThumbs() {
     markThumb(activeThumb, false);
     markThumb(pageId, true);
     activeThumb = pageId;
+    if (!viewingBoards) thumbEntries.get(pageId)?.button.scrollIntoView({block:"nearest",inline:"nearest"});
   }
   if (thumbMenu.matches(":popover-open")) {
     if (thumbMenu.dataset.deck !== docId || thumbMenu.dataset.slide !== pageId) thumbMenu.hidePopover();
@@ -1667,14 +1692,19 @@ function defaultObject(kind) {
     font: ["text", "formula", "table"].includes(kind) ? StudioRichText.defaultFont : "system-ui",
   };
 }
-async function insert(kind, extra = {}) {
+async function insert(kind, extra = {}, steps = []) {
   const id = uuid(),
     o = { ...defaultObject(kind), ...extra };
   const originalDoc = docId,
     originalPage = pageId;
+  const edits = [set(ep(id), o), set(pp("order"), [...slide().order, id])];
+  if (steps.length) {
+    const actions = steps.map(step => ({...step, target:id}));
+    edits.push(set(pp("steps"), [...slide().steps, ...actions]));
+  }
   choose([]);
   if (
-    (await edit([set(ep(id), o), set(pp("order"), [...slide().order, id])])) &&
+    (await edit(edits)) &&
     originalDoc === docId &&
     originalPage === pageId &&
     obj(id)
@@ -1683,6 +1713,8 @@ async function insert(kind, extra = {}) {
 }
 // The pictograms describe existing object types. The canvas still uses its own geometry.
 const insertPaths = {
+  model:"M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5M12 12v10M7.5 4.5l9 5",
+  demo:"M3 4h18v14H3z M10 8l5 3-5 3z M8 21h8",
   text:"M4 7V4h16v3M12 4v16m-4 0h8",
   table:"M2 4h20v16H2z M2 9h20M2 14h20M9 9v11M16 9v11",
   formula:"M19 7V3H5l8 9-8 9h14v-4",
@@ -1799,7 +1831,25 @@ setupInsertMenu($("shapeTool"), [
   ["基本形状", [["矩形","rect"],["圆角矩形","rect","rounded"],["椭圆","ellipse"],["三角形","rect","triangle"],
     ["菱形","rect","diamond"],["平行四边形","rect","parallelogram"],["五角星","rect","star"],["对话气泡","rect","callout"]]],
 ]);
-$("mediaTool").onclick = () => $("asset").click();
+setupLocalWorks(async ({component, steps}) => {
+  if (StudioTextEditor.active && !await StudioTextEditor.finish(true)) return;
+  if (!S || viewingBoards || slide().webPage) {
+    toast("请选择普通幻灯片再插入作品。");
+    return;
+  }
+  const item = structuredClone(component);
+  delete item.group;
+  delete item.locked;
+  delete item.hidden;
+  const angle = (item.rotation || 0) * Math.PI / 180;
+  const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
+  const scale = Math.min(1, S.deck.width / (c*item.w + s*item.h), S.deck.height / (s*item.w + c*item.h));
+  item.w *= scale;
+  item.h *= scale;
+  item.x = (S.deck.width-item.w)/2;
+  item.y = (S.deck.height-item.h)/2;
+  await insert("component", item, steps);
+});
 $("asset").onchange = async (e) => {
   const f = e.target.files[0];
   try {
@@ -2290,9 +2340,15 @@ function paintConnection(){
   // Keep the original control and its focus while switching between connection and model actions.
   if(connected && active){
     if(control.parentElement===shell)$("contextMeter").after(control);
-    control.textContent=control.title="API · "+workerModel;
+    const label = "API · " + workerModel;
+    if (control.title !== label) {
+      control.title = label;
+      control.setAttribute("aria-label",label);
+      control.replaceChildren(nodes("span","API · ","model-prefix"),workerModel);
+    }
   }else{
     if(control.parentElement!==shell)shell.prepend(control);
+    control.removeAttribute("aria-label");
     control.textContent=control.title="连接模型";
   }
   control.hidden=connected && !active;
@@ -2351,21 +2407,44 @@ function renderDock() {
   sizeMessage();
 }
 let followChat = true;
+let followedTop = 0;
 const logPane = $("feedbackLog");
-function latestMessage() {
-  followChat = true;
-  logPane.scrollTop = logPane.scrollHeight;
-  $("latestReply").hidden = true;
-}
-$("latestReply").onclick = latestMessage;
-logPane.addEventListener("scroll", () => {
+// Scroll events are delivered after layout. A reply can arrive after the
+// reader scrolls up but before the corresponding event has been dispatched.
+function rememberChatPosition() {
   if (!logPane.clientHeight) return;
   followChat = logPane.scrollHeight - logPane.clientHeight - logPane.scrollTop < 28;
+  followedTop = logPane.scrollTop;
   $("latestReply").hidden = followChat;
-});
+}
+function latestMessage(explicit = false) {
+  if (!explicit && logPane.scrollTop + 1 < followedTop) rememberChatPosition();
+  if (!explicit && !followChat) return;
+  followChat = true;
+  logPane.scrollTop = logPane.scrollHeight;
+  followedTop = logPane.scrollTop;
+  $("latestReply").hidden = true;
+}
+$("latestReply").onclick = () => latestMessage(true);
+logPane.addEventListener("scroll", rememberChatPosition);
 new ResizeObserver(() => {
   if (logPane.clientHeight && followChat) latestMessage();
 }).observe(logPane);
+
+// Retain only finished entries still in this window's transcript. Keep their
+// actual nodes in place so a receipt cannot reset a selection or open details.
+const chatRows = new WeakMap();
+function reconcileChat(entries) {
+  const keep = new Set(entries);
+  for (const row of Array.from(logPane.children)) {
+    if (!keep.has(row)) row.remove();
+  }
+  let next = logPane.firstElementChild;
+  for (const row of entries) {
+    if (next === row) next = next.nextElementSibling;
+    else logPane.insertBefore(row, next);
+  }
+}
 
 function renderChat() {
   if (S.feedback === shownFeedback && S.deck.order === shownPageOrder && shownSessionMarker === SessionDock.marker) return;
@@ -2373,12 +2452,16 @@ function renderChat() {
   shownFeedback = S.feedback;
   shownPageOrder = S.deck.order;
   const oldScroll = logPane.scrollTop;
+  if (oldScroll + 1 < followedTop) rememberChatPosition();
+  const prior = new Map();
+  for (const row of logPane.children) {
+    if (chatRows.has(row)) prior.set(row.dataset.message, row);
+  }
   // Local feedback and paired conversations use opposite query orders.
   // Their task sequence is shared. Older imports may predate task tracking.
   const entries = [...S.feedback, ...SessionDock.history.slice().reverse()]
     .sort((a,b) => (a.chatOrder ?? 0) - (b.chatOrder ?? 0))
     .map(f => {
-      const row = nodes("div", "", "feedback");
       const page = S.deck.order.indexOf(f.context.slide);
       const location = feedbackRangeLabel(f.context, page);
       const status = f.link ? SessionDock.labels[f.state] : {
@@ -2394,6 +2477,15 @@ function renderChat() {
       const effort=level===undefined?"":" · "+(level==="none"||level==="off"?"Off":level||"模型默认");
       const actor = f.host || f.label || (stats ? "内置 Agent" : "Agent");
       const header = actor + " · " + (receipt || status || f.state) + " · " + location + effort;
+      const finished = f.id && ["resolved","cancelled","needs_input"].includes(f.state);
+      const stamp = finished && JSON.stringify([docId,SessionDock.room,header,f]);
+      const existing = prior.get(f.id);
+      if (existing && stamp && chatRows.get(existing) === stamp) {
+        prior.delete(f.id);
+        return existing;
+      }
+      const row = nodes("div", "", "feedback");
+      if (stamp) chatRows.set(row,stamp);
       row.dataset.message = f.id;
       row.dataset.state = f.state;
       const meta = nodes("small",actor + " · " + (receipt || status || f.state) + effort);
@@ -2422,7 +2514,10 @@ function renderChat() {
       nodes("strong","还没有对话"),nodes("p","在下方输入框发送消息，答复会显示在这里。"));
     entries.push(empty);
   }
-  logPane.replaceChildren(...entries);
+  // Replacing the list can itself clamp scrollTop. Only movement before
+  // the replacement represents the reader's choice.
+  followedTop = 0;
+  reconcileChat(entries);
   try { ApiTimeline.attach(); } catch { /* Optional work display. */ }
   AgentActivity.updateTranscript();
   if (followChat) latestMessage();
@@ -2539,7 +2634,7 @@ async function sendFeedback(interrupt) {
       if (context.region && region === context.region && deck === docId && pageId === context.slide) clearMark();
       if (deck === docId) {
         selectInspector("chat");
-        latestMessage();
+        latestMessage(true);
       }
       draftImages(key).clear();
       if ((restoreDraft(key)||"") === message) {
@@ -2894,9 +2989,11 @@ function renderTimeline(body) {
       loc.steps.filter((s) => s.target === selected[0]),
     );
     panel();
-  });
+    toast("已复制 " + copiedSteps.length + " 个动画效果");
+  }, "outline");
   copy.disabled =
     selected.length !== 1 || !loc.steps.some((s) => s.target === selected[0]);
+  copy.title = copy.disabled ? "请先选择一个有动画的对象" : "复制所选对象的全部动画效果";
   const paste = button("粘贴动画", () => {
     const added = selected.flatMap((target) =>
       copiedSteps.map((s) => ({ ...s, target })),
@@ -2906,7 +3003,7 @@ function renderTimeline(body) {
       [...loc.steps, ...added],
       selected.length === 1 ? loc.steps.length : -1,
     );
-  });
+  }, "outline");
   paste.disabled =
     !selected.length ||
     !copiedSteps.length ||
@@ -2916,6 +3013,10 @@ function renderTimeline(body) {
         (s.effect !== "component" ||
           selected.every((id) => obj(id).actions.includes(s.action))),
     );
+  paste.title = !copiedSteps.length ? "请先复制动画" :
+    !selected.length ? "请先选择要应用动画的对象" :
+    paste.disabled ? "已复制的效果不适用于所选对象" :
+    "为所选对象添加 " + copiedSteps.length + " 个动画效果";
   actions.append(copy, paste);
   body.append(actions);
   if (!loc.steps.length) {
@@ -2966,13 +3067,12 @@ function renderTimeline(body) {
       nodes("strong", caption),
       nodes("small", label + " · " + (skipped ? "当前模式不执行" : triggers[s.trigger])),
     );
-    pick.title = caption + " · " + label + " · " + triggers[s.trigger];
     pick.append(group, MotionArt.icon(s.effect, s.direction), info);
     pick.title =
       "播放步 " +
       group.textContent +
       " · " +
-      name +
+      (caption.length > 320 ? caption.slice(0,320) + "…" : caption) +
       " · " +
       label +
       " · " +
@@ -3129,17 +3229,23 @@ function renderObjectList(b) {
     b.append(nodes("h3", "本页图层"));
     if (!slide().order.length) b.append(nodes("p", "本页还没有对象", "minor"));
     for (const id of [...slide().order].reverse()) {
-      const layer = obj(id),
-        item = button(
-          layer.name,
-          () => choose([id]),
-          "chip" + (selected.includes(id) ? " on" : ""),
-        );
+      const layer = obj(id);
+      const item = button("", () => choose([id]), "chip" + (selected.includes(id) ? " on" : ""));
+      // Some generators use the first few words as the name. Mark an excerpt
+      // without changing the document's editable label or leaking rich markup.
+      const text = layer.type === "text" ? (layer.text || "").trim() : "";
+      const excerpt = layer.name.length >= 12 && text.length > layer.name.length && text.startsWith(layer.name);
+      const preview = text.length > 320 ? text.slice(0, 320) + "…" : text;
+      item.append(nodes("span", layer.name + (excerpt ? "…" : ""), "layer-label"));
       item.dataset.type = layer.type;
       item.dataset.objectId = id;
       item.setAttribute("aria-pressed", String(selected.includes(id)));
       item.setAttribute("aria-label", layer.name);
-      item.title = names[layer.type] + " · " + layer.name;
+      item.title = names[layer.type] + " · " + (excerpt ? preview : layer.name);
+      if (preview && preview !== layer.name) {
+        item.setAttribute("aria-description",preview);
+        if (!excerpt) item.title += "\n" + preview;
+      }
       b.append(item);
     }
     return;

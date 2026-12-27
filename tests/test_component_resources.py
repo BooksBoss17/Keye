@@ -50,6 +50,54 @@ class OfflineResources(unittest.TestCase):
         with self.store.db() as db:
             return db.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
 
+    def test_saved_works_use_saved_revision_not_draft_or_history(self):
+        from document_history import saved
+        self.submit(edits(component("three")))
+        self.assertEqual(self.store.saved_works(), [])
+        with self.store.db() as db:
+            saved(db, self.key, 1)
+        record, = self.store.saved_works()
+        self.assertNotIn("html", json.dumps(record))
+        self.assertEqual(record["kind"], "3D 模型")
+        self.submit([dict(path=["slides","p1","elements","demo","name"], value="草稿")])
+        self.assertEqual([record], self.store.saved_works())
+        self.assertEqual(self.store.saved_work(self.key, 1, "p1", "demo")["component"]["name"], "模型")
+        with self.store.db() as db:
+            saved(db, self.key, 2)
+        with self.assertRaises(ValueError):
+            self.store.saved_work(self.key, 1, "p1", "demo")
+        self.assertEqual(self.store.saved_works()[0]["name"], "草稿")
+        self.store.delete(self.key, 2)
+        self.assertFalse(self.store.saved_works())
+        with self.assertRaises(ValueError):
+            self.store.saved_work(self.key, 2, "p1", "demo")
+
+    def test_saved_works_reuse_large_parts_and_distinguish_parameters(self):
+        from document_history import saved
+        from revision_content import THRESHOLD
+        item = component("orbit-controls")
+        item["html"] += "x"*THRESHOLD
+        group = dict(a=item, b=dict(item, x=30), c=dict(item, parameters={"g":9.8}))
+        self.submit([dict(path=["slides","p1","elements"],value=group),
+                     dict(path=["slides","p1","order"],value=list(group))])
+        with self.store.db() as db:
+            saved(db, self.key, 1)
+            before = db.execute("SELECT COUNT(*) FROM component_parts").fetchone()[0]
+        self.assertGreater(before, 0)
+        with patch("revision_content._read_part", side_effect=AssertionError("full preview loaded by listing")):
+            items = self.store.saved_works()
+        self.assertEqual([a["object"] for a in items], ["a","c"])
+        with self.assertRaises(ValueError):
+            self.store.saved_work(self.key, 1, "p1", "missing")
+        self.assertEqual(self.store.saved_work(self.key, 1, "p1", "c")["component"]["html"], item["html"])
+        with self.store.db() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM component_parts").fetchone()[0], before)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM versions").fetchone()[0], 2)
+            db.execute("INSERT INTO guide_deliveries VALUES (?,?,0)", ("guide",self.key))
+        self.assertFalse(self.store.saved_works())
+        with self.assertRaises(ValueError):
+            self.store.saved_work(self.key, 1, "p1", "a")
+
     def test_tools_and_registry(self):
         catalog=agent_call(self.store,"catalog",{"section":"resources"})
         self.assertEqual(len(catalog),len(resources.FILES))
@@ -216,7 +264,11 @@ class OfflineResources(unittest.TestCase):
         self.assertEqual(self.store.portable(key),self.store.portable(self.key))
         self.assertEqual(import_path(self.store,path,reopen=True),key)
 
-    def test_settings_are_preview_only_and_cover_the_entire_catalog(self):
+        row, = self.store.saved_works()
+        self.assertEqual((row["deck"], row["revision"]), (key, 0))
+        self.assertEqual(self.store.saved_work(key, 0, "p1", "demo")["component"]["name"], "模型")
+
+    def test_preview_assets_are_read_only_and_cover_the_entire_catalog(self):
         self.assertEqual(set(resources.PREVIEWS), set(resources.SPECS))
         self.assertTrue(set(resources.FILES).issuperset(resources.PREVIEWS))
         initial = self.store.state(self.key)
@@ -308,4 +360,3 @@ class OfflineResources(unittest.TestCase):
             process_one(self.store,self.key,pending,"http://localhost","fixture","")
         self.assertEqual(self.count(),1)
         self.assertIn(resources.FILES["echarts"]["asset"],self.store.portable(self.key)["assets"])
-

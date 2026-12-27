@@ -195,9 +195,33 @@ function layout(){
   for(let i=0;i<5;i++)await send("第 "+i+" 个细节","步骤 "+i);
   await wait(()=>feedbackLog.querySelectorAll(".reader-preview").length===8);
   await wait(()=>feedbackLog.scrollTop>0);
-  await page.evaluate(()=>feedbackLog.scrollTop=0);await page.locator("#latestReply").waitFor();
+  // An incoming update may repaint in the same turn, before the scroll event arrives.
+  const beforeScroll=await page.evaluate(()=>{
+    const log=document.getElementById('feedbackLog');
+    latestMessage(true);
+    const bottom=log.scrollTop;
+    log.scrollTop=0;
+    S.feedback=S.feedback.slice();
+    renderChat();
+    return {bottom,after:log.scrollTop};
+  });
+  assert(beforeScroll.bottom>28,"conversation fixture should be scrollable");
+  assert.equal(beforeScroll.after,0,"an immediate repaint moved the reader");
+  await page.locator("#latestReply").waitFor();
+  const reading = await page.locator("#feedbackLog .reader-preview").first().elementHandle();
+  const readingText = await reading.evaluate(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    return getSelection().toString();
+  });
+  assert(readingText.length);
   await send("补充说明","<img src=x onerror=alert(1)> **纯文本**\n\n"+"长内容".repeat(470)+"原文结束");
   await wait(()=>feedbackLog.querySelectorAll(".reader-preview").length===9);
+  assert(await reading.evaluate(node => node === document.querySelector("#feedbackLog .reader-preview")));
+  assert.equal(await page.evaluate(()=>getSelection().toString()),readingText);
+  await page.evaluate(()=>getSelection().removeAllRanges());
   assert.equal(await page.locator("#feedbackLog img").count(),0);
   assert.equal(await page.evaluate(()=>feedbackLog.scrollTop),0);
   await click("#latestReply");
@@ -209,6 +233,42 @@ function layout(){
   assert((await page.locator("#readerText").innerText()).includes("原文结束"));
   await key("Escape");
   report.checks.push("conversation order, latest, switching panels, floating composer, full text, safe formatting");
+  // Hold a live read while a separate receipt advances the same room. The
+  // next read must bypass the long wait even without the revision timer.
+  const peer=transport(home);
+  try {
+    await peer.call("initialize",{protocolVersion:"2024-11-05",capabilities:{},clientInfo:{name:"order",version:"1"}});
+    await page.fill("#message","核对领取与回复的到达顺序");await click("#sendFeedback");
+    await wait(()=>!feedbackSending);
+    await page.evaluate(()=>{
+      const original=window.fetch;
+      const roomCheck=window.roomCheck={original,cursors:[],marker:SessionDock.marker};
+      window.fetch=async function(input,init){
+        const route=new URL(input.url||input,location.href).pathname;
+        if(route.startsWith("/api/revision/"))await new Promise(r=>roomCheck.unblock=r);
+        if(route==="/api/agent/status"&&init?.body){
+          const cursor=JSON.parse(init.body).watch;
+          roomCheck.cursors.push(cursor===null);
+          if(roomCheck.cursors.length===1)await new Promise(r=>roomCheck.release=r);
+        }
+        return original.call(window,input,init);
+      };
+      AgentActivity.sync();
+    });
+    await wait(()=>window.roomCheck.release);
+    const m=await peer.tool("receive",{credential,timeout:3});
+    await peer.tool("ack",{credential,feedback_id:m.feedbackId});
+    assert(await page.evaluate(async()=>{await SessionDock.refresh();return roomCheck.marker!==SessionDock.marker}));
+    await peer.tool("reply",{credential,feedback_id:m.feedbackId,reply:"顺序核验已完成"});
+    await page.evaluate(()=>roomCheck.release());
+    await wait(()=>roomCheck.cursors.length>=2);
+    assert.deepEqual(await page.evaluate(()=>roomCheck.cursors.slice(0,2)),[true,true]);
+    await page.getByText("顺序核验已完成",{exact:true}).waitFor();
+    report.checks.push("overlapping receipt refresh does not consume a newer reply cursor");
+  }finally{
+    await page.evaluate(()=>{if(window.roomCheck){window.fetch=roomCheck.original;roomCheck.release?.();roomCheck.unblock?.()}});
+    await peer.close();
+  }
   assert.deepEqual(report.errors,[]);
   assert.deepEqual(report.layouts.filter(x=>x.failures.length).slice(0,4),[]);
   report.pass=true;

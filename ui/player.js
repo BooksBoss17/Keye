@@ -3,6 +3,7 @@ window.Classpage = (() => {
   const el = (tag, cls) =>
     Object.assign(document.createElement(tag), { className: cls || "" });
   const initialStyles = new WeakMap();
+  const fittedTextSizes = new WeakMap();
   function formula(text) {
     if (!text.trimStart().startsWith("<math")) return null;
     const tree = new DOMParser().parseFromString(text, "application/xml");
@@ -400,6 +401,35 @@ window.Classpage = (() => {
     if(img && obj.pptChroma)imageKey(img,obj.pptChroma);
     return box;
   }
+  function fitPlainText(face, size) {
+    // A plain label has no rich-text frame to fit it. Measure the actual
+    // clipping element, including soft line breaks, after it joins the canvas.
+    // Keep both the authored size and the object's geometry intact.
+    const text = face.firstChild;
+    const fit = () => {
+      if (!face.isConnected || face.firstChild !== text || !face.clientHeight || !face.clientWidth) return;
+      const fits = px => {
+        face.style.fontSize = px + "px";
+        return face.scrollHeight <= face.clientHeight && face.scrollWidth <= face.clientWidth;
+      };
+      if (fits(size)) {
+        fittedTextSizes.delete(face);
+        return;
+      }
+      let low = 1, high = size;
+      for (let i = 0; i < 12 && high - low > .05; i++) {
+        const mid = (low + high) / 2;
+        if (fits(mid)) low = mid;
+        else high = mid;
+      }
+      face.style.fontSize = low + "px";
+      fittedTextSizes.set(face, face.style.fontSize);
+    };
+    queueMicrotask(() => {
+      fit();
+      if (document.fonts?.status === "loading") document.fonts.ready.then(fit);
+    });
+  }
   function renderObject(obj, assetURL, live = false, wheelNavigation = false, resume = null) {
     const box = el("div", "layer"),
       face = el("div", "visual");
@@ -502,6 +532,10 @@ window.Classpage = (() => {
           return finishPpt(box,face,obj);
         }
         face.textContent = obj.text;
+        if (obj.type === "text" && obj.text && !obj.original && !obj.pptText &&
+            !obj.pptLines && !obj.pptDrawing && !obj.shape) {
+          fitPlainText(face, obj.size);
+        }
         if (obj.type === "text" && obj.original?.text === obj.text && Array.isArray(obj.pptLines)) {
           face.textContent = obj.pptLines.join("\n");
           face.style.whiteSpace = "pre";
@@ -669,6 +703,9 @@ window.Classpage = (() => {
     for (const node of animatedNodes) {
       if (!initialStyles.has(node)) initialStyles.set(node, node.style.cssText);
       node.style.cssText = initialStyles.get(node);
+      // Animation snapshots can precede the first layout or a webfont load.
+      // Restore the measured size as well when seeking or stepping backwards.
+      if (fittedTextSizes.has(node)) node.style.fontSize = fittedTextSizes.get(node);
       const counter = node.querySelector(".number-reveal");
       if (counter) counter.remove();
     }

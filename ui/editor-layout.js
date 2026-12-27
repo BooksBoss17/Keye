@@ -5,7 +5,7 @@ const EditorLayout = (() => {
   const canvas = byId("canvas"), percent = byId("zoom"), slider = byId("zoomSlider");
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
   const minZoom = Number(slider.min), maxZoom = Number(slider.max);
-  let manual = null, current = 100;
+  let manual = null, current = 100, fitPercent = 100;
 
   function fit(deck) {
     holder.classList.toggle("manual-zoom", manual !== null);
@@ -20,7 +20,8 @@ const EditorLayout = (() => {
     space.style.width = manual === null ? "100%" : "max(100%, " + deck.width * factor + "px)";
     space.style.height = manual === null ? "100%" : "max(100%, " + height * factor + "px)";
     current = Math.round(factor * 100);
-    percent.options[0].text = "适应窗口 · " + Math.round(automatic * 100) + "%";
+    fitPercent = Math.round(automatic * 100);
+    percent.options[0].text = "适应窗口 · " + fitPercent + "%";
     percent.querySelector("[data-custom]")?.remove();
     if (manual !== null && ![...percent.options].some(o => o.value === String(current))) {
       const custom = new Option(current + "%", String(current));
@@ -59,7 +60,11 @@ const EditorLayout = (() => {
   slider.oninput = () => setZoom(Number(slider.value));
   function stepZoom(sign, x, y) {
     const step = sign > 0 ? Math.floor(current / 10) + 1 : Math.ceil(current / 10) - 1;
-    setZoom(step * 10, x, y);
+    const target = step * 10;
+    // Include fit as a stop so reversing a zoom step returns the entire page
+    // to view, even when the fitted scale is between two ten-percent marks.
+    const crossesFit = (fitPercent - current) * sign > 0 && (target - fitPercent) * sign >= 0;
+    setZoom(crossesFit ? null : target, x, y);
   }
   byId("zoomIn").onclick = () => stepZoom(1);
   byId("zoomOut").onclick = () => stepZoom(-1);

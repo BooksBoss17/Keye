@@ -1,10 +1,22 @@
 /* Keep the slide scale and the left/right commands steady across selections. */
-:root { --app-height:42px; --ribbon-height:92px; }
+:root { --app-height:46px; --ribbon-height:92px; }
 :root:has(#workspace.view-boards) { --ribbon-height:0px; }
 body:has(#workspace.view-boards) #designRibbon { display:none; }
 body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px solid #e1e8f3; }
-.appbar .quick { min-height:31px; padding-block:4px; }
-.appbar #present { border-radius:6px; }
+.appbar .quick { min-height:34px; padding-block:4px; border-radius:7px; }
+.appbar #present { border-radius:7px; }
+.appbar .quick:not(.primary):enabled:hover { background:#e1ebf9; color:var(--keye-accent-ink); }
+.appbar .quick:focus-visible { outline-offset:-2px; }
+@media (min-width:900px) {
+  .appbar .quick-group:first-child .quick { min-width:34px; padding-inline:6px; }
+  .appbar .quick-group:first-child #historyToggle { min-width:26px; padding:0; }
+  .appbar #undo { margin-left:10px; position:relative; }
+  .appbar #undo::before {
+    content:""; position:absolute; left:-8px; top:6px; bottom:6px; width:1px;
+    background:#96abc9; pointer-events:none;
+  }
+  .appbar #present { padding-inline:16px; }
+}
 #save { position:relative; }
 #save[data-state]::after {
   content:""; position:absolute; right:calc(50% - 11px); bottom:calc(50% - 11px);
@@ -35,7 +47,7 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
 #commandBar button {
   display:inline-flex; flex-direction:column; align-items:center; justify-content:center;
   font:inherit; font-size:13px; line-height:1.3; white-space:nowrap;
-  padding:5px 8px; height:64px; gap:7px; border:0; border-radius:6px;
+  padding:5px 8px; height:64px; gap:7px; border:0; border-radius:8px;
 }
 #commandBar .ui-icon { width:22px; height:22px; color:var(--keye-accent-ink); }
 #commandBar button:disabled .ui-icon {color:inherit;}
@@ -43,7 +55,7 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
 #commandBar button[aria-pressed=true], #designBody .appearance button[aria-pressed=true] {
   color:var(--keye-accent-ink); background:var(--keye-tint);
 }
-#textTool span::after, #shapeTool span::after {
+#textTool span::after, #shapeTool span::after, #mediaTool span::after {
   content:""; display:inline-block; vertical-align:3px; margin-left:4px;
   width:5px; height:5px; border:solid currentColor; border-width:0 1.4px 1.4px 0;
   transform:rotate(45deg);
@@ -384,6 +396,12 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
 #dock #authoringScope label {height:23px;}
 #dock #authoringScope label:has(:checked) { color:#174fbe; font-weight:600; }
 #dock button:focus-visible {outline:2px solid #215ed1;outline-offset:1px;}
+/* Keep the actual model name readable when the conversation pane is narrow.
+   The full connection label remains available on hover and to screen readers. */
+@container chat (width < 355px) {
+  #dock .composer-model .model-prefix { display:none; }
+  #dock #effortPicker .effort-control { width:clamp(96px,calc(100cqw - 190px),140px); }
+}
 @container chat (width < 334px) {
   #dock .dock-head {margin-inline:4px; padding-inline:6px; gap:3px;}
   #dock #chatDelivery {font-size:11px; gap:4px; padding-inline:2px;}
@@ -451,7 +469,7 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
 #chatPane .reader-location { display:block; text-align:right; font-size:11px; margin:5px 2px 15px; }
 #chatPane .reader-heading { border-bottom:1px solid #e5ecf6; padding:0 0 5px; margin-bottom:8px; gap:6px; }
 #chatPane .reader-heading small { font-size:12px; white-space:normal; overflow-wrap:anywhere; line-height:1.6; }
-#chatPane .read-reply { font-size:12px; padding:3px; }
+#chatPane .read-reply { font-size:12px; padding:4px 7px; min-height:26px; border-radius:6px; }
 #chatPane .reader-preview { display:block; color:var(--keye-ink); line-height:1.75; white-space:normal; }
 #chatPane .reader-preview :is(pre,.reader-equation) { overflow:auto; background:var(--keye-mist); padding:8px; }
 #chatPane .reader-preview h3 { margin:9px 0 4px; font-size:14px; color:inherit; }
@@ -529,7 +547,8 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
 .appbar #focusEdit .ui-icon { width:16px; height:16px; }
 .appbar #focusEdit .fold-icon, #commandBar #focusEdit .expand-icon {display:none;}
 .appbar #inspectorToggle span { display:none; }
-@media(max-width:1150px) { .appbar #focusEdit span {display:none;} }
+@media(min-width:610px) { .appbar #focusEdit span {display:inline;} }
+@media(max-width:609px) { .appbar #focusEdit span {display:none;} }
 @media(min-width:641px) and (max-width:740px) {
   .appbar:has(#focusEdit) .quick-group button.quick { padding-inline:4px; }
 }
@@ -542,7 +561,7 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
   .appbar:has(#focusEdit) .quick-group button.quick { min-width:22px; padding-inline:1px; }
   .appbar:has(#focusEdit) #historyToggle { min-width:18px; }
 }
-#inspectorClose { color:#486589; outline-offset:-2px; }
+#inspectorClose { color:#486589; outline-offset:-2px; align-self:center; height:32px; border-radius:7px; }
 #inspectorClose .ui-icon { width:16px; height:16px; stroke-width:2.15; }
 #inspectorClose:is(:hover,:focus-visible) { color:var(--keye-accent-ink); background:var(--keye-tint); }
 @media(min-width:821px) {
@@ -617,7 +636,7 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
 #designBody .rt-tools { min-width:0; }
 /* Native, non-modal palettes. Keep the button and canvas fully visible. */
 .insert-group button[aria-expanded=true] { background:var(--keye-tint); color:var(--keye-accent-ink); }
-:is(#textTool,#shapeTool)[aria-expanded=true] span::after { transform:rotate(225deg); vertical-align:0; }
+:is(#textTool,#shapeTool,#mediaTool)[aria-expanded=true] span::after { transform:rotate(225deg); vertical-align:0; }
 .insert-menu {
   --menu-width:172px;
   --menu-size:min(var(--menu-width), 100vw - 16px);
@@ -631,8 +650,8 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
 }
 .insert-menu::backdrop { background:transparent; pointer-events:none; }
 .insert-menu .insert-choice {
-  display:flex; align-items:center; padding:0 10px; border-radius:5px;
-  gap:11px; width:100%; min-width:0; height:36px; font-size:13px;
+  display:flex; align-items:center; padding:0 11px; border-radius:7px;
+  gap:11px; width:100%; min-width:0; height:38px; font-size:13px;
 }
 .insert-menu .insert-choice:is(:enabled:hover,:focus-visible) {
   background:var(--keye-tint); color:var(--keye-accent-ink); outline-offset:-2px;
@@ -653,6 +672,80 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
 #shapeMenu svg { width:22px; height:22px; fill:#e2eeff; stroke-width:1.4; }
 #shapeMenu .insert-choice:hover svg { fill:#c2dafe; }
 
+/* Saved components share the ribbon anchor with local media import. */
+#mediaMenu {
+  --menu-width:676px; padding:0; overflow:visible;
+  font-weight:400; font-size:13px; text-align:left;
+}
+#mediaMenu button { display:flex; align-items:center; justify-content:center; padding:0 10px; height:32px; min-width:0; font-size:13px; border-radius:6px; white-space:nowrap; }
+#mediaMenu button[hidden] { display:none; }
+#mediaMenu button:enabled:is(:hover,:focus-visible) { background:var(--keye-tint); color:var(--keye-accent-ink); }
+#mediaMenu button[aria-pressed=true] { background:#e4efff; color:var(--keye-accent-ink); }
+#mediaMenu svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+.works-head,.works-bottom,.works-filters { display:flex; align-items:center; gap:5px; }
+.works-head { padding:9px 12px 9px 15px; border-bottom:1px solid var(--keye-line); }
+.works-head strong { font-size:15px; }
+#worksCount { font-size:12px; color:var(--keye-muted); margin-left:3px; }
+#mediaMenu #worksUpload {
+  margin-left:auto; background:var(--keye-accent); color:white; font-weight:600;
+}
+#mediaMenu #worksUpload:enabled:is(:hover,:focus-visible) { background:var(--keye-accent-hover); }
+#mediaMenu #worksRefresh {
+  gap:4px; min-width:34px; padding:0 8px; border:1px solid var(--keye-field-line); color:var(--keye-accent-ink);
+}
+#mediaMenu #worksRefresh svg { width:16px; height:16px; }
+@media(max-width:360px) { #worksRefresh span { display:none; } }
+.works-body { display:grid; grid-template-columns:minmax(218px,36%) minmax(0,1fr); height:clamp(222px,calc(100dvh - var(--menu-top) - 72px),335px); }
+.works-library,.works-view { display:flex; flex-direction:column; min-width:0; min-height:0; padding:12px; gap:9px; }
+.works-library { border-right:1px solid var(--keye-line); }
+#mediaMenu #worksSearch { font:inherit; width:100%; height:33px; flex:none; border:1px solid #cfdaeb; border-radius:6px; padding:0 9px; }
+#mediaMenu .works-filters button { flex:auto; padding:0 5px; font-size:12px; height:27px; }
+#worksList { min-height:0; overflow:auto; overscroll-behavior:contain; flex:1; }
+#mediaMenu .works-item { width:100%; height:auto; padding:8px; gap:9px; justify-content:flex-start; text-align:left; }
+.works-symbol { display:grid; place-items:center; width:30px; height:30px; flex:none; border:1px solid #dde8f7; background:#f5f9ff; color:var(--keye-accent); border-radius:6px; }
+.works-label { display:grid; gap:3px; min-width:0; }
+.works-label strong,.works-label small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.works-label strong { font-size:13px; font-weight:600; }
+.works-label small { font-size:11px; color:var(--keye-muted); }
+#worksStage { position:relative; flex:1; min-height:0; display:grid; place-items:center; background:#f5f8fc; border:1px solid #e0e8f2; border-radius:7px; }
+/* Keep interactive frames in their own compositor layer in Edge popovers. */
+#worksStage iframe { position:absolute; inset:0; width:100%; height:100%; border:0; transform:translateZ(0); z-index:1; background:white; }
+.works-note { display:grid; gap:7px; text-align:center; max-width:285px; line-height:1.65; padding:12px; }
+.works-note strong { font-size:14px; }
+.works-note span { color:var(--keye-muted); font-size:12px; }
+#mediaMenu #worksInsert { margin-left:auto; background:var(--keye-accent); color:white; padding:0 16px; }
+#mediaMenu #worksInsert:enabled:hover { background:var(--keye-accent-hover); }
+#mediaMenu #worksInsert:disabled { background:#e4ebf5; color:#627693; }
+#mediaMenu #worksBack { display:none; }
+#mediaMenu.no-works { --menu-width:380px; }
+#mediaMenu.no-works .works-body { display:block; height:auto; }
+#mediaMenu.no-works .works-library, #mediaMenu.no-works .works-bottom { display:none; }
+#mediaMenu.no-works .works-view { padding:0; }
+#mediaMenu.no-works #worksStage { min-height:78px; background:transparent; border:0; }
+#mediaMenu.no-works .works-note { max-width:320px; padding:12px; gap:3px; }
+@media(max-width:535px) {
+  .works-body { display:flex; flex-direction:column; height:auto; }
+  .works-library { border:0; padding-bottom:0; }
+  #worksList:not(:empty) { flex:0 0 109px; }
+  #worksStage { min-height:150px; }
+  .works-head { padding:7px 8px; }
+}
+
+@media(max-height:364px), (max-width:535px) and (max-height:570px) {
+  #mediaMenu:not(.no-works) .works-body {
+    display:block; height:clamp(144px,calc(100dvh - var(--menu-top) - 66px),312px);
+  }
+  #mediaMenu:not(.no-works) :is(.works-view,.works-library) { height:100%; border:0; padding:8px; gap:6px; }
+  #mediaMenu:not(.no-works) #worksStage { min-height:0; }
+  #mediaMenu:not(.no-works) #worksList { flex:1; }
+  #mediaMenu:not(.previewing):not(.no-works) .works-view,
+  #mediaMenu.previewing .works-library { display:none; }
+  #mediaMenu.previewing #worksBack { display:flex; }
+  #mediaMenu .works-bottom button { padding:0 6px; font-size:12px; }
+  #mediaMenu.no-results:not(.no-works) #worksList::before {
+    content:"没有匹配的作品"; display:block; color:var(--keye-muted); padding:10px;
+  }
+}
 #dialog:has(#renameSlide) { width:min(380px, 100vw - 28px); }
 #renameSlide { width:100%; }
 @media(max-width:1400px) {
@@ -740,4 +833,52 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
   .mark-tools {gap:0;}
   .tools .mark-tools button {min-width:32px; padding-inline:3px;}
   .mark-tools button > span {display:none;}
+}
+
+/* Keep focus, hover and menu states inside their hit boxes, including
+   when the side panels have been resized independently of the window. */
+.ribbon-strip :is(.tools,#commandBar) button:focus-visible,
+.rail button:focus-visible, .panel-tabs button:focus-visible,
+.canvas-zoom button:focus-visible { outline-offset:-2px; }
+.tools .mark-tools button, .tools .insert-group button { border-radius:8px; }
+.rail-head > button, .rail footer button, .canvas-zoom button {
+  display:inline-flex; align-items:center; justify-content:center;
+  border-radius:6px; padding:0; color:var(--keye-text);
+}
+.rail-head > button svg,.rail footer button svg,.canvas-zoom button svg {
+  width:16px; height:16px; stroke-width:1.85; pointer-events:none;
+}
+.rail-head > button:enabled:hover, .canvas-zoom button:enabled:hover,
+.rail footer button:enabled:hover { background:var(--keye-tint); color:var(--keye-accent-ink); }
+#delpage:enabled:hover { background:#fff0ef; color:#af302e; }
+@container rail (width >= 150px) {
+  .rail footer { padding:6px 10px 6px 6px; gap:2px; }
+  .rail footer button { min-height:30px; font-size:12px; padding-inline:3px; white-space:nowrap; }
+  .rail footer :is(#pageup,#pagedown) { width:27px; }
+}
+@container rail (width >= 184px) {
+  .rail-head > button { width:29px; min-height:30px; }
+  .rail footer { gap:4px; }
+  .rail footer :is(#pageup,#pagedown) { width:30px; }
+  .rail footer :is(#duppage,#delpage) { padding-inline:6px; }
+}
+@media(min-width:1236px) and (min-height:541px) {
+  .ribbon-strip .tools { --spread:clamp(1px,(100vw - 1220px)*.082,16px); }
+  .tools .insert-group > button { font-size:13px; padding-inline:7px; gap:7px; }
+  .tools .mark-tools button { padding-inline:7px; }
+  #commandBar { gap:3px; }
+  #commandBar button { font-size:13px; }
+}
+@media(min-width:1440px) and (min-height:541px) {
+  .tools .insert-group > button { min-width:67px; }
+  #commandBar button { min-width:65px; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .appbar .quick, .rail-head > button, .rail footer button,
+  .ribbon-strip .tools button, #commandBar button, .panel-tabs button,
+  .canvas-zoom button, .insert-choice { transition:background-color .11s,color .11s,border-color .11s; }
+}
+@media(forced-colors:active) {
+  :is(#commandBar,.mark-tools,.insert-group) :is([aria-pressed=true],[aria-expanded=true]),
+  .panel-tabs .on { outline:2px solid Highlight; outline-offset:-2px; }
 }

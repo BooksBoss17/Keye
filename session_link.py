@@ -488,6 +488,15 @@ def receive(store, credential, timeout=20, stop=None):
 
 
 def _receive(store,credential,timeout,stop,wait):
+    if not timeout:
+        return _listen(store, credential, timeout, stop, wait, None)
+    # An idle connection observes external commits without contending for a
+    # write lock or repeatedly deserializing the document and opening SQLite.
+    with store.db() as observer:
+        return _listen(store, credential, timeout, stop, wait, observer)
+
+
+def _listen(store,credential,timeout,stop,wait,observer):
     deadline=time.monotonic()+timeout
     generation = None
     def crossed_stop(db, binding):
@@ -508,6 +517,8 @@ def _receive(store,credential,timeout,stop,wait):
             if not wait.open(db,binding):
                 return {"status":"cancelled","next":chat_delivery.TIMEOUT_NOTE}
     while True:
+        if observer is not None:
+            version = observer.execute("PRAGMA data_version").fetchone()[0]
         with store.db() as db:
             binding = authorize(db,credential)
             if not wait.valid(db,binding):
@@ -587,9 +598,15 @@ def _receive(store,credential,timeout,stop,wait):
                         "objectCount":len(ids),"redelivery":m["state"]!="queued",**authoring}
         remaining = deadline-time.monotonic()
         if remaining<=0: return {"status":"timeout"}
-        interval=min(.25,remaining)
-        if stop is None: time.sleep(interval)
-        elif stop.wait(interval): return {"status":"cancelled"}
+        recheck = min(deadline, time.monotonic() + .25)
+        while (remaining := recheck-time.monotonic()) > 0:
+            interval = min(.022, remaining)
+            if stop is None:
+                time.sleep(interval)
+            elif stop.wait(interval):
+                return {"status":"cancelled"}
+            if observer.execute("PRAGMA data_version").fetchone()[0] != version:
+                break
 
 
 def ack(store, credential, feedback_id):

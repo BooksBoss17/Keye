@@ -386,6 +386,79 @@ class Store:
                 db.execute("INSERT INTO opened_sources VALUES(?,?)", (fingerprint, key))
         return key
 
+    # A newly opened local file has a synced revision but no explicit save yet.
+    # Never use decks.revision here: it may include unsaved edits.
+    _SAVED_WORKS = """
+        SELECT d.id AS deck, v.revision, v.body
+        FROM decks d
+        LEFT JOIN document_saves s ON s.deck=d.id AND s.saved_ms>0
+        LEFT JOIN working_file_sync w ON w.deck=d.id
+        JOIN versions v ON v.deck=d.id AND v.revision=coalesce(s.revision,w.revision)
+        WHERE NOT EXISTS (SELECT 1 FROM guide_deliveries g WHERE g.deck=d.id)
+    """
+
+    @staticmethod
+    def _work_steps(slide, oid):
+        # Keep the object's own actions. Page entrances, timings for other
+        # objects, and group membership belong to the source slide.
+        return [s for s in slide["steps"] if s["target"]==oid and s["effect"]=="component"]
+
+    def saved_works(self):
+        """Build the picker on demand without copying media or opening decks."""
+        seen = set()
+        items = []
+        with self.db() as db:
+            db.execute("BEGIN")
+            rows = db.execute(self._SAVED_WORKS + """
+                AND instr(v.body, '"component"')>0
+                ORDER BY s.saved_ms DESC, d.rowid DESC""")
+            for key, rev, body in rows:
+                doc = json.loads(body)
+                for number, pid in enumerate(doc["order"], 1):
+                    slide = doc["slides"][pid]
+                    for oid in slide["order"]:
+                        obj = slide["elements"][oid]
+                        if obj["type"] != "component":
+                            continue
+                        html = obj["html"]
+                        if isinstance(html, str):
+                            webgl = any(k in html for k in ("THREE.", "WebGLRenderer", "<model-viewer", "BABYLON."))
+                        else:
+                            # Large sources are already content-addressed. Do not
+                            # inflate their stored parts for a list of names.
+                            webgl = False
+                        steps = self._work_steps(slide, oid)
+                        behavior = {k: obj[k] for k in ("parameters","dependencies","actions","entryAction",
+                                    "playbackMode","localPlayback","rememberState","poster","asset") if k in obj}
+                        behavior["steps"] = [{k:v for k,v in step.items() if k!="target"} for step in steps]
+                        identity = (revision_content.source_digest(obj),
+                                    hashlib.sha256(json.dumps(behavior, sort_keys=True, ensure_ascii=False).encode()).digest())
+                        if identity in seen:
+                            continue
+                        seen.add(identity)
+                        model = webgl or any(dep["id"].split("@")[0] in {"three","orbit-controls","gltf-loader"}
+                                             for dep in obj.get("dependencies", ()))
+                        items.append(dict(deck=key, revision=rev, page=pid, object=oid, number=number,
+                                          title=doc["title"], slide=slide["title"], name=obj["name"],
+                                          kind="3D 模型" if model else "互动演示"))
+        return items
+
+    def saved_work(self, key, revision, page, oid):
+        """Return one self-contained object from the exact saved revision."""
+        with self.db() as db:
+            db.execute("BEGIN")
+            found = db.execute(self._SAVED_WORKS + " AND d.id=? AND v.revision=?",
+                               (key, revision)).fetchone()
+            check(found, "来源课件已更新或删除，请刷新本机作品。")
+            doc = json.loads(found["body"])
+            slide = doc["slides"].get(page)
+            obj = slide and slide["elements"].get(oid)
+            check(obj and obj["type"]=="component", "未找到这件作品，请刷新后重试。")
+            single = {"slides":{page:{"elements":{oid:obj}}}}
+            revision_content.hydrate(db, key, single)
+            self.verify_assets(db, single)
+            return {"component":obj, "steps":self._work_steps(slide, oid)}
+
     def library(self):
         with self.db() as db:
             return [

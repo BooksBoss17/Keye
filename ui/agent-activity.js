@@ -12,6 +12,8 @@ const AgentActivity = (() => {
   let handoff = null, historyKey = "";
   const text = (node, value) => { if (node.textContent !== value) node.textContent = value; };
   let generation = 0, key = "", timer, frame, lastSeq = null, current = null;
+  let watch = null, pendingRead = null;
+  let interruptNotice = "";
   let options = {}, pool = [], chosen = "", busy = false, disconnected = false;
   let previousBounds = "", previousTarget = "", marked = [], lastList = "", changes = new Map(), paused = new Map(), hidden = new Set();
 
@@ -25,6 +27,9 @@ const AgentActivity = (() => {
   }
 
   function reset() {
+    pendingRead?.abort();
+    interruptNotice = "";
+    watch = null;
     ApiTimeline.reset();
     AgentInbox.reset();
     ++generation;
@@ -136,8 +141,10 @@ const AgentActivity = (() => {
     const first = slide?.elements[target.objects?.[0]];
     const name = first?.name || ({text:"文本",image:"图片",shape:"形状",component:"互动组件"})[first?.type];
     const page = index >= 0 ? "第 "+(index + 1)+" 页" : "";
-    return [page, target.pageCount > 1 ? "涉及 "+target.pageCount+" 页" : "",
-            target.objectCount > 1 ? target.objectCount+" 个对象" : name, target.label].filter(Boolean).join(" · ");
+    const pages = target.pageCount > 1 ? "涉及 "+target.pageCount+" 页" : "";
+    const objects = target.objectCount > 1 ?
+      (pages ? "" : "本次涉及 ")+target.objectCount+" 个对象" : name;
+    return [page, pages, objects, target.label].filter(Boolean).join(" · ");
   }
 
   // Show only confirmed writes from this room, never inferred tool calls.
@@ -154,13 +161,16 @@ const AgentActivity = (() => {
       const events = steps.get(box.closest(".feedback").dataset.message) || [];
       const count = options.showAgentEdits === false ? 0 :
         Math.max(Number(box.dataset.count), events.at(-1)?.steps || 0);
-      const key = count + "/" + (events.at(-1)?.revision ?? "");
+      const revision = events.at(-1)?.revision;
+      const historical = revision == null || revision < S.revision;
+      const key = count + "/" + (revision ?? "") + "/" + historical;
       if (box.dataset.stamp === key) continue;
       box.dataset.stamp = key;
       box.hidden = !count;
       changed = true;
       if (!count) continue;
-      const heading = nodes("summary", "已写入 " + count + " 步");
+      const heading = nodes("summary", (historical ? "历史记录 · " : "") + "已写入 " + count + " 步");
+      if (historical) heading.title = "这是当时的写入记录，撤销或继续修改后请以当前画布为准";
       if (box.dataset.entireDeck && events.length) {
         const touched = new Set(events.flatMap(ev => ev.target?.pages || []));
         const partial = events.length < count || events.some(ev =>
@@ -168,7 +178,9 @@ const AgentActivity = (() => {
         if (touched.size) heading.textContent += " · 涉及" + (partial ? "至少 " : " ") + touched.size + " 页";
       }
       if (!events.length) {
-        box.replaceChildren(nodes("small", heading.textContent));
+        const label = nodes("small", heading.textContent);
+        label.title = heading.title;
+        box.replaceChildren(label);
         continue;
       }
       const details = nodes("details");
@@ -312,10 +324,34 @@ const AgentActivity = (() => {
     stop.disabled = undo.disabled = jobs.disabled = busy;
     text(stop.querySelector("b"),busy && job.active ? "打断中" : "打断");
     stop.title = "打断当前任务并保留已写入的修改";
+    if (!stale && !stop.hidden && !busy && job.phase==="processing" && job.kind!=="direct") {
+      reportInterruptButton(job);
+    } else interruptNotice = "";
     undo.hidden = !job.canUndo || stale || job.revision !== S.revision;
     dismiss.hidden = job.active;
     if (!busy && rich) navigate();
     reposition();
+  }
+
+  function reportInterruptButton(job) {
+    const deck = key, room = SessionDock.room, task = job.id, stamp = [deck,room,task].join("/");
+    if (!room || document.hidden || interruptNotice === stamp) return;
+    interruptNotice = stamp;
+    // Wait for a paint and verify pointer access. A hidden, collapsed or
+    // covered button must not shorten the pre-commit cancellation window.
+    requestAnimationFrame(() => requestAnimationFrame(async () => {
+      if (interruptNotice !== stamp) return;
+      const rect = stop.getBoundingClientRect();
+      if (document.hidden || stop.disabled || !rect.width || !rect.height ||
+          !stop.contains(document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2))) {
+        interruptNotice = "";
+        return;
+      }
+      try {
+        const data = await api("/api/agent/interrupt-visible",{deck,room,task});
+        if (!data.recorded && interruptNotice === stamp) interruptNotice = "";
+      } catch { if (interruptNotice === stamp) interruptNotice = ""; }
+    }));
   }
 
   function cancelledFeedback(id) {
@@ -353,23 +389,46 @@ const AgentActivity = (() => {
     if (data.events.some(e => e.revision != null)) updateTranscript();
   }
 
-  async function poll(epoch) {
+  async function poll(epoch, immediate = true) {
     if (!key || key !== docId || epoch !== generation) return;
-    const room = SessionDock.room;
+    const room = SessionDock.room, marker = SessionDock.marker, id = key;
+    const live = !document.hidden;
+    let resync = false;
+    const controller = new AbortController();
+    pendingRead?.abort();
+    pendingRead = controller;
+    const expire = setTimeout(() => controller.abort(), 4500);
     try {
       if (room) {
-        const data = await api("/api/agent/status",{deck:key,room,since:lastSeq,viewSince:ApiTimeline.cursors()},{signal:AbortSignal.timeout(4500)});
-        if (epoch !== generation || room !== SessionDock.room) return;
+        const data = await api("/api/agent/status",{
+          deck:id, room, since:lastSeq, viewSince:ApiTimeline.cursors(),
+          ...(live ? {watch:immediate ? null : watch,sessionSince:marker} : {})
+        },{signal:controller.signal});
+        if (epoch !== generation || room !== SessionDock.room || id !== docId) return;
+        // A receipt refresh and the live read can finish in either order.
+        // If the room changed independently, the response may be newer OR
+        // older. Don't consume its cursor without applying the same snapshot.
+        if (data.session && marker !== SessionDock.marker && data.session.marker !== SessionDock.marker) {
+          resync = true;
+          return;
+        }
+        watch = data.watch || null;
+        if (data.session && marker === SessionDock.marker) SessionDock.update(data.session,id);
         receive(data);
+        if (data.revision > S.revision && !sending && !drag && !StudioTextEditor.active &&
+            (!document.querySelector("dialog[open]") || el("sessionSheet"))) await refresh();
       }
     } catch {
       if (epoch !== generation) return;
+      watch = null;
       disconnected = true;
       AgentInbox.offline();
       show();
     } finally {
-      if (epoch === generation) timer = setTimeout(() => poll(epoch), disconnected ? 1100 :
-        document.hidden ? 1200 : current?.active ? 235 : 460);
+      clearTimeout(expire);
+      if (pendingRead === controller) pendingRead = null;
+      if (epoch === generation) timer = setTimeout(() => poll(epoch,resync), resync ? 0 : disconnected ? 800 :
+        document.hidden ? 1200 : watch ? 18 : current?.active ? 235 : 460);
     }
   }
 
@@ -460,6 +519,13 @@ const AgentActivity = (() => {
     clearTimeout(timer);
     await poll(++generation);
   }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
+  window.addEventListener("pageshow", e => { if (e.persisted) sync(); });
+  window.addEventListener("pagehide", () => {
+    ++generation;
+    clearTimeout(timer);
+    pendingRead?.abort();
+  });
   return {reset, start, pause, preferences, reposition, sync, updateTranscript,
     get interruptAllowed(){return options.allowAgentInterrupt ?? workspaceOptions.allowAgentInterrupt ?? true;},
     deliveryChanged:()=>{if(current?.phase==="queued")show();}};

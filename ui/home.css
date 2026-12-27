@@ -961,3 +961,28 @@ body:has(#homePlayer[open]) { overflow: hidden; }
 #problemFileError,#problemUpload {font-size:13px;margin-top:9px;line-height:1.5}
 #problemFileError {color:#a03919}
 #problemUpload {color:var(--keye-accent-ink)}
+
+/* Common rhythm for library commands, search and segmented controls. */
+.sidebar nav button, .sidebar .file-actions button { border-radius:8px; }
+.sidebar nav button:focus-visible, .file-actions button:focus-visible,
+.toolbar button:focus-visible, #homeSettings:focus-visible, #homeQuick button:focus-visible {
+  outline-width:2px; outline-offset:1px;
+}
+.toolbar .segments button:focus-visible { outline-offset:-2px; }
+.toolbar .search:focus-within { box-shadow:0 0 0 3px #2463ce18; }
+.toolbar :is(#batch,.segments,.search), #homeSettings { border-radius:8px; }
+.file-actions > button svg, .toolbar button svg { flex:none; pointer-events:none; }
+@media (min-width:821px) and (min-height:521px) {
+  .toolbar { align-items:center; gap:10px; }
+  .toolbar #batch, .toolbar .search, .toolbar .segments, #homeSettings { min-height:38px; }
+  .toolbar .search input { padding-block:8px; }
+  #sort button, .toolbar .view button { height:30px; border-radius:5px; }
+  .sidebar .file-actions button { min-height:42px; }
+}
+@media (max-width:560px) {
+  #convertPpt svg { display:none; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .file-actions button, .sidebar nav button, #batch, .toolbar .search,
+  #homeSettings, #homeQuick button { transition:background-color .12s,border-color .12s,color .12s,box-shadow .12s; }
+}

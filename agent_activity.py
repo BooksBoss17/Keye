@@ -37,6 +37,16 @@ CREATE TABLE IF NOT EXISTS agent_receipts(
 CREATE TABLE IF NOT EXISTS agent_events(
  seq INTEGER PRIMARY KEY AUTOINCREMENT,deck TEXT,id TEXT,phase TEXT,target TEXT,steps INTEGER,revision INTEGER);
 CREATE INDEX IF NOT EXISTS agent_event_stream ON agent_events(deck,seq);
+CREATE TABLE IF NOT EXISTS agent_interrupt_window(
+ deck TEXT, id TEXT, room TEXT, client TEXT, shown REAL NOT NULL,
+ PRIMARY KEY(deck,id,room));
+CREATE TRIGGER IF NOT EXISTS end_interrupt_window AFTER UPDATE OF phase ON agent_runs
+ WHEN NEW.phase != 'processing' BEGIN
+ DELETE FROM agent_interrupt_window WHERE deck=OLD.deck AND id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS drop_interrupt_window AFTER DELETE ON agent_runs BEGIN
+ DELETE FROM agent_interrupt_window WHERE deck=OLD.deck AND id=OLD.id;
+END;
 CREATE TRIGGER IF NOT EXISTS remove_agent_runs AFTER DELETE ON decks BEGIN
  DELETE FROM agent_runs WHERE deck=OLD.id;
  DELETE FROM agent_receipts WHERE deck=OLD.id;
@@ -298,21 +308,47 @@ def preparing(store, deck, task, *, api=False):
         transition(db, deck, task, "processing")
 
 
-def _visible(store, db, deck, row):
-    options = store.workspace_options(connection=db)
-    if not (options["allowAgentInterrupt"] or options["showAgentEdits"]):
-        return False
-    return db.execute("""SELECT 1 FROM editor_room_leases e WHERE e.deck=? AND e.seen>?
-                 AND (?='' OR e.room=(SELECT room FROM session_links WHERE id=?)) LIMIT 1""",
-                      (deck, time.time()-45, row["link"], row["link"])).fetchone()
+def interrupt_visible(store, deck, room, task):
+    """Credit only a live editor's rendered stop button, never time spent queued."""
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = _owner(db, deck, room, task)
+        if (row["phase"] != "processing" or row["kind"] not in ("session", "api", "feedback")
+                or not store.workspace_options(connection=db)["allowAgentInterrupt"]):
+            return {"recorded": False}
+        lease = db.execute("""SELECT client FROM editor_room_leases
+                              WHERE deck=? AND room=? AND seen>?""",
+                           (deck, room, time.time()-45)).fetchone()
+        if not lease:
+            return {"recorded": False}
+        db.execute("""INSERT INTO agent_interrupt_window(deck,id,room,client,shown)
+                    VALUES(?,?,?,?,?)
+                    ON CONFLICT(deck,id,room) DO UPDATE SET client=excluded.client,shown=excluded.shown
+                    WHERE client<>excluded.client""",
+                   (deck, task, room, lease[0], time.monotonic()))
+        return {"recorded": True}
 
 
-def _review(store, deck, task, visible):
-    # Legacy callers deliver an entire atomic edit in one call. Give a live
-    # editor a brief cancellation window outside the write lock. No page is
-    # changed or partially applied during this time. Batch/CLI use has no delay.
-    if visible:
-        deadline = time.monotonic() + REVIEW_SECONDS
+def _review_delay(store, db, deck, row):
+    if not store.workspace_options(connection=db)["allowAgentInterrupt"]:
+        return 0
+    live = db.execute("""SELECT count(*),min(w.shown) FROM editor_room_leases e
+                 LEFT JOIN agent_interrupt_window w ON w.deck=e.deck AND w.room=e.room
+                     AND w.client=e.client AND w.id=?
+                 WHERE e.deck=? AND e.seen>?
+                 AND (?='' OR e.room=(SELECT room FROM session_links WHERE id=?))""",
+                      (row["id"], deck, time.time()-45, row["link"], row["link"])).fetchone()
+    if not live[0]:
+        return 0
+    elapsed = max(0, time.monotonic() - live[1]) if live[1] is not None else 0
+    return max(0, REVIEW_SECONDS - elapsed)
+
+
+def _review(store, deck, task, delay):
+    # A one-shot write still gets its full cancellation window outside the lock.
+    # A visible running task may already have offered that window during generation.
+    if delay > 0:
+        deadline = time.monotonic() + delay
         while time.monotonic() < deadline:
             time.sleep(min(.12, max(0, deadline-time.monotonic())))
             with store.db() as db:
@@ -347,9 +383,9 @@ def preview(store, deck, task, edits):
         row = _row(db, deck, task)
         if row["phase"] == "done":
             return  # session_reply retry still needs its original receipt check
+        delay = _review_delay(store, db, deck, row)
         transition(db, deck, task, "editing", target=describe(edits))
-        visible = _visible(store, db, deck, row)
-    _review(store, deck, task, visible)
+    _review(store, deck, task, delay)
 
 
 def finish_feedback(db, deck, cmd, revision):
@@ -473,14 +509,15 @@ def edit(store, deck, cmd):
             row = _row(db, deck, task)
             check(row["kind"] in ("api", "feedback"), "绑定留言请使用 studio_session_reply")
             _active(row)
+            delay = _review_delay(store, db, deck, row)
             transition(db, deck, task, "editing", target=target)
         else:
             row = _insert(db, deck, task, "legacy", "Agent", "editing", target, signature=_hash(cmd))
             check(row["signature"] == _hash(cmd), "请求 ID 已用于其他操作")
             _active(row)
-        visible = _visible(store, db, deck, row)
+            delay = _review_delay(store, db, deck, row)
     try:
-        _review(store, deck, task, visible)
+        _review(store, deck, task, delay)
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM requests WHERE deck=? AND id=?", (deck, req)).fetchone():
@@ -500,12 +537,13 @@ def edit(store, deck, cmd):
 
 class ApiView:
     """Window-local, best-effort display. Never put these objects into feedback or ACP history."""
-    def __init__(self):
+    def __init__(self, notify=None):
         self.lock = threading.Lock()
         self.traces = {}
+        self.notify = notify
 
     def start(self, task):
-        trace = _Trace()
+        trace = _Trace(self.notify)
         with self.lock:
             self.traces[task] = trace
             if len(self.traces) > 6:
@@ -537,8 +575,9 @@ class ApiView:
 class _Trace:
     # The producer only appends short records or swaps a validated immutable document.
     # Rendering, projecting one slide and serializing happen on a separate HTTP thread.
-    def __init__(self):
+    def __init__(self, notify=None):
         self.lock = threading.Lock()
+        self.notify = notify
         self.events = deque()
         self.seq = self.chars = 0
         self.draft = None
@@ -555,11 +594,15 @@ class _Trace:
         self.chars += len(text)
         while len(self.events)>4096 or self.chars>196608:
             self.chars -= len(self.events.popleft()[2])
+        if self.notify:
+            self.notify()
 
     def count(self, size, tools):
         with self.lock:
             if not self.closed:
                 self.generating = ("正在生成工具参数" if tools else "正在生成答复")+f" · {size:,} 字符"
+                if self.notify:
+                    self.notify()
 
     def thought(self, text):
         with self.lock:
@@ -588,6 +631,8 @@ class _Trace:
         with self.lock:
             self.draft = None
             self.closed = True
+            if self.notify:
+                self.notify()
 
     def read(self, cursor, live):
         with self.lock:

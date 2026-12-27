@@ -198,7 +198,40 @@ async function table(){
      await p.goto(url.href);
     }
     await p.locator("#canvas .layer").first().waitFor({timeout:16000});
-    if(scenario==="basic")await basic();
+    if(scenario==="basic"){
+      const results=await p.evaluate(async()=>{
+        const sample={type:"text",x:0,y:0,w:770,h:58,size:30,color:"#172d49",fill:"transparent",
+          rotation:0,align:"left",bold:false,font:"Microsoft YaHei",name:"核对"};
+        const frame=document.createElement("div");
+        frame.style.cssText="position:fixed;left:-3000px;top:0;visibility:hidden";
+        document.body.append(frame);
+        try{
+          const texts=["核对：内角70°与外角110°互补；三角形内角和为180°，答案正确。",
+            "第一行\n第二行\n完整的第三行","短标题"];
+          const items=texts.map(text=>({...sample,text}));
+          const boxes=items.map(item=>Classpage.renderObject(item));
+          frame.append(...boxes);
+          frame.style.width="960px";frame.style.height="540px";
+          boxes.forEach((box,i)=>box.dataset.object="item"+i);
+          const slide={elements:Object.fromEntries(items.map((item,i)=>["item"+i,item])),
+            steps:[{target:"item1",trigger:"click",effect:"in-Fade",delay:0,duration:.2}]};
+          Classpage.animate(frame,slide,0,true);
+          await document.fonts.ready;await new Promise(r=>requestAnimationFrame(r));
+          Classpage.animate(frame,slide,1,true);
+          Classpage.animate(frame,slide,0,true);
+          Classpage.animate(frame,slide,1,true);
+          return boxes.map((box,i)=>{
+            const face=box.querySelector(".visual");
+            return {dx:face.scrollWidth-face.clientWidth,dy:face.scrollHeight-face.clientHeight,
+              value:parseFloat(face.style.fontSize),original:items[i].size,text:face.textContent===texts[i]};
+          });
+        }finally{frame.remove()}
+      });
+      assert(results.every(r=>r.text && r.original===30 && r.dx<=0 && r.dy<=0));
+      assert(results[1].value<30 && results[2].value===30);
+      ok("普通文本自动换行和手动换行不裁切，短标签和文稿字号保持不变");
+      await basic();
+    }
     else if(scenario==="both")await wps();
     else if(scenario==="old-frame16")await legacy();
     else if(scenario.includes("table."))await table();

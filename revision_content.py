@@ -147,6 +147,12 @@ def _read_part(db, key, part, remaining):
     return raw
 
 
+def source_digest(obj):
+    """Read the stored content id without loading large local parts."""
+    source = obj["html"]
+    return _hash(source.encode("utf8")) if isinstance(source, str) else source[_TAG]
+
+
 def hydrate(db, key, doc):
     """Only hydrate private DB rows, never client-supplied JSON or imported files."""
     for page in doc.get("slides", {}).values():

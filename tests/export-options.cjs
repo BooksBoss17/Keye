@@ -29,7 +29,8 @@ const headers = {Authorization:"Bearer "+new URLSearchParams(url.hash.slice(1)).
         report.requests.push(u.pathname.split("/")[2]+u.search);
     });
     await p.goto(url.href);
-    await p.waitForSelector("#feedbackContext:not(:empty)");
+    await p.waitForSelector("#export:enabled");
+    await p.waitForFunction(()=>typeof S!=="undefined" && S?.deck?.title==="导出验证");
     const dialog=p.getByRole("dialog",{name:"导出幻灯片"});
     const choice=value=>dialog.locator('input[value="'+value+'"]');
     async function check(value){

@@ -766,6 +766,10 @@ button:focus-visible {
   margin: 0 0 4px; min-height: 32px; padding: 6px 9px; text-align: left; overflow-wrap: anywhere;
 }
 #panelbody .chip[data-type]::before { width: 18px; flex: none; text-align: center; }
+#panelbody .chip .layer-label {
+  min-width:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  line-height:1.45; overflow:hidden; overflow-wrap:anywhere;
+}
 #inspectorToggle, #inspectorClose { display: none; }
 #pending:not(:empty) { font: 11px system-ui; border-radius: 4px; background: var(--keye-tint); padding: 1px 4px; }
 #pending:empty { display: none; }
@@ -909,7 +913,7 @@ button:focus-visible {
 .option-row { display: flex; align-items: center; gap: 9px; padding: 6px 0; color: var(--ink); font-size: 14px; }
 .option-row input { width: 16px; height: 16px; accent-color: var(--keye-accent); }
 @media (max-width: 1120px) {
-  .appbar { gap: 5px; padding: 0 9px; }
+  .appbar { gap: 5px; padding: 0 clamp(9px,calc(10vw - 76px),18px); }
   .appbar .quick { padding: 4px 7px; }
   .tools { padding: 4px 8px; }
   #workspace { grid-template-columns: var(--rail-width,125px) minmax(0,1fr) var(--panel-width,255px); }
@@ -1001,12 +1005,19 @@ dialog.motion-gallery {
 .timeline-head { justify-content: space-between; padding: 0 2px; }
 #panelbody .timeline-head h3 { margin: 3px 0; }
 .timeline-count { color: var(--mute); font-size: 12px; }
-.timeline-actions { display: flex; flex-wrap: wrap; gap: 3px; margin: 9px 0 12px; }
-.timeline-actions button { font-size: 12px; padding: 5px 6px; }
-.timeline-actions .primary { padding: 5px 10px; }
-@container inspector (width < 355px) {
-  .timeline-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 6px; }
-  .timeline-actions button, .timeline-actions .primary { padding:5px 2px; min-height:30px; }
+.timeline-actions {
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 6px; margin: 9px 0 12px;
+}
+.timeline-actions button, .timeline-actions .primary {
+  min-height: 32px; font-size: 12px; padding: 5px 2px;
+}
+.timeline-actions .outline:not(:disabled) { color: var(--keye-accent-ink); border-color: var(--keye-tint-line); }
+.timeline-actions .outline:disabled, .timeline-actions .primary:disabled {
+  background: var(--keye-mist); border-color: var(--line); color: var(--mute); opacity: .74;
+}
+@container inspector (width < 380px) {
+  .timeline-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 .motion-empty { color: var(--mute); font-size: 12px; margin: 14px 2px; }
 .timeline-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
@@ -1022,7 +1033,11 @@ dialog.motion-gallery {
 .step-number { min-width: 16px; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--keye-muted); }
 .step-caption { min-width: 0; display: grid; gap: 2px; }
 .step-caption strong,.step-caption small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.step-caption strong { font-weight: 550; font-size: 12px; }
+.step-caption strong {
+  font-weight:550; font-size:12px; line-height:1.4;
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  white-space:normal; overflow-wrap:anywhere;
+}
 .step-caption small { font-size: 11px; color: var(--keye-muted); }
 .step-options { width:30px; padding:1px 4px; min-height:30px; font-size:17px; }
 .step-options:not(:disabled):hover { color:var(--keye-accent-ink); box-shadow:inset 0 0 0 1px var(--keye-tint-line); }

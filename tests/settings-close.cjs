@@ -41,8 +41,6 @@ async function exercise(id,trigger,key) {
     for (const tab of tabs) {
       const name=await tab.getAttribute("id");
       await tab.click();
-      if(name.endsWith("-resources"))
-        await p.waitForFunction(()=>[...document.querySelectorAll(".resource-tile img")].filter(e=>e.clientWidth).filter(e=>e.naturalWidth).length===6);
       await close.hover();
       const first=await layout(modal,0);
       const rows=[first];
@@ -59,7 +57,6 @@ async function exercise(id,trigger,key) {
         assert(r.overflow<=1,JSON.stringify(r));
         assert(Math.abs(r.scroll-r.room*r.where)<=1.1,JSON.stringify(r));
       }
-      if(first.category==="resources" && width>=900 && height>=600) assert(first.room<=1, JSON.stringify(first));
     }
     await target.click();
     await layout(modal,1);
@@ -102,14 +99,14 @@ async function exercise(id,trigger,key) {
     if(baseline)assert(result.gaps.every(x=>x<0),JSON.stringify(result.gaps));
     else {
       const tabs={
-        librarySettings:["about","agent","animation","cache","format","library","resources","versions"],
-        editorSettings:["agent","animation","canvas","keys","resources","versions"],
+        librarySettings:["about","agent","animation","cache","format","library","versions"],
+        editorSettings:["agent","animation","canvas","keys","versions"],
       };
       for (const [width,height,scale] of sizes) for (const [id,expected] of Object.entries(tabs)) {
         const measured=result.measurements.filter(m=>m.id===id && m.width===width && m.height===height && m.scale===scale);
         assert.deepEqual(measured.map(m=>m.category).sort(),expected);
       }
-      assert.equal(result.gaps.length,14*sizes.length);
+      assert.equal(result.gaps.length,12*sizes.length);
     }
     console.log("Layouts",result.gaps.length,"gaps",Math.min(...result.gaps),Math.max(...result.gaps));
     result.pass=true;

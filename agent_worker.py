@@ -457,7 +457,10 @@ def watch(store, config=None, stop=None, deck_id=None, identity=None):
     if not identity:
         model_profiles.vision_test(config)
     failures = {}
+    incoming = config.get("_incoming")
     while not (stop and stop.is_set()):
+        if incoming is not None:
+            incoming.clear()
         if identity and not model_profiles.is_verified(store,identity):
             return
         for deck in store.library():
@@ -500,6 +503,8 @@ def watch(store, config=None, stop=None, deck_id=None, identity=None):
                     finally:
                         if view:view.close()
                     failures.pop(f["id"], None)
+                    if incoming is not None:
+                        incoming.set()
                 except WorkerStopped:
                     if native:
                         try:
@@ -549,7 +554,15 @@ def watch(store, config=None, stop=None, deck_id=None, identity=None):
                     else:
                         _release_pending(store, deck["id"], f["id"])
                     print("反馈保留待处理：", f["id"], str(exc), flush=True)
-        if stop:
+        if incoming is not None:
+            # Coalesce arrivals. A recheck after a completed turn also catches
+            # the next queued message promoted in its final transaction.
+            until = time.monotonic() + 1
+            while not (stop and stop.is_set()):
+                remaining = until - time.monotonic()
+                if remaining <= 0 or incoming.wait(min(.08, remaining)):
+                    break
+        elif stop:
             stop.wait(1)
         else:
             time.sleep(1)

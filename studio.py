@@ -322,9 +322,67 @@ def agent_call(store, name, args):
     }
 
 
+class LiveChanges:
+    """A bounded wait on commits, including those made by a separate MCP process.
+
+    SQLite data_version is comparable only on the same connection. Never keep a
+    transaction open while waiting, and never hold the app's worker lock here.
+    The cursor is only an invalidation hint. Reads still check the deck and room.
+    """
+    def __init__(self):
+        self.changed = threading.Condition()
+        self.db = self.version = None
+        self.stamp = secrets.token_hex(12)
+        self.closed = False
+        self.waiters = 0
+
+    def pulse(self):
+        with self.changed:
+            self.stamp = secrets.token_hex(12)
+            self.changed.notify_all()
+
+    def wait(self, store, previous):
+        deadline = time.monotonic() + 1.1
+        with self.changed:
+            if self.waiters >= 12:
+                return None
+            self.waiters += 1
+            try:
+                while not self.closed:
+                    if self.db is None:
+                        self.db = sqlite3.connect(store.path, check_same_thread=False, timeout=.05)
+                        self.db.execute("PRAGMA query_only=ON")
+                    version = self.db.execute("PRAGMA data_version").fetchone()[0]
+                    if version != self.version:
+                        self.version = version
+                        self.pulse()
+                    remaining = deadline - time.monotonic()
+                    if previous != self.stamp or remaining <= 0:
+                        return self.stamp
+                    self.changed.wait(min(.024, remaining))
+            except sqlite3.Error:
+                # Fall back to the original snapshot path on transient contention.
+                self._close_reader()
+                return None
+            finally:
+                self.waiters -= 1
+
+    def _close_reader(self):
+        if self.db is not None:
+            self.db.close()
+            self.db = self.version = None
+
+    def close(self):
+        with self.changed:
+            self.closed = True
+            self.changed.notify_all()
+            self._close_reader()
+
+
 class WorkspaceHTTPServer(ThreadingHTTPServer):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
+        self.live_changes = LiveChanges()
         self.conversions=tempfile.TemporaryDirectory(prefix="keye-downloads-",ignore_cleanup_errors=True)
         self.imports = ImportQueue(self.run_import, Path(self.conversions.name),
                                    preferences=lambda: self.store.home_preferences(),
@@ -375,6 +433,8 @@ class WorkspaceHTTPServer(ThreadingHTTPServer):
                     "report": json.loads(report[0]) if report and report[0] else []}
 
     def server_close(self):
+        if hasattr(self, "live_changes"):
+            self.live_changes.close()
         super().server_close()
         if hasattr(self, "imports"):
             self.imports.close()
@@ -663,6 +723,13 @@ class HTTP(BaseHTTPRequestHandler):
                     target = Path(job.result["file"])
                 self.send(200, {"id": import_path(store, target, reopen=True)})
                 return
+            if path == "/api/saved-work":
+                check(isinstance(args,dict) and type(args.get("revision")) is int
+                      and 0 <= args["revision"] < 2**63
+                      and all(isinstance(args.get(k),str) for k in ("deck","page","object")),
+                      "无效的本机作品")
+                self.send(200, store.saved_work(args["deck"], args["revision"], args["page"], args["object"]))
+                return
             if path == "/api/equation":
                 from equations import office_math,check_omml
                 from richtext import linear,math_root
@@ -754,6 +821,10 @@ class HTTP(BaseHTTPRequestHandler):
                 self.send(200,{})
                 return
             if path in ("/api/agent/status", "/api/agent/message", "/api/agent/draft"):
+                live = path == "/api/agent/status" and "watch" in args
+                if live:
+                    session_link.validate_room(args["room"])
+                    cursor = self.server.live_changes.wait(store, args["watch"])
                 with self.server.worker_lock:
                     worker = self.server.worker
                     profile = self.server.worker_profile if (
@@ -768,9 +839,15 @@ class HTTP(BaseHTTPRequestHandler):
                         if result.get("awaitingStop"):
                             self.server.stop_requested.set()
                         self.server.incoming_feedback.set()
+                        if profile:
+                            self.server.worker_inbox.set()
                 if path != "/api/agent/message":
                     draft = path == "/api/agent/draft"
                     result = agent_activity.status(store, args["deck"], args["room"], args.get("since"), profile=name)
+                    if live:
+                        result["watch"] = cursor
+                        result["session"] = session_link.status(
+                            store, args["deck"], args["room"], args.get("sessionSince"))
                     extra = {}
                     if view and (draft or "viewSince" in args) and draft == ("draftPage" in args):
                         try:
@@ -784,6 +861,7 @@ class HTTP(BaseHTTPRequestHandler):
                 self.send(200, result)
                 return
             dock_actions = {
+                "/api/agent/interrupt-visible": agent_activity.interrupt_visible,
                 "/api/agent/cancel": agent_activity.cancel,
                 "/api/agent/stop": agent_stops.resolve,
                 "/api/agent/undo": agent_activity.undo,
@@ -886,7 +964,8 @@ class HTTP(BaseHTTPRequestHandler):
                                                          engine=config.get("engine","direct"),contextUsage=None)
                         # A new snapshot per connection also isolates late or cancelled workers.
                         config["_usage_target"]=self.server.worker_effort
-                        self.server.worker_view = config["_views"] = agent_activity.ApiView()
+                        self.server.worker_view = config["_views"] = agent_activity.ApiView(self.server.live_changes.pulse)
+                        self.server.worker_inbox = config["_incoming"] = threading.Event()
                         self.server.worker_loop=None
                         if config.get("engine")=="native":
                             from native_loop import Interaction
@@ -1020,6 +1099,9 @@ class HTTP(BaseHTTPRequestHandler):
                 return
             # Built-in previews never import a document or write to the user's asset table.
             self.send(200, libraries.preview_pack(name))
+            return
+        elif path == "/api/saved-works":
+            self.send(200, store.saved_works())
             return
         elif path == "/api/components":
             self.send(200, templates(store))
@@ -1322,6 +1404,7 @@ def main():
     server.worker = None
     server.worker_model = ""
     server.worker_stop = None
+    server.worker_inbox = threading.Event()
     server.store = store
     server.presentation_file, server.presentation_digest, server.presentation_key = source, digest, target
     wake_stop = threading.Event()

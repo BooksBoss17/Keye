@@ -547,3 +547,18 @@ body {
 @media (max-height:310px) {
   .board-side { --board-rows:1; }
 }
+
+/* Centre each command optically, with a distinct press state on either theme. */
+.show-controls button:enabled:active, .board-rail button:enabled:active {
+  box-shadow:inset 0 0 0 2px var(--presenter-focus);
+}
+.show-controls :is(button,select):focus-visible, .board-side button:focus-visible,
+.show-side button:focus-visible { outline:2px solid var(--presenter-focus); outline-offset:-3px; }
+.show-stage .step-pair { grid-template-rows:repeat(2,minmax(0,1fr)); }
+.show-stage .step-pair button { border-radius:0; }
+@media (min-width:760px) and (min-height:520px) {
+  .show-controls { --tool:38px; --gap:5px; padding:6px 8px; }
+  .show-controls .ink-tools > button[data-icon=caret] { width:24px; }
+  .show-controls .ink-panel-head button { width:30px; height:30px; }
+  .show-stage { --side-key:clamp(42px,4.8vh,48px); }
+}

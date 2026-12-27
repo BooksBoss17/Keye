@@ -302,3 +302,9 @@ body:has(#presentation:not([hidden])) :is(#agentBar,#agentGlow,#agentFocus) { vi
 .api-draft-zoom { margin:auto; padding:0; border:0; border-radius:12px; width:min(90vw,1120px); box-shadow:0 12px 42px #132b4b40; }
 .api-draft-zoom .api-draft { padding:12px; margin:0; }
 .api-draft-zoom .api-draft-stage { max-height:72vh; margin:8px auto; }
+@media (min-width:900px) and (min-height:520px) {
+  #agentBar :is(button,select) {height:29px;}
+  #agentBar #agentDismiss {width:30px;line-height:1;}
+}
+#agentBar #agentStop:enabled:hover {color:#a52935;border-color:#e09b9d;background:#fff2f1;}
+#agentBar :is(button,select):focus-visible {outline-offset:-2px;}

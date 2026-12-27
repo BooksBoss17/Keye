@@ -409,7 +409,7 @@ const StudioComponent = (() => {
     }
     if (state?.local && !state.bar) state.bar = localControls(frame, state.local);
   });
-  function create(obj, live, wheelNavigation = false, editing = false, resume = null, assetURL = null) {
+  function create(obj, live, wheelNavigation = false, editing = false, resume = null, assetURL = null, preview = false) {
     if (!live) {
       const card = document.createElement("div");
       card.className = "component-card";
@@ -456,6 +456,10 @@ const StudioComponent = (() => {
       "window.studioParams=" +
       params +
       setup +
+      // Let the child finish the Escape key sequence before removing its frame.
+      (preview ? "addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing)e.preventDefault()},true);" +
+        "addEventListener('keyup',e=>{if(e.key==='Escape'&&!e.isComposing&&e.isTrusted)" +
+        "requestAnimationFrame(()=>parent.postMessage({type:'keye-preview-close'},'*'))},true);" : "") +
       wheelBridge + (editing ? ";("+editorZoomEvents.toString()+")();("+editorFrameEvents.toString()+")();" : "");
     const head =
       '<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="' +

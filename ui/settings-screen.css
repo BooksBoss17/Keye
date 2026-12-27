@@ -186,56 +186,6 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
 
 .prefs .prefs-action.primary:enabled:hover { background: var(--keye-accent-hover); }
 
-.prefs-main:has(> [data-page=resources]:not([hidden])) { padding-bottom:10px; }
-.prefs [data-page=resources] .prefs-page-heading {
-  padding-block:16px 5px; margin-bottom:2px;
-}
-.prefs .resource-browser { container-type:inline-size; }
-.prefs .resource-catalog p { margin:0 0 14px; }
-.prefs .resource-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 14px; }
-.prefs .resource-tile {
-  padding:0; border-radius:10px; border:1px solid var(--keye-line); background:white;
-  overflow:hidden; text-align:left; color:var(--keye-ink); min-width:0; display:block;
-  transition:box-shadow .18s,border-color .18s;
-}
-.prefs .resource-tile img { background:var(--keye-workbench);display:block;width:100%;aspect-ratio:2.66;object-fit:cover; }
-.prefs .resource-tile strong { display:flex; align-items:center; justify-content:space-between; padding:8px 12px; font-size:14px; font-weight:600; line-height:1.25; }
-.prefs .resource-tile strong::after {
-  content:""; width:7px; height:7px; border:solid currentColor; border-width:1.6px 1.6px 0 0;
-  margin-right:3px; transform:rotate(45deg); color:var(--keye-muted);
-}
-.prefs .resource-tile:hover {
-  color:var(--keye-accent-ink); background:white; border-color:var(--keye-tint-line);
-  box-shadow:0 4px 14px #2155a41c;
-}
-.prefs .resource-nav { display:flex; align-items:center; gap:8px; margin:10px 0 12px; }
-.prefs .resource-nav span { color:var(--keye-muted); font-size:12px; font-variant-numeric:tabular-nums; }
-.prefs .resource-nav button {
-  color:var(--keye-accent-ink); background:white; border:1px solid var(--keye-line); border-radius:7px;
-  height:32px; min-width:32px; padding:0 8px; line-height:1;
-}
-.prefs .resource-nav .resource-return { margin-right:auto; font-size:13px; }
-.prefs .resource-nav .resource-arrow { font-size:22px; padding-bottom:3px; }
-.prefs .resource-nav button:hover { background:var(--keye-tint); }
-.prefs .resource-stage {
-  width:100%; aspect-ratio:1.83; max-height:calc(100dvh - 224px); min-height:155px;
-  position:relative; display:grid; place-items:center; overflow:hidden; border-radius:11px;
-  background:var(--keye-workbench); border:1px solid var(--keye-line);
-}
-.prefs .resource-stage iframe,.prefs .resource-stage img {
-  display:block; width:100%; height:100%; border:0; position:absolute; inset:0; object-fit:contain;
-}
-.prefs .resource-detail h3 { margin:16px 0 4px; font-size:17px; }
-.prefs .resource-detail p { margin:0; }
-@container (width < 390px) {
-  .prefs .resource-grid { grid-template-columns:minmax(0,1fr); }
-  .prefs .resource-nav { gap:7px; }
-  .prefs .resource-nav span { display:none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .prefs .resource-tile { transition:none; }
-}
-
 /* Native range for keyboard and accessibility; the visible thumb also tracks fractional positions. */
 .effort-control {
   --knob: 26px;
@@ -377,4 +327,21 @@ dialog.prefs[open] {display:grid;grid-template-columns:166px minmax(0,1fr);}
   .effort-sky i,.effort-sky::before {animation:none;}
   .effort-control .effort-scale .effort-knob,
   .effort-control .effort-scale:not(.is-pressed) :is(.effort-travel,.effort-fill) {transition:none;}
+}
+
+/* Keep the hit area and the focus ring aligned in both settings windows. */
+.prefs .prefs-close {border-radius:8px;color:var(--keye-text);background:transparent;}
+.prefs .prefs-close:is(:hover,:focus-visible) {color:var(--keye-accent-ink);background:var(--keye-hover);}
+.prefs :is(.prefs-action,.prefs-tab,.prefs-close,select,input[type=number]):focus-visible {
+  outline:2px solid var(--keye-focus);outline-offset:-2px;
+}
+.prefs :is(button,a).prefs-action {border-radius:7px;min-height:32px;line-height:1.35;}
+.prefs .prefs-tab {border-radius:7px;}
+.prefs .prefs-card {border-radius:10px;}
+.prefs .prefs-row:has(> input[type=checkbox]) {cursor:pointer;}
+.prefs input[type=checkbox]:enabled {cursor:pointer;}
+@media (min-width:680px) and (min-height:530px) {
+  .prefs .prefs-row > :is(.prefs-action,select,input[type=number]) {min-height:34px;}
+  .prefs .prefs-action {padding-inline:12px;}
+  .prefs .prefs-nav {gap:5px;}
 }
