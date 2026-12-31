@@ -120,11 +120,13 @@ function studioTextMotion(face, object, step, spec, frames, finished) {
     restore();
     finished();
   };
-  return () => {
+  const stop = () => {
     for (const a of timeline) {
       a.onfinish = null;
       a.cancel();
     }
     restore();
   };
+  stop.isRunning = () => timeline.some(a => a.playState === "running");
+  return stop;
 }

@@ -97,6 +97,7 @@ window.Classpage = (() => {
     // last line in a fixed-height text frame. Clip at the slide, not the frame.
     face.style.overflow="visible";
     face.append(root);
+    StudioRichText.fixArtwork(face,obj.textArtworkSize);
     return true;
   }
   // Draw typed numeric geometry. Do not parse markup supplied by a presentation.
@@ -401,8 +402,8 @@ window.Classpage = (() => {
     if(img && obj.pptChroma)imageKey(img,obj.pptChroma);
     return box;
   }
-  function fitPlainText(face, size) {
-    // A plain label has no rich-text frame to fit it. Measure the actual
+  function fitClippedContent(face, size) {
+    // Plain labels and standalone formulas have no rich-text frame. Measure the
     // clipping element, including soft line breaks, after it joins the canvas.
     // Keep both the authored size and the object's geometry intact.
     const text = face.firstChild;
@@ -468,7 +469,10 @@ window.Classpage = (() => {
       } else face.append(StudioComponent.create(obj, live, wheelNavigation, false, resume, assetURL));
     } else if (nativeSkin || (obj.type === "image" && obj.asset)) {
       const img = el("img");
-      if(nativeSkin)img.classList.add("ppt-raster");
+      if(nativeSkin){
+        img.classList.add("ppt-raster");
+        if(StudioRichText.isTextFrame(obj))StudioRichText.fixArtwork(face,obj.textArtworkSize);
+      }
       img.src = assetURL(obj.asset);
       img.alt = obj.name;
       img.draggable = false;
@@ -534,7 +538,8 @@ window.Classpage = (() => {
         face.textContent = obj.text;
         if (obj.type === "text" && obj.text && !obj.original && !obj.pptText &&
             !obj.pptLines && !obj.pptDrawing && !obj.shape) {
-          fitPlainText(face, obj.size);
+          const cap = obj.textFrameScale;
+          fitClippedContent(face, Number.isFinite(cap) && cap > 0 && cap < 1 ? Math.max(1,obj.size*cap) : obj.size);
         }
         if (obj.type === "text" && obj.original?.text === obj.text && Array.isArray(obj.pptLines)) {
           face.textContent = obj.pptLines.join("\n");
@@ -544,7 +549,13 @@ window.Classpage = (() => {
           face.style.fontFamily = '"STIX Two Math","Cambria Math",serif';
           const math = obj.omml ? StudioComponent.officeFormula(obj.omml) : formula(obj.text);
           StudioRichText.styleFormula(math, obj.font);
-          if (math) face.replaceChildren(math);
+          if (math) {
+            // Math glyphs may extend past the inline box on high-DPI WebView2.
+            face.style.padding = ".12em .08em";
+            face.replaceChildren(math);
+          }
+          // Measure after building the fraction or radical so its full height counts.
+          if (math?.textContent || obj.text.trim()) fitClippedContent(face, obj.size);
           if (!obj.text.trim() && !math?.textContent) face.classList.add("empty-equation");
         }
       }
@@ -677,9 +688,10 @@ window.Classpage = (() => {
     retained = null,
   ) {
     const sequence = blocks || timeline(slide),
-      timers = [],
-      running = [],
-      textRuns = [];
+      timers = new Map(),
+      running = new Map(),
+      textRuns = new Map(),
+      counters = new Map();
     const box = {
       w: parseFloat(canvas.style.width),
       h: parseFloat(canvas.style.height),
@@ -768,7 +780,8 @@ window.Classpage = (() => {
         // Reveal the moving object through its stationary bounds.
         const mask = node.parentElement.animate([{clipPath: "inset(0%)"}, {clipPath: "inset(0%)"}],
           {duration: s.duration * 1000});
-        running.push(mask);
+        running.set(mask,null);
+        mask.onfinish = () => running.delete(mask);
       }
       if (animated && s.duration && s.unit && !s.pptParagraph) {
         const stop = studioTextMotion(
@@ -777,10 +790,10 @@ window.Classpage = (() => {
           s,
           spec,
           frames,
-          finish,
+          () => { textRuns.delete(stop); finish(); },
         );
         if (stop) {
-          textRuns.push(stop);
+          textRuns.set(stop,finish);
           return;
         }
       }
@@ -812,8 +825,11 @@ window.Classpage = (() => {
             label.textContent =
               (Number(match[1]) * t).toFixed(decimals) + match[2];
             if (t < 1 && label.isConnected)
-              rafs.push(requestAnimationFrame(frame));
-            else label.remove();
+              counters.set(label,requestAnimationFrame(frame));
+            else {
+              counters.delete(label);
+              label.remove();
+            }
           };
           frame();
         }
@@ -822,33 +838,71 @@ window.Classpage = (() => {
         duration: s.duration * 1000,
         easing: spec.group === "path" || StudioMotion.nativeParameters(s) ? "linear" : "ease-out",
       });
-      running.push(animation);
-      animation.onfinish = finish;
+      running.set(animation,finish);
+      animation.onfinish = () => {
+        running.delete(animation);
+        finish();
+      };
     }
-    const rafs = [];
+    function schedule(s) {
+      // Immediate reveals have no playback window in which to consume a click.
+      const {group,name} = StudioMotion.describe(s.effect);
+      const instantVisual = group !== "component" && group !== "media" &&
+        (!s.duration || (name === "Appear" && (!s.unit || s.unit === "object")));
+      const immediateAction = group === "component" && slide.elements[s.target].playbackMode;
+      if (!s.time && (instantVisual || immediateAction)) {
+        apply(s,true,true);
+        return;
+      }
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        apply(s,true,true);
+      },s.time*1000);
+      timers.set(timer,s);
+    }
     for (let i = 0; i <= stepIndex && i < sequence.length; i++) {
       for (const s of sequence[i]) {
-        if (i === stepIndex && !instant) {
-          if (!s.time && s.effect==="component" && slide.elements[s.target].playbackMode)
-            apply(s,true,true);
-          else timers.push(setTimeout(() => apply(s, true, true), s.time * 1000));
-        }
+        if (i === stepIndex && !instant) schedule(s);
         else apply(s, false, replayActions);
       }
     }
-    const cancelAnimations = () => {
-      timers.forEach(clearTimeout);
-      textRuns.forEach((stop) => stop());
-      rafs.forEach(cancelAnimationFrame);
-      running.forEach((a) => {
-        a.onfinish = null;
-        a.cancel();
-      });
+    // Leaving a page cancels its work. A forward click during playback instead
+    // restores split text and applies the same end states as natural completion.
+    function settle(complete) {
+      const queued = complete ? [...timers.values()].sort((a,b)=>a.time-b.time) : [];
+      for (const timer of timers.keys()) clearTimeout(timer);
+      timers.clear();
+      for (const [stop,finish] of textRuns) {
+        stop();
+        if (complete) finish();
+      }
+      textRuns.clear();
+      for (const [label,frame] of counters) {
+        cancelAnimationFrame(frame);
+        label.remove();
+      }
+      counters.clear();
+      for (const [animation,finish] of running) {
+        animation.onfinish = null;
+        animation.cancel();
+        if (complete) finish?.();
+      }
+      running.clear();
+      // Only not-yet-started actions are dispatched. Never replay a media
+      // toggle or a component command that has already run.
+      for (const s of queued) apply(s,false,true);
+    }
+    const cancelAnimations = () => settle(false);
+    cancelAnimations.finishCurrent = () => {
+      if (!timers.size && ![...running.keys()].some(a=>a.playState==="running") &&
+          ![...textRuns.keys()].some(stop=>stop.isRunning())) return false;
+      settle(true);
+      return true;
     };
     cancelAnimations.triggerGroup = (group, instant) => {
       for (const s of group) {
         if (instant) apply(s,false,false);
-        else timers.push(setTimeout(()=>apply(s,true,true),s.time*1000));
+        else schedule(s);
       }
     };
     return cancelAnimations;
@@ -967,12 +1021,13 @@ window.Classpage = (() => {
     function nextIndex() {
       return active().findIndex((g,i) => i > step && g.length);
     }
-    function next() {
+    function next(allowPage = true) {
+      if (cancel.finishCurrent?.()) return;
       const index = nextIndex();
       if (index >= 0) {
         step = index;
         draw(false);
-      } else if (adjacent(1)<deck.order.length) {
+      } else if (allowPage && adjacent(1)<deck.order.length) {
         page=adjacent(1);
         step = 0;
         draw(true);
@@ -1421,7 +1476,7 @@ window.Classpage = (() => {
         if(actions.length) {
           const blocks=groups(actions.map(s=>({...s,pptTrigger:null})),s=>enabled(current(),s,manual)).filter(g=>g.length);
           if (!blocks.length) {
-            if (current().pptAdvanceClick!==false || nextIndex()>=0) next();
+            next(current().pptAdvanceClick!==false);
             return;
           }
           const index=(triggerPositions.get(source)||0)%blocks.length, group=blocks[index], key=source+":"+index;
@@ -1430,8 +1485,8 @@ window.Classpage = (() => {
           cancel.triggerGroup(group,false);return;
         }
       }
-      if (!e.target.closest("audio,video,button,.speaker-notes") &&
-          (current().pptAdvanceClick!==false || nextIndex()>=0)) next();
+      if (!e.target.closest("audio,video,button,.speaker-notes"))
+        next(current().pptAdvanceClick!==false);
     };
     const releaseHoldGuard = guardPresenterHold(stage, controls);
     stage.addEventListener("click", click);

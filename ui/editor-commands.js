@@ -263,7 +263,89 @@ const EditorCommands = (() => {
       dot.setAttribute("aria-hidden","true");layer.append(dot);
     }
   }
-  function scaleBox(o,edge,dx,dy,keep){
+  // Measure the live typesetting surface in slide pixels, before rotation and
+  // canvas zoom. Only cache widths for this drag, never change the text runs.
+  function textBounds(o,node){
+    if(!StudioRichText.isTextFrame(o))return;
+    const face=node.querySelector(":scope > .visual"),body=face?.querySelector(":scope > .rt-body");
+    if(!face || body?._wordArt)return;
+    const art=face.querySelector(":scope > .ppt-raster,:scope > .ppt-text");
+    if(art){
+      // Historical Office labels can be a fixed SVG or a raster ink crop.
+      // Hold the original drawing surface steady; only the frame moves.
+      const width=parseFloat(face.style.width)||o.w,height=parseFloat(face.style.height)||o.h;
+      let minW=width,minH=height;
+      if(art instanceof SVGSVGElement){
+        const ink=art.getBBox(),view=art.viewBox.baseVal;
+        minW=Math.min(width,Math.ceil(width*(ink.x+ink.width)/view.width));
+        minH=Math.min(height,Math.ceil(height*(ink.y+ink.height)/view.height));
+      }
+      return (w,h,proportional)=>{
+        if(proportional){
+          const factor=Math.max(w/o.w,minW/o.w,minH/o.h);
+          w=o.w*factor;h=o.h*factor;
+        }else{w=Math.max(w,minW);h=Math.max(h,minH);}
+        const box={w,h};
+        if(!o.textArtworkSize && (w!==o.w || h!==o.h)){
+          box.textArtworkSize=[width,height];
+          StudioRichText.fixArtwork(face,box.textArtworkSize);
+        }
+        return box;
+      };
+    }
+    const [l,t,r,b]=body?._insets||[0,0,0,0];
+    const scale=body ? Number(body.dataset.scale)||1 : parseFloat(face.style.fontSize)/o.size;
+    // Some old slides open with auto-fit already active. Keep that appearance
+    // on enlargement, without replacing the authored font sizes.
+    const fitted=scale>0 && scale<.99999 && !(body?._fixedPresentation);
+    const cache=new Map();
+    function needed(w){
+      if(cache.has(w))return cache.get(w);
+      if(!o.text && w<Math.min(o.w,o.size*scale+l+r))return Infinity;
+      const target=body||face,css=target.style.cssText;
+      let min;
+      try{
+        if(body){
+          const width=Math.max(1,Math.round(w)-l-r);
+          body.style.minHeight="";
+          body.style.width=width/scale+"px";
+          min=w>=l+r+1 && body.scrollWidth*scale<=width+.55
+            ? Math.ceil(Math.max(body.offsetHeight,body.scrollHeight)*scale+t+b) : Infinity;
+        }else{
+          face.style.width=w+"px";face.style.height="1px";
+          min=face.scrollWidth<=face.clientWidth ? face.scrollHeight : Infinity;
+          if(!o.text)min=Math.max(min,Math.ceil(parseFloat(getComputedStyle(face).lineHeight)));
+        }
+      }finally{target.style.cssText=css;}
+      if(!o.text)min=Math.max(min,Math.ceil(o.size*scale+t+b));
+      if(cache.size>=256)cache.clear();
+      cache.set(w,min);return min;
+    }
+    return (w,h,proportional=false)=>{
+      // With a horizontal handle height is fixed. A corner can use the extra
+      // height to wrap, and Shift keeps the opposite corner and aspect ratio.
+      const budget=Math.max(o.h,h);
+      const heightAt=x=>proportional ? x*o.h/o.w : budget;
+      const fits=x=>needed(x)<=heightAt(x);
+      if(w<o.w && !fits(w)){
+        // Search integer slide pixels so a second drag against the same
+        // limit cannot shave off another pixel or create a spurious undo.
+        let lo=Math.floor(w),hi=Math.ceil(o.w);
+        while(hi-lo>1){
+          const mid=Math.floor((lo+hi)/2);
+          if(fits(mid))hi=mid;else lo=mid;
+        }
+        w=Math.min(o.w,hi);
+      }
+      if(proportional)h=heightAt(w);
+      else if(h<o.h)h=Math.max(h,Math.min(o.h,needed(w)));
+      const box={w,h};
+      if(fitted && (w!==o.w || h!==o.h) && Math.abs((o.textFrameScale||1)-scale)>.000001)
+        box.textFrameScale=scale;
+      return box;
+    };
+  }
+  function scaleBox(o,edge,dx,dy,keep,limit){
     const sx=edge.includes("e")?1:edge.includes("w")?-1:0;
     const sy=edge.includes("s")?1:edge.includes("n")?-1:0;
     const angle=o.rotation*Math.PI/180,cos=Math.cos(angle),sin=Math.sin(angle);
@@ -274,8 +356,10 @@ const EditorCommands = (() => {
       dw=o.w*factor;dh=o.h*factor;
     }
     dw=Math.max(1-o.w,dw);dh=Math.max(1-o.h,dh);
+    const box=limit?.(o.w+dw,o.h+dh,keep && sx && sy);
+    if(box){dw=box.w-o.w;dh=box.h-o.h;}
     const round=v=>Math.round(v*10000)/10000;
-    return {w:round(o.w+dw),h:round(o.h+dh),
+    return {...box,w:round(o.w+dw),h:round(o.h+dh),
       x:round(o.x+(sx*dw*cos-sy*dh*sin-dw)/2),
       y:round(o.y+(sx*dw*sin+sy*dh*cos-dh)/2)};
   }
@@ -442,7 +526,7 @@ const EditorCommands = (() => {
     find.oninput=replacement.oninput=range.onchange=scan;
     scan();find.focus();
   }
-  return {bind,reset,sync,handles,scaleBox,duplicate,shortcut,context,nudge,brushClick,reorder,textStyle,group,
+  return {bind,reset,sync,handles,textBounds,scaleBox,duplicate,shortcut,context,nudge,brushClick,reorder,textStyle,group,
     get pending(){return !!motion},
     takePending(){const prior=motion;motion=null;return prior},
     showHome(){focusMode(false)}};
@@ -587,4 +671,145 @@ const EditorRotation = (() => {
   };
   holder.addEventListener("scroll",position,{passive:true});
   return {begin, preview, end, commit, position, step};
+})();
+
+// A native color input remains the value owner, including for assistive technology.
+// Keep recent choices local to this window and never put them in a presentation.
+const StudioPalette = (() => {
+  const standard = ["#c00000","#ff0000","#ff9900","#ffff00","#92d050",
+    "#00b050","#00b0f0","#0070c0","#002060","#7030a0"];
+  const recent=[];
+  function shades(accent) {
+    const base=["#ffffff","#000000","#e7e9ec","#203864",accent,
+      "#ed7d31","#8492a6","#ffc000","#5b9bd5","#70ad47"];
+    const blend=(color,ratio)=>{
+      const parts=color.slice(1).match(/../g);
+      return "#"+parts.map(v=>Math.round(parseInt(v,16)*(1-Math.abs(ratio))+
+        255*Math.max(0,ratio)).toString(16).padStart(2,"0")).join("");
+    };
+    const rows=base.slice();
+    for(let i=0;i<5;i++) {
+      base.forEach((color,j)=>{
+        const ratios=j===0||j===2?[-.05,-.15,-.25,-.4,-.55]:
+          j===1||j===3?[.55,.4,.3,.2,.1]:[.8,.6,.4,-.25,-.5];
+        rows.push(blend(color,ratios[i]));
+      });
+    }
+    return rows;
+  }
+  function remember(color) {
+    const old=recent.indexOf(color);
+    if(old!==-1)recent.splice(old,1);
+    recent.unshift(color);
+    recent.length=Math.min(10,recent.length);
+  }
+  function bind(input, name, noFill) {
+    input.setAttribute("aria-haspopup","dialog");
+    input.setAttribute("aria-expanded","false");
+    input.title=name+" · 选择预设颜色或自定义颜色";
+    input.addEventListener("change",()=>remember(input.value));
+    let menu,closeOnClick=false;
+    input.addEventListener("pointerdown",()=>{ closeOnClick=!!menu?.matches(":popover-open"); });
+    input.addEventListener("keydown",e=>{
+      if(!["Enter"," ","ArrowDown"].includes(e.key))return;
+      e.preventDefault();e.stopImmediatePropagation();
+      closeOnClick=false;
+      input.click();
+    });
+    input.addEventListener("click",e=>{
+      e.preventDefault();
+      if(closeOnClick || menu?.matches(":popover-open")) {
+        closeOnClick=false;
+        if(menu?.matches(":popover-open"))menu.hidePopover();
+        return;
+      }
+      const popup=nodes("div","","studio-palette");
+      menu=popup;
+      popup.popover="auto";
+      popup.setAttribute("role","dialog");
+      popup.setAttribute("aria-label",name+"色板");
+      const finish=()=>popup.hidePopover();
+      function select(color) {
+        finish();
+        input.value=color;
+        input.dispatchEvent(new Event("change",{bubbles:true}));
+      }
+      const heading=nodes("div",name,"palette-title");
+      const code=nodes("span",input.value.toUpperCase());
+      heading.append(code);
+      popup.append(heading);
+      const group=(title,colors)=>{
+        const grid=nodes("div","","palette-grid");
+        grid.setAttribute("role","group");
+        grid.setAttribute("aria-label",title);
+        for(const hex of colors) {
+          const cell=nodes("button","","palette-swatch");
+          cell.type="button";
+          cell.title=hex.toUpperCase();
+          cell.dataset.hex=hex;
+          cell.setAttribute("aria-label",title+" "+cell.title);
+          cell.setAttribute("aria-pressed",String(hex===input.value && !input.classList.contains("unfilled")));
+          cell.style.backgroundColor=hex;
+          cell.onpointerenter=cell.onfocus=()=>{ code.textContent=cell.title; };
+          cell.onclick=()=>select(hex);
+          grid.append(cell);
+        }
+        popup.append(nodes("div",title,"palette-caption"),grid);
+      };
+      const accent=S.deck.theme?.accent?.toLowerCase();
+      group("主题颜色",shades(/^#[a-f0-9]{6}$/.test(accent)?accent:"#2463d4"));
+      group("标准颜色",standard);
+      if(recent.length) group("最近使用",recent);
+      if(noFill) {
+        const empty=button("无填充",()=>{finish();return noFill();},"palette-empty");
+        popup.append(empty);
+      }
+      const more=nodes("button","其他颜色…","palette-custom");
+      more.type="button";
+      more.onclick=()=>{
+        finish();
+        if(input.showPicker)input.showPicker();
+        else {
+          const picker=nodes("input");
+          picker.type="color";picker.value=input.value;
+          picker.onchange=()=>select(picker.value);
+          picker.click();
+        }
+      };
+      popup.append(more);
+      // Keep this inside the text tools or a nested ribbon popover, so opening it
+      // neither commits the active text range nor closes the containing sheet.
+      const host=input.closest(".rt-tools,.details-sheet,#designBody");
+      host.append(popup);
+      const place=()=>{
+        const r=input.getBoundingClientRect(), w=popup.offsetWidth, h=popup.offsetHeight;
+        const left=Math.max(6,Math.min(r.left-8,innerWidth-w-6));
+        const top=r.bottom+h+10<=innerHeight?r.bottom+5:Math.max(6,r.top-h-5);
+        Object.assign(popup.style,{left:left+"px",top:top+"px"});
+      };
+      popup.onpointerdown=e=>e.preventDefault();
+      popup.onkeydown=e=>{
+        e.stopPropagation();
+        if(e.key==="Escape"){
+          e.preventDefault();finish();input.focus({preventScroll:true});return;
+        }
+        const buttons=[...popup.querySelectorAll("button")];
+        const index=buttons.indexOf(document.activeElement);
+        const n=({ArrowUp:-10,ArrowDown:10,ArrowLeft:-1,ArrowRight:1})[e.key];
+        if(n) {
+          e.preventDefault();
+          buttons[Math.max(0,Math.min(buttons.length-1,index+n))].focus();
+        }
+      };
+      popup.addEventListener("beforetoggle",ev=>{
+        if(ev.newState==="closed") input.setAttribute("aria-expanded","false");
+      });
+      popup.ontoggle=ev=>{if(ev.newState==="closed")popup.remove();};
+      popup.showPopover();
+      input.setAttribute("aria-expanded","true");
+      place();
+      if(!e.detail) (popup.querySelector('[aria-pressed=true]')||popup.querySelector("button")).focus();
+    });
+  }
+  return {bind};
 })();

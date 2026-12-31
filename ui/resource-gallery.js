@@ -10,7 +10,11 @@ function setupLocalWorks(insertWork) {
   const showing = () => menu.matches(":popover-open");
   function position() {
     const rect = trigger.getBoundingClientRect();
-    menu.style.setProperty("--menu-left", rect.left+"px");
+    // A docked inspector should stay readable as the list loads or narrows.
+    const panel = $("inspector").getBoundingClientRect();
+    const edge = panel.width && panel.left >= rect.right ? panel.left : innerWidth;
+    menu.style.setProperty("--works-room", Math.floor(edge - 16) + "px");
+    menu.style.setProperty("--menu-left", "min(" + rect.left + "px, var(--works-room) + 8px - var(--menu-size))");
     menu.style.setProperty("--menu-top", Math.min(rect.bottom+5, Math.max(8, innerHeight-248))+"px");
   }
   function message(title, hint = "") {

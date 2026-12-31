@@ -78,6 +78,11 @@ async function check(p) {
     assert(changed.dirty);assert.equal(updated.richText.paragraphs.length,2);
     const onlyMath=o=>o.richText.paragraphs.flatMap(p=>p.runs).filter(r=>r.kind==="math");
     assert.deepEqual(onlyMath(updated),onlyMath(originalObject));
+    // The server revision may reach the observer before the WebView redraws.
+    report.beforePaint=await box(target).locator("mfrac").count();
+    const startPaint=Date.now();
+    await box(target).locator("mfrac").first().waitFor({state:"visible"});
+    report.paintWaitMs=Date.now()-startPaint;
     assert.equal(await box(target).locator("mfrac").count(),1);await shot("changed");
     await p.click("#undo");const undone=await revision(original.revision+2);await stable();
     assert.deepEqual(undone.deck,original.deck);assert.equal(undone.dirty,false);

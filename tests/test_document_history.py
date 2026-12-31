@@ -38,6 +38,49 @@ class HistoryTest(unittest.TestCase):
         self.close()
         return rev
 
+    def test_noop_edit_does_not_consume_undo(self):
+        rev = self.edit("投票后揭晓")
+        page = self.store.state(self.key)["deck"]["slides"]["p1"]
+        command = dict(op="edit", actor="agent", base=rev, request=uid(),
+                       edits=[dict(path=["slides", "p1"], value=page)])
+        first = self.store.transact(self.key, command, authored=True)
+        self.assertEqual(self.store.transact(self.key, command, authored=True), first)
+        self.assertGreater(first["revision"], rev)
+        self.assertEqual(self.store.edit_history(self.key)["position"], 1)
+        self.store.transact(self.key, dict(op="undo", request=uid(), base=first["revision"]))
+        self.assertEqual(self.store.state(self.key)["deck"]["slides"]["p1"]["notes"], "")
+
+    def test_noop_batch_preserves_redo_until_real_edit(self):
+        start = self.edit("一次")
+        end = self.edit("两次")
+        base = self.store.transact(self.key, dict(op="undo", request=uid(), base=end))["revision"]
+        self.assertGreater(base, start)
+        result = self.store.transact(self.key, dict(op="edit", base=base, request=uid(),
+            edits=[dict(path=["slides", "p1", "notes"], value=value)
+                   for value in ("临时值", "一次")]))
+        self.assertTrue(self.store.state(self.key)["canRedo"])
+        self.store.transact(self.key, dict(op="redo", base=result["revision"], request=uid()))
+        self.assertEqual(self.store.state(self.key)["deck"]["slides"]["p1"]["notes"], "两次")
+        rev = self.store.state(self.key)["revision"]
+        self.store.transact(self.key, dict(op="undo", request=uid(), base=rev))
+        self.edit("另起一段")
+        self.assertFalse(self.store.state(self.key)["canRedo"])
+
+    def test_unchanged_feedback_resolves_without_undo_point(self):
+        report = self.store.transact(self.key, dict(op="comment", base=0, request=uid(),
+            context=dict(scope="page", slide="p1", selection=[]), message="确认备注为空"))
+        cmd = dict(op="edit", base=report["revision"], request=uid(),
+                   feedbackId=report["feedbackId"], reply="本页已有所需设置",
+                   edits=[dict(path=["slides", "p1", "notes"], value="")])
+        reply = self.store.transact(self.key, cmd, authored=True)
+        self.assertEqual(reply, self.store.transact(self.key, cmd, authored=True))
+        state = self.store.state(self.key)
+        self.assertEqual(state["feedback"][-1]["state"], "resolved")
+        self.assertEqual(state["feedback"][-1]["reply"], cmd["reply"])
+        self.assertEqual(state["revision"], reply["revision"])
+        self.assertFalse(state["canUndo"])
+        self.assertFalse(state["unsaved"])
+
     def test_segments_and_no_duplicate(self):
         for i in range(6): self.save_close(str(i))
         self.assertEqual([v["revision"] for v in self.close()["versions"]],[6,5,4,3])

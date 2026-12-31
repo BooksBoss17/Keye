@@ -78,15 +78,20 @@ internal sealed class UpgradeGuard {
         }
         return p;
     }
-    internal static string Hash(string path) {
-        using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
-        using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(f)).Replace("-","").ToLowerInvariant();
+    static string Digest(Stream input) {
+        using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(input)).Replace("-","").ToLowerInvariant();
     }
-    static void Require(string path,string expected) {
-        if(!Names.Equals(Hash(path),expected))throw new InvalidDataException();
+    internal static string Hash(string path) {
+        using(var f=File.OpenRead(path))return Digest(f);
+    }
+    string ReadDigest(string path) {
+        using(var f=ReadVerified(path))return Digest(f);
+    }
+    void Require(string path,string expected) {
+        if(!Names.Equals(ReadDigest(path),expected))throw new InvalidDataException();
     }
     void Copy(string from,string to,string expected,bool staging=false) {
-        using(var input=staging?ReadStaged(from):File.OpenRead(from))
+        using(var input=staging?ReadVerified(from):File.OpenRead(from))
         using(var output=new FileStream(to,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
             input.CopyTo(output);output.Flush(true);
         }
@@ -160,29 +165,23 @@ internal sealed class UpgradeGuard {
     string Incoming(string name){return Safe(source,name==Alias?"Keye.exe":name);}
     string phase="prepare";
     int waitBudget=32000;
-    // A fresh file may still be open by another reader immediately after
-    // extraction. Only wait on sharing/lock conflicts; never relax access,
+    // A file can be busy after extraction, replacement or restoration.
+    // Share a bounded wait across all verification reads in this invocation.
+    // Only wait on sharing/lock conflicts; never relax access,
     // bypass hashing, or replay a file replacement.
-    FileStream ReadStaged(string path) {
+    FileStream ReadVerified(string path) {
         int delay=100;
         while(true) {
             try{return File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read);}
             catch(IOException e){
                 if(Classify(e)!=Busy)throw;
-                if(waitBudget<=0)throw new TimeoutException("staged file",e);
-                if(delay==100)Trace("staging-busy",e);
+                if(waitBudget<=0)throw new TimeoutException("verification read",e);
+                if(delay==100)Trace("verification-busy",e);
                 int ms=Math.Min(waitBudget,delay);
                 Thread.Sleep(ms);
                 waitBudget-=ms;
                 delay=Math.Min(delay*2,1000);
             }
-        }
-    }
-    void CheckStaged(string path,string expected) {
-        using(var input=ReadStaged(path))
-        using(var h=SHA256.Create()) {
-            string hash=BitConverter.ToString(h.ComputeHash(input)).Replace("-","").ToLowerInvariant();
-            if(hash!=expected)throw new InvalidDataException();
         }
     }
     void Prepare(Journal j) {
@@ -203,7 +202,7 @@ internal sealed class UpgradeGuard {
                 bytes+=new FileInfo(dest).Length;
             }
             phase="verify-staged";
-            CheckStaged(incoming,kv.Value);
+            Require(incoming,kv.Value);
             bytes+=new FileInfo(incoming).Length;
             j.Items.Add(new Item{Name=current,Before=original});
         }
@@ -228,7 +227,7 @@ internal sealed class UpgradeGuard {
             current=kv.Key;
             string path=Safe(root,current);
             if(current==Alias&&!File.Exists(path))continue;
-            CheckStaged(path,kv.Value);
+            Require(path,kv.Value);
         }
     }
     // Restore every reachable item even if another one is locked. Never replace
@@ -241,7 +240,7 @@ internal sealed class UpgradeGuard {
                 var item=j.Items[i];current=item.Name;
                 string dest=Safe(root,current);
                 if(Directory.Exists(dest))throw new InvalidDataException();
-                string found=File.Exists(dest)?Hash(dest):null;
+                string found=File.Exists(dest)?ReadDigest(dest):null;
                 if(found==item.Before)continue;
                 if(found!=null&&found!=target[current])throw new InvalidDataException();
                 if(item.Before==null) {
@@ -325,12 +324,12 @@ internal sealed class UpgradeGuard {
                 if(item.Before==null)continue;
                 string dest=Safe(root,current),next=Safe(slot,i+".new");
                 phase="check-before-replace";
-                Require(dest,item.Before);CheckStaged(next,target[current]);
+                Require(dest,item.Before);Require(next,target[current]);
                 phase="replace";
                 // A separate backup argument matters on Windows (1176/1177).
                 File.Replace(next,dest,Safe(slot,i+".previous"));
                 phase="verify-target";
-                CheckStaged(dest,target[current]);
+                Require(dest,target[current]);
             }
             current="";Trace("switch-complete",null);
             return 0;

@@ -12,12 +12,17 @@ async function api(route,body) {
   return r.json();
 }
 const crypto=require("node:crypto");
-async function save(id){
+async function save(id,format){
  const s=await api("/api/state/"+id);
- const req={id,revision:s.revision,working:true};
- const {html}=await api("/api/browser-copy",req);
- await api("/api/browser-saved",{...req,digest:crypto.createHash("sha256").update(html).digest("hex"),name:s.deck.title+".htmlppt"});
- return html;
+ const req={id,revision:s.revision,working:true,format};
+ const response=await fetch(session.origin+"/api/browser-copy",{method:"POST",headers,body:JSON.stringify(req)});
+ assert.ok(response.ok, "browser-copy "+format);
+ const file=format==="htmlppt"?Buffer.from(await response.arrayBuffer()):(await response.json()).html;
+ if(format==="htmlppt") assert.deepEqual([...file.subarray(0,4)],[80,75,3,4]);
+ else assert.match(file,/^<!doctype html>/i);
+ const digest=crypto.createHash("sha256").update(file).digest("hex");
+ await api("/api/browser-saved",{...req,digest,name:s.deck.title+"."+format});
+ return file;
 }
 const report={errors:[],layouts:[],checks:[]};
 (async()=>{
@@ -48,9 +53,19 @@ const report={errors:[],layouts:[],checks:[]};
    await page.waitForFunction(()=>typeof S!=='undefined'&&S&&SessionDock.ready);
    assert.equal(await q('[data-page="resources"]').count(),0);
    const original=await state();
-   await pop();assert.equal(await q('.works-item').count(),0);await shot('empty');
+   const checkDock=async()=>{
+     const gap=await page.evaluate(()=>{
+       const dock=document.querySelector("#inspector").getBoundingClientRect();
+       const menu=document.querySelector("#mediaMenu").getBoundingClientRect();
+       return (innerWidth>820 && dock.width ? dock.left : innerWidth)-menu.right;
+     });
+     assert(gap>=7.5, "素材面板超出可用区域，右侧间距 "+gap);
+   };
+   await page.setViewportSize({width:926,height:624});await wait(140);
+   await pop();assert.equal(await q('.works-item').count(),0);await shot('empty');await checkDock();
    const chooser=page.waitForEvent('filechooser');await click('#worksUpload');assert.equal(await (await chooser).element().getAttribute("id"),"asset");await (await chooser).setFiles([]);
-   await save(src);
+   await page.setViewportSize({width:1315,height:828});await wait(140);
+   await save(src,'htmlppt');
    await change([[['elements','demo','name'],'未保存的修改']]);
    const only=await api('/api/saved-works');
    assert.equal(only.length,2);assert(!JSON.stringify(only).includes("html"));assert(!JSON.stringify(only).includes("未保存"));
@@ -83,9 +98,10 @@ const report={errors:[],layouts:[],checks:[]};
    await q('#mediaMenu').waitFor({state:'hidden'});assert.equal(await q('#worksStage iframe').count(),0);
    assert.equal((await state()).revision,original.revision);
    report.checks.push("交互、分步、重播、搜索、THREE 沙箱、关闭释放");
-   for(const [width,height]of [[1600,960],[1280,720],[1024,768],[900,540],[720,480],[540,420],[410,615],[360,270]]){
+   for(const [width,height]of [[1600,960],[1280,720],[1024,768],[926,624],[900,540],[840,624],[720,480],[540,420],[410,615],[360,270]]){
     await page.setViewportSize({width,height});await wait(140);await pop();
     const layout=await q('#mediaMenu').evaluate(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.right,r.bottom,e.scrollWidth-e.clientWidth]});
+    await checkDock();
     report.layouts.push({width,height,layout});
     assert(layout[0]>=0&&layout[1]>=0&&layout[2]<=width+1&&layout[3]<=height+1&&layout[4]<=1,JSON.stringify(layout));
     await q('.works-item').first().click();await frame.getByText('单击').waitFor();
@@ -115,7 +131,7 @@ const report={errors:[],layouts:[],checks:[]};
    await click('#worksInsert');await q('#worksStage').getByText('未插入作品').waitFor();
    assert.equal((await state()).revision,doc.revision);
    await click('#worksRefresh');await q('#worksStage').getByText('还没有保存的作品').waitFor();await close();
-   const file=await save(id);const target=path.join(out,'standalone.html');fs.writeFileSync(target,file);
+   const file=await save(id,'html');const target=path.join(out,'standalone.html');fs.writeFileSync(target,file);
    assert.equal((await api('/api/saved-works')).length,2);
    const offline=await browser.newContext({offline:true}),player=await offline.newPage();player.setDefaultTimeout(8000);
    await player.goto(require('node:url').pathToFileURL(target).href);

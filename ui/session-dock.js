@@ -185,10 +185,11 @@ const SessionDock = (() => {
       return make("需领取","attention","把下方提示发到原聊天一次，允许可页的新留言通知。看到「自动接收」后即可在这里连续发送。","自动接收未开启");
     }
     const codex=host==="Codex";
-    return make("需领取","attention",codex ?
+    const manual = make("需领取","attention",codex ?
       (link.wakeEnabled ? "原通知地址已变化。请在原聊天手动领取，或停用唤醒后重新验证。" :
       "当前未在线接收。将接收指令粘贴到原聊天即可继续，每次最多等候 "+duration+"。") :
       "留言保存在可页。把领取提示发到绑定的原聊天，才能收到答复。","需手动领取");
+    return { ...manual, compactLabel:"手动领取" };
   }
   function chatTitle() {
     const name=link.label?.trim();
@@ -218,7 +219,7 @@ const SessionDock = (() => {
     if(chip.hidden){delete connector.dataset.delivery;return;}
     connector.dataset.delivery=state.short;
     chip.dataset.tone=state.tone;
-    chip.dataset.short=state.short;
+    chip.dataset.short=state.compactLabel || state.short;
     chip.title=pending || expired ? state.title+"。点击查看连接步骤。" :
       (link.private?"":chatTitle()+"。")+state.title+"。"+state.detail;
     chip.setAttribute("aria-label",chip.title);

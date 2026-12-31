@@ -290,6 +290,11 @@ def normalize(deck, previous=None, *, authored=False):
         keep_timeline=old_page.get("steps")==slide.get("steps")
         for key,obj in slide["elements"].items():
             prior = old.get(key, {})
+            # A legacy auto-fit snapshot applies to geometry edits only. An
+            # explicit font/size change must be able to use the full frame.
+            if prior and "textFrameScale" in obj and any(
+                    obj.get(k) != prior.get(k) for k in ("size", "font", "type")):
+                obj.pop("textFrameScale", None)
             if prior.get("pptTableLocked") and any(obj.get(k)!=prior.get(k) for k in
                     ("omml","text","richText","font","size","color","align","bold","fill")):
                 raise ValueError("此公式表格含复杂结构，请在源文件中修改后再导入")

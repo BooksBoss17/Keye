@@ -6,7 +6,7 @@ AppName={#Product}
 AppPublisher=项目作者（GitHub 账号）：BooksBoss17
 AppPublisherURL=https://github.com/BooksBoss17/Keye
 AppSupportURL=https://github.com/BooksBoss17/Keye/issues
-AppVersion=1.26.37
+AppVersion=1.26.43
 AppMutex=Keye.Desktop.Editor
 SetupMutex=Keye.Desktop.Setup
 DefaultDirName={userdesktop}\可页
@@ -104,6 +104,7 @@ Filename: "{app}\runtime\python.exe"; Parameters: "-B -X utf8 ""{app}\setup\agen
 [Code]
 var
   AgentFailure, GuardPending, GuardExtracted, Staged, IsUpgrade: Boolean;
+  ProgramFailure: Integer;
   Gate: LongWord;
   UpdateForm: TSetupForm;
   UpdateText: TNewStaticText;
@@ -347,7 +348,10 @@ begin
   { Do not start the just-installed interpreter until every file matches. }
   if IsUpgrade then RC := Guard('check')
   else RC := Guard('fresh');
-  if RC <> 0 then RaiseException(UpgradeMessage(RC));
+  if RC <> 0 then begin
+    ProgramFailure := RC;
+    RaiseException(UpgradeMessage(RC));
+  end;
 end;
 
 procedure VerifyPrograms;
@@ -355,7 +359,10 @@ var RC: Integer;
 begin
   RC := 0;
   if IsUpgrade then RC := Guard('commit');
-  if RC <> 0 then RaiseException(UpgradeMessage(RC));
+  if RC <> 0 then begin
+    ProgramFailure := RC;
+    RaiseException(UpgradeMessage(RC));
+  end;
   GuardPending := False;
   UnlockUpgrade;
 end;
@@ -394,10 +401,11 @@ begin
   if Step = ssInstall then ShowUpdateStage(3, '正在安装可页…');
   if Step = ssPostInstall then begin
     ShowUpdateStage(4, '正在核对程序文件…');
+    if ProgramFailure <> 0 then exit;
     VerifyPrograms;
     ShowUpdateStage(4, '正在更新协作配置…');
   end;
-  if Step = ssDone then ShowUpdateStage(5, '安装完成，正在交回更新程序…');
+  if (Step = ssDone) and (ProgramFailure = 0) then ShowUpdateStage(5, '安装完成，正在交回更新程序…');
   if Step <> ssPostInstall then exit;
   EditKey := 'Software\Classes\ClasspageStudio.Slide\shell\edit';
   if RegQueryStringValue(HKCU, EditKey, '', OldLabel) and (OldLabel = '用课页 Studio 编辑') and
@@ -451,7 +459,10 @@ end;
 
 function GetCustomSetupExitCode: Integer;
 begin
-  if AgentFailure then Result := 3 else Result := 0;
+  { Inno can finish normally after a suppressed post-install exception. }
+  if ProgramFailure <> 0 then Result := ProgramFailure
+  else if GuardPending then Result := 25
+  else if AgentFailure then Result := 3 else Result := 0;
 end;
 
 [Messages]

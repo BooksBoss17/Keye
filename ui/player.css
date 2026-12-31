@@ -444,15 +444,14 @@ body {
 
 .show-controls button:focus-visible, .step-pair button:focus-visible { outline:2px solid var(--presenter-focus); outline-offset:-3px; }
 
-/* The slide stays mounted while its board is in view. */
-.show-stage > .slide-canvas { transition:translate .28s cubic-bezier(.22,.75,.24,1); }
-.show-stage.board-active > .slide-canvas { translate:calc(-50% - 100vw) -50%; }
+/* Keep both drawing surfaces stationary. A sliding canvas could miss the
+   first pointerdown or record it in the moving board's coordinates. */
 .board-pane {
   position:absolute; inset:0; z-index:3; color:var(--keye-ink); background:white;
-  transform:translateX(100%); visibility:hidden; pointer-events:none;
-  transition:transform .28s cubic-bezier(.22,.75,.24,1),visibility 0s .28s;
+  opacity:0; visibility:hidden; pointer-events:none;
+  transition:opacity .12s ease-out, visibility 0s .12s;
 }
-.board-active .board-pane { transform:none; visibility:visible; pointer-events:auto; transition-delay:0s; }
+.board-active .board-pane { opacity:1; visibility:visible; pointer-events:auto; transition-delay:0s; }
 .board-space { position:absolute; inset:0; overflow:hidden; }
 /* Keep each pair centered on its screen edge; the separate board button
    is below the pair. The empty space between them remains usable slide area. */
@@ -526,9 +525,9 @@ body {
 .board-rail button:disabled { opacity:.36; cursor:default; }
 .board-tab:focus-visible,.board-rail button:focus-visible { outline:2px solid var(--presenter-focus); outline-offset:-3px; }
 
-.capturing-slide .board-pane,.show-stage.capturing-slide > .slide-canvas { transition:none; }
+.capturing-slide .board-pane { transition:none; }
 @media (prefers-reduced-motion:reduce) {
-  .board-pane,.show-stage > .slide-canvas { transition:none; }
+  .board-pane { transition:none; }
 }
 @media (max-height:660px) {
   .board-side { --board-rows:5; }

@@ -9,6 +9,18 @@ using System.Threading;
 internal static class UpgradeGuardChecks {
     static string app,source,inventory,proof;
     static int count;
+    static bool scanCommit,scanRestore;
+    internal static void Scan(string path) {
+        if (path==null) {
+            if (!scanCommit) return;
+            scanCommit=false; path=FileAt(app,"Keye.exe");
+        } else {
+            if (!scanRestore || Path.GetFileName(path)!="Keye.exe") return;
+            scanRestore=false;
+        }
+        var reader=File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        new Thread(delegate(){Thread.Sleep(420);reader.Dispose();}).Start();
+    }
     static bool failEntrySwitch;
     static readonly string[] names={"Keye.exe",@"setup\KeyeUpdate.exe",@"app\ui\index.html","NOTICE","README.md"};
     static string FileAt(string folder,string file){return Path.Combine(folder,file);}
@@ -101,7 +113,16 @@ internal static class UpgradeGuardChecks {
         Check(guard.Run("commit",0)!=0&&!File.Exists(changed)&&!File.Exists(pending),"incomplete install rejected");
         Check(guard.Run("begin",0)==0,"repair");
         File.Copy(FileAt(source,"NOTICE"),changed);
-        Check(guard.Run("commit",0)==0&&!Directory.Exists(Path.GetDirectoryName(pending)),"verified install clears transaction");
+        scanCommit=true;
+        Check(guard.Run("commit",0)==0&&!scanCommit,"final entry verification waits on a transient reader");
+        Check(!Directory.Exists(Path.GetDirectoryName(pending)),"verified install clears transaction");
+        string exact=Data(app);
+        Put(app,"Keye.exe","prior build");
+        scanRestore=true;
+        Check(Guard().Run("begin",0)==0&&Guard().Run("undo",0)==0&&!scanRestore&&
+              File.ReadAllText(FileAt(app,"Keye.exe"))=="prior build"&&!File.Exists(pending),
+              "rollback verifies a briefly occupied entry without repeating the switch");
+        Check(Guard().Run("begin",0)==0&&Guard().Run("commit",0)==0&&Data(app)==exact,"subsequent upgrade verified");
         foreach(var n in names)Check(UpgradeGuard.Hash(FileAt(app,n))==UpgradeGuard.Hash(FileAt(source,n)),"digest "+n);
         Check(File.ReadAllText(FileAt(app,@"转换文件\我正在教的课.htmlppt"))=="teacher-owned","preserve teacher documents");
         Check(Guard().Run("begin",0)==0&&Guard().Run("commit",0)==0&&!File.Exists(pending),"same-version reinstall");

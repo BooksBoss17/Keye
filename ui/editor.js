@@ -386,6 +386,7 @@ function field(root, title, val, change, type = "text", choices = null) {
     ).catch((e) => toast(e.message));
   label.append(input);
   root.append(label);
+  if (type==="color") StudioPalette.bind(input,title,title==="填充" ? ()=>change("transparent",base) : null);
   return input;
 }
 function openDialog(title) {
@@ -727,6 +728,7 @@ document.addEventListener("keydown", (e) => {
 });
 function changePageId(id, following = false) {
   if (pageId === id) return;
+  activeAnimation=null; layerAnchor=null;
   if (drag) stopPointer();
   if (areaMode || region) clearMark();
   clearPendingEnter();
@@ -790,7 +792,7 @@ function render(preserveFocus = false) {
   ) {
     paint();
   } else selectionPaint();
-  if (!preserveFocus || !$("panelbody").contains(focused)) renderInspector();
+  if (!preserveFocus || !$("panelbody").contains(focused) || focused.closest(".layer-list,.timeline-list")) renderInspector();
   if (!preserveFocus || (!$("designBody").contains(focused) && !StudioTextEditor.active)) renderDesign();
   renderDock();
   AgentActivity.reposition();
@@ -1237,17 +1239,21 @@ new ResizeObserver(([entry]) => {
   for (const c of $("thumbs").querySelectorAll(".pic .slide-canvas"))
     Classpage.fit(c, c.parentElement, S.deck);
 }).observe($("thumbs"));
-function choose(ids) {
+function choose(ids, fromTimeline=false) {
+  if (!fromTimeline) activeAnimation=null;
   if (region || areaMode) clearMark();
   selected = ids;
   selectionPaint();
   if (inspector === "layers") {
-    for (const chip of $("panelbody").querySelectorAll("[data-object-id]")) {
-      const on = selected.includes(chip.dataset.objectId);
-      chip.classList.toggle("on", on);
-      chip.setAttribute("aria-pressed", String(on));
-    }
-  } else renderInspector();
+    const list=$("panelbody").querySelector(".layer-list");
+    list?.syncSelection();
+    if (ids.length===1 && !list?.contains(document.activeElement))
+      list?.querySelector(".on")?.scrollIntoView({block:"nearest",inline:"nearest"});
+  } else {
+    renderInspector();
+    if (!fromTimeline && inspector==="time")
+      $("panelbody").querySelector(".current .step-pick")?.scrollIntoView({block:"nearest",inline:"nearest"});
+  }
   renderDesign();
   renderDock();
 }
@@ -1380,6 +1386,10 @@ $("holder").onpointerdown = (e) => {
         e.clientX > r.right - 10 &&
         e.clientY > r.bottom - 10;
     const copy = e.ctrlKey && !resizing, previous = [...selected];
+    const textClick = !resizing && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey &&
+      previous.length===1 && previous[0]===id && obj(id).type==="text" &&
+      !obj(id).pptTableLocked && !StudioTextEditor.active && !sending &&
+      e.clientX>r.left+4 && e.clientX<r.right-4 && e.clientY>r.top+4 && e.clientY<r.bottom-4;
     const members = obj(id).group ? slide().order.filter(k=>obj(k).group===obj(id).group) : [id];
     if (!resizing && !copy && e.shiftKey && !selected.includes(id)) {
       choose([...new Set([...selected,...members])]);
@@ -1391,7 +1401,7 @@ $("holder").onpointerdown = (e) => {
       ids: [...selected],
       delta: [0, 0],
       edge, copy, previous, toggle: !resizing && (copy || (e.shiftKey && previous.includes(id))),
-      members, clicked:id, constrained:e.shiftKey && previous.includes(id),
+      members, textClick, clicked:id, constrained:e.shiftKey && previous.includes(id),
     };
   } else {
     // Start only on empty space. Keep object drags, touch scrolling and AI marks separate.
@@ -1411,6 +1421,10 @@ function capturePointer(e) {
       $("canvas").querySelectorAll(".layer.selected"),
       (n) => [n.dataset.object, n],
     );
+    if (drag.kind === "resize") {
+      drag.boxes = new Map();
+      drag.limits = new Map(drag.nodes.map(([id, node]) => [id, EditorCommands.textBounds(obj(id), node)]));
+    }
     if (drag.kind === "move" && workspaceOptions.autoSnap !== false) {
       drag.guides = guideGeometry(drag.ids);
       drag.lines = {};
@@ -1529,7 +1543,7 @@ function flushPointer() {
   let dx = Math.round(x - a),
     dy = Math.round(y - b);
   if (d.kind === "move" && !d.moved) {
-    if (d.toggle && Math.hypot(x-a,y-b)*d.scale < 3) return;
+    if ((d.toggle || d.textClick) && Math.hypot(x-a,y-b)*d.scale < 4) return;
     d.moved = true;
   }
   if (d.kind === "move" && shiftKey && (d.constrained || !d.toggle || d.copy)) {
@@ -1543,14 +1557,30 @@ function flushPointer() {
   d.delta = [dx, dy];
   for (const [id, node] of d.nodes) {
     const o = obj(id);
-    if(d.edge){
-      d.box=EditorCommands.scaleBox(o,d.edge,dx,dy,shiftKey);
-      const {x,y,w,h}=d.box;
-      Object.assign(node.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px"});
-    }else if (d.kind === "move") node.style.translate = dx + "px " + dy + "px";
+    if (d.kind === "move") {
+      node.style.translate = dx + "px " + dy + "px";
+      continue;
+    }
+    const limit = d.limits.get(id);
+    let box;
+    if (d.edge) box = EditorCommands.scaleBox(o, d.edge, dx, dy, shiftKey, limit);
     else {
-      node.style.width = Math.max(1, o.w + dx) + "px";
-      node.style.height = Math.max(1, o.h + dy) + "px";
+      const w = Math.max(1, o.w + dx), h = Math.max(1, o.h + dy);
+      box = limit ? limit(w, h) : { w, h };
+    }
+    d.boxes.set(id, box);
+    if (d.edge) {
+      // Native Office surfaces may have a sub-pixel translation baked into
+      // transform. Move from their actual CSS origin, not from that offset.
+      if (!d.origin) d.origin = [parseFloat(node.style.left), parseFloat(node.style.top)];
+      node.style.left = d.origin[0] + (box.x - o.x) + "px";
+      node.style.top = d.origin[1] + (box.y - o.y) + "px";
+    }
+    Object.assign(node.style, {width:box.w+"px", height:box.h+"px"});
+    const body = limit && node.querySelector(".visual > .rt-body");
+    if (body) {
+      if (box.textFrameScale) body._frameScale = box.textFrameScale;
+      StudioRichText.fit(body);
     }
   }
 }
@@ -1588,15 +1618,22 @@ $("canvas").onpointerup = (e) => {
     finishMark(d.bounds, d.points);
     return;
   }
+  if (!d.moved && d.textClick && d.base===S.revision && selected.length===1 && selected[0]===d.clicked) {
+    if (!e.ctrlKey && !e.shiftKey && !e.metaKey && !e.altKey) editTextBox(d.clicked,e);
+    return;
+  }
   if (!d.moved && d.toggle) {
     choose(d.previous.includes(d.clicked) ? d.previous.filter(k=>!d.members.includes(k)) :
       [...new Set([...d.previous,...d.members])]);
     return;
   }
   if (d.delta.every((v) => !v)) return;
-  if(d.box){
-    const id=d.ids[0],ops=Object.entries(d.box).filter(([k,v])=>obj(id)[k]!==v).map(([k,v])=>set(ep(id,k),v));
-    if(ops.length)edit(ops,d.base);
+  if (d.boxes) {
+    const ops = [];
+    for (const [id, box] of d.boxes)
+      for (const [key, value] of Object.entries(box))
+        if (obj(id)[key] !== value) ops.push(set(ep(id, key), value));
+    if (ops.length) edit(ops, d.base);
     return;
   }
   if (d.copy) {
@@ -1606,13 +1643,8 @@ $("canvas").onpointerup = (e) => {
   }
   const ops = [];
   for (const id of d.ids)
-    for (const [i, key] of (d.kind === "move"
-      ? ["x", "y"]
-      : ["w", "h"]
-    ).entries()) {
-      const v = obj(id)[key] + d.delta[i];
-      ops.push(set(ep(id, key), d.kind === "resize" ? Math.max(1, v) : v));
-    }
+    for (const [i, key] of ["x", "y"].entries())
+      ops.push(set(ep(id, key), obj(id)[key] + d.delta[i]));
   edit(ops, d.base);
 };
 function cancelPointer(e) {
@@ -1622,7 +1654,7 @@ function cancelPointer(e) {
   paint();
 }
 window.addEventListener("blur", () => {
-  if (drag?.kind === "rotate" || drag?.kind === "region" || drag?.kind === "box") cancelPointer({pointerId:drag.pointer});
+  if (drag?.kind === "resize" || drag?.kind === "rotate" || drag?.kind === "region" || drag?.kind === "box") cancelPointer({pointerId:drag.pointer});
 });
 $("canvas").onpointercancel = cancelPointer;
 $("canvas").onlostpointercapture = cancelPointer;
@@ -1654,7 +1686,8 @@ function editTextBox(id,event) {
   canvasText();
 }
 $("canvas").ondblclick = event => {
-  if (areaMode || region || event.altKey || StudioTextEditor.active || event.target.closest("input,textarea")) return;
+  if (areaMode || region || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      StudioTextEditor.active || event.target.closest("input,textarea,.scale-dot")) return;
   const id=document.elementFromPoint(event.clientX,event.clientY)?.closest("#canvas [data-object]")?.dataset.object;
   if(id&&obj(id))editTextBox(id,event);
 };
@@ -1722,6 +1755,8 @@ const insertPaths = {
   parallelogram:"M6 4h16l-4 16H2z",
   star:"M12 2l3 7h7l-5.5 4.8 2 7L12 17l-6.5 3.8 2-7L2 9h7z",
   callout:"M2 4h20v13H10l-5 4 1-4H2z",
+  copyMotion:"M7 7V3h13v14h-3 M4 7h12v14H4z M7 11h6 M7 15h5",
+  pasteMotion:"M8 5H4v16h16V5h-4 M8 3h8v5H8z M8 12h8 M8 16h6",
 };
 function insertIcon(type) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -1945,6 +1980,11 @@ function renderInspector() {
   stopInlinePreview?.();
   stopInlinePreview = null;
   const body = $("panelbody");
+  const sameView = body.dataset.view===inspector && body.dataset.page===pageId && body.dataset.deck===docId;
+  const previousTop = sameView ? body.querySelector(".layer-list,.timeline-list")?.scrollTop : 0;
+  if (!sameView) layerAnchor=null;
+  body.dataset.page=pageId;
+  body.dataset.deck=docId;
   body.replaceChildren();
   body.dataset.view = inspector;
   syncAnimationCues();
@@ -1956,7 +1996,12 @@ function renderInspector() {
   if (inspector !== "chat") closeCommands();
   $("chatPane").hidden = inspector !== "chat";
   body.hidden = inspector === "chat";
-  if (!body.hidden) renderObjectList(body);
+  if (!body.hidden) {
+    renderObjectList(body);
+    const list=body.querySelector(".layer-list,.timeline-list");
+    if (list && previousTop) list.scrollTop=previousTop;
+    if (list && !sameView) list.querySelector(".current,.on")?.scrollIntoView({block:"nearest",inline:"nearest"});
+  }
   else if (followChat) latestMessage();
 }
 
@@ -2230,13 +2275,14 @@ function renderAppearance(appearanceHost, o, props, penSize) {
     s.append(button("删除笔画", removeObjects));
     return;
   }
-  field(
+  const fill=field(
     grid,
     "填充",
     o.fill === "transparent" ? "#ffffff" : o.fill,
     (v, b) => props("fill", v, b),
     "color",
   );
+  fill.classList.toggle("unfilled",o.fill==="transparent");
   field(s, "字体", StudioTextEditor.fontName(o.font), (v, b) => props("font", v, b), "",
         StudioTextEditor.fontChoices(o.font));
   const size = field(s, "字号", o.size, (v, b) => props("size", v, b), "number");
@@ -2410,7 +2456,7 @@ function renderDock() {
     scope === "scene" ? "描述要演示的过程或互动方式" : activeModel&&workerEffort?.engine==="native" ? "输入修改要求、拖入文件，或输入 / 查看命令" : "输入修改要求，或将文件拖到这里";
   const pageLabel = "第 " + (S.deck.order.indexOf(pageId) + 1) + " 页";
   const details = scope === "deck" ? ["共 " + S.deck.order.length + " 页", selected.length && "不限选区"] :
-    [pageLabel, scope === "scene" && "AI 自定义", where, "步骤 " + step];
+    [pageLabel, scope === "scene" && "AI 自定义", where, step > 0 && "放映第 " + step + " 步"];
   const context = $("feedbackContext");
   const info = details.filter(Boolean);
   context.firstElementChild.textContent = info[0];
@@ -2869,22 +2915,147 @@ function stepLocation() {
 function here(loc) {
   return loc.doc === docId && loc.page === pageId;
 }
-function activateAnimation(index) {
-  const loc = stepLocation();
-  activeAnimation = { ...loc, index, stamp: JSON.stringify(loc.steps) };
-  choose([loc.steps[index].target]);
+// Selecting a timeline entry rebuilds its list. Keep keyboard focus on the new
+// button and reveal it without jumping to the top of a long pane.
+function focusAnimationControl(control) {
+  if (!control) return;
+  control.focus({ preventScroll: true });
+  control.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
-function selectedAnimation(loc) {
-  if (selected.length !== 1) return -1;
-  const target = selected[0];
-  if (activeAnimation && here(activeAnimation) &&
-      activeAnimation.stamp === JSON.stringify(loc.steps) &&
-      loc.steps[activeAnimation.index]?.target === target) return activeAnimation.index;
-  const i = loc.steps.findIndex(s => s.target === target);
-  return i >= 0 && !loc.steps.slice(i + 1).some(s => s.target === target) ? i : -1;
+// Both panes use display order. Only the layer pane reverses it at the document boundary.
+const InspectorRows = (() => {
+  function pick(order, current, anchor, item, event) {
+    const toggle = event.ctrlKey || event.metaKey;
+    if (event.shiftKey && order.includes(anchor)) {
+      const first = order.indexOf(anchor), last = order.indexOf(item);
+      const range = order.slice(Math.min(first,last), Math.max(first,last)+1);
+      return {items: toggle ? [...new Set([...current,...range])] : range, anchor};
+    }
+    const items = !toggle ? [item] : current.includes(item) ?
+      current.filter(x=>x!==item) : [...current,item];
+    return {items,anchor:items.includes(item) ? item : items.at(-1)};
+  }
+  // An insertion point lies between two rows of the original list. Remove all
+  // selected rows first, then compensate for the removed rows above the line.
+  function insert(order, items, gap) {
+    const moving = new Set(items);
+    const rest = order.filter(x=>!moving.has(x));
+    const at = order.slice(0,gap).filter(x=>!moving.has(x)).length;
+    rest.splice(at,0,...order.filter(x=>moving.has(x)));
+    return rest;
+  }
+  function nudge(order, items, delta) {
+    const result = [...order], moving = new Set(items);
+    for (let i=delta<0 ? 1 : order.length-2; i>=0 && i<order.length; i-=delta) {
+      if (moving.has(result[i]) && !moving.has(result[i+delta]))
+        [result[i],result[i+delta]] = [result[i+delta],result[i]];
+    }
+    return result;
+  }
+  function same(a,b) {
+    return a.length===b.length && a.every((x,i)=>x===b[i]);
+  }
+  function draggable(list, order, items, kind, commit) {
+    const type = 'application/x-classpage-'+kind;
+    let source,token,block,marker;
+    function clearLine() {
+      marker?.classList.remove("insert-before","insert-after");
+      marker = null;
+    }
+    function reset() {
+      clearLine();
+      list.querySelectorAll(".moving-row").forEach(el=>el.classList.remove("moving-row"));
+      source = null;
+    }
+    function rowAt(e) {
+      const row = e.target.closest("[data-row]");
+      return row?.parentElement===list ? row : null;
+    }
+    function hit(e) {
+      const row = rowAt(e);
+      if (!row) {
+        for (const el of list.children) {
+          if (e.clientY < el.getBoundingClientRect().top) return [el,false];
+        }
+        return [list.lastElementChild,true];
+      }
+      const rect = row.getBoundingClientRect(), dy = e.clientY-rect.top-rect.height/2;
+      return [row,Math.abs(dy)<2 ? Number(row.dataset.row)>source : dy>0];
+    }
+    list.ondragstart = e => {
+      const row = rowAt(e);
+      if (!row || e.target.closest(".step-options") || !e.dataTransfer) return e.preventDefault();
+      source = Number(row.dataset.row);
+      block = items.includes(order[source]) ? items : [order[source]];
+      token = uuid();
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData(type,token);
+      for (const el of list.children)
+        el.classList.toggle("moving-row",block.includes(order[+el.dataset.row]));
+    };
+    list.ondragover = e => {
+      if (source==null || !e.dataTransfer.types.includes(type)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect="move";
+      const r=list.getBoundingClientRect();
+      if (e.clientY<r.top+22) list.scrollTop-=14;
+      else if (e.clientY>r.bottom-22) list.scrollTop+=14;
+      const [row,after]=hit(e);
+      clearLine();
+      marker=row;
+      row.classList.add(after?"insert-after":"insert-before");
+    };
+    list.ondragleave = e => { if (!list.contains(e.relatedTarget)) clearLine(); };
+    list.ondragend = reset;
+    list.ondrop = e => {
+      if (source==null || !list.isConnected || e.dataTransfer.getData(type)!==token) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const [row,after]=hit(e), gap=Number(row.dataset.row)+Number(after);
+      const from=order[source], chosen=block;
+      reset();
+      if (from===order[+row.dataset.row]) return;
+      const next=insert(order,chosen,gap);
+      if (!same(order,next)) commit(next,chosen,from);
+    };
+  }
+  return {pick, insert, nudge, same, draggable};
+})();
+
+let layerAnchor = null;
+let settingsCollapsed = false;
+function animationSelection(loc) {
+  const a=activeAnimation;
+  if (a && here(a) && a.stamp===JSON.stringify(loc.steps) &&
+      InspectorRows.same(selected, a.targets)) return a;
+  const empty={index:-1,indices:[],anchor:-1};
+  if (selected.length!==1) return empty;
+  const index=loc.steps.findIndex(s=>s.target===selected[0]);
+  if (index<0 || loc.steps.slice(index+1).some(s=>s.target===selected[0])) return empty;
+  return {index,indices:[index],anchor:index};
 }
-async function commitSteps(loc, steps, next = -1) {
+function activateAnimation(index, indices=[index], anchor=index) {
+  const loc=stepLocation();
+  const targets=[...new Set(indices.map(i=>loc.steps[i].target))];
+  activeAnimation=indices.length ? {...loc,index,indices,anchor,targets,stamp:JSON.stringify(loc.steps)} : null;
+  choose(targets,true);
+}
+function focusStep() {
+  const pane=$("panelbody");
+  focusAnimationControl(pane.querySelector(".current .step-pick") ||
+    pane.querySelector(".timeline-actions button:not(:disabled)"));
+}
+function deleteAnimations(loc,indices) {
+  const removed = new Set(indices);
+  if (removed.size) return commitSteps(loc,loc.steps.filter((_,i)=>!removed.has(i)));
+}
+async function commitSteps(loc, steps, next = -1, indices, anchor) {
   if (!here(loc)) return false;
+  if (loc.base!==S.revision && JSON.stringify(loc.steps)!==JSON.stringify(slide().steps)) {
+    renderInspector();
+    toast("动画顺序已变化，请重新选择");
+    return false;
+  }
   const pane = $("panelbody");
   if (pane.inert) return false;
   pane.inert = true;
@@ -2901,14 +3072,13 @@ async function commitSteps(loc, steps, next = -1) {
     here(loc) &&
     JSON.stringify(slide().steps) === JSON.stringify(steps)
   ) {
-    if (next >= 0 && steps[next]) activateAnimation(next);
+    if (next >= 0 && steps[next]) activateAnimation(next, indices, anchor);
     else {
       activeAnimation = null;
       panel();
     }
     if (inspector === "time" && document.activeElement === document.body) {
-      const target = pane.querySelector(".current .step-pick") || pane.querySelector(".timeline-actions button:not(:disabled)");
-      target?.focus({preventScroll:true});
+      focusStep();
     }
   }
   return ok;
@@ -2937,19 +3107,6 @@ async function addStep() {
   )
     MotionGallery.remember(key);
 }
-function reorderAnimation(loc, from, to) {
-  if (
-    from === to ||
-    from < 0 ||
-    to < 0 ||
-    from >= loc.steps.length ||
-    to >= loc.steps.length
-  )
-    return;
-  const next = [...loc.steps];
-  next.splice(to, 0, next.splice(from, 1)[0]);
-  return commitSteps(loc, next, to);
-}
 function syncAnimationCues() {
   const canvas = $("canvas");
   canvas.querySelectorAll(".motion-cue").forEach((n) => n.remove());
@@ -2977,11 +3134,13 @@ function syncAnimationCues() {
 }
 function renderTimeline(body) {
   const loc = stepLocation(),
-    idx = selectedAnimation(loc);
+    selection = animationSelection(loc),
+    {index:idx,indices} = selection,
+    order = loc.steps.map((_,i)=>i);
   const title = nodes("div", "", "timeline-head");
   title.append(
     nodes("h3", "动画窗格"),
-    nodes("span", loc.steps.length + " 项", "timeline-count"),
+    nodes("span", (indices.length>1?"已选 "+indices.length+" / ":"")+loc.steps.length+" 项", "timeline-count"),
   );
   body.append(title);
   const actions = nodes("div", "", "timeline-actions");
@@ -3029,6 +3188,12 @@ function renderTimeline(body) {
     !selected.length ? "请先选择要应用动画的对象" :
     paste.disabled ? "已复制的效果不适用于所选对象" :
     "为所选对象添加 " + copiedSteps.length + " 个动画效果";
+  for(const [control,glyph] of [[copy,"copyMotion"],[paste,"pasteMotion"]]) {
+    control.setAttribute("aria-label",control.textContent);
+    control.title=control.textContent+" · "+control.title;
+    control.classList.add("step-clip");
+    control.prepend(insertIcon(glyph));
+  }
   actions.append(copy, paste);
   body.append(actions);
   if (!loc.steps.length) {
@@ -3044,6 +3209,7 @@ function renderTimeline(body) {
     return;
   }
   const list = nodes("ol", "", "timeline-list");
+  title.title = "Ctrl 点选多项，Shift 选择连续范围。拖动排序，Alt + ↑ / ↓ 微调。";
   list.setAttribute("aria-label", "本页动画顺序");
   const groups = Classpage.timeline(slide()).flatMap((items, n) =>
     items.map(() => n),
@@ -3052,25 +3218,23 @@ function renderTimeline(body) {
   loc.steps.forEach((s, i) => {
     const row = nodes("li", "", "step");
     row.draggable = true;
-    row.dataset.index = i;
+    row.dataset.index = row.dataset.row = i;
     const target = obj(s.target),
-      name = target.name,
+      name = target.name.replace(/\s+/g, " ").trim(),
       label = s.effect === "component" && s.action ? s.action : MotionGallery.label(s.effect);
     const excerpt = (target.text || "").replace(/\s+/g, " ").trim();
     const caption =
       excerpt && !excerpt.startsWith(name)
         ? name + " · " + excerpt
         : excerpt || name;
-    const pick = button(
-      "",
-      () => {
-        activateAnimation(i);
-        $("panelbody")
-          .querySelector('[data-index="' + i + '"] button')
-          ?.focus({ preventScroll: true });
-      },
-      "step-pick",
-    );
+    function selectStep(event) {
+      if (!here(loc) || S.revision!==loc.base) return renderInspector();
+      const {items,anchor} = InspectorRows.pick(order,indices,selection.anchor,i,event);
+      activateAnimation(items.includes(i)?i:items.at(-1),items,anchor);
+      focusStep();
+    }
+    const pick = button("", null, "step-pick");
+    pick.onclick = selectStep;
     const skipped = !Classpage.enabled(slide(), s);
     const marker = skipped ? "跳过" : s.pptTrigger ? "触发" : String(groups[liveIndex++] || "自动");
     const group = nodes("span", marker, "step-number");
@@ -3089,180 +3253,246 @@ function renderTimeline(body) {
       label +
       " · " +
       triggers[s.trigger];
-    pick.setAttribute("aria-pressed", String(i === idx));
+    pick.setAttribute("aria-pressed", String(indices.includes(i)));
+    row.classList.toggle("selected-step",indices.includes(i));
     const more = button("⋯", () => editStep(i), "step-options");
     more.title = "编辑" + label + "的效果选项";
     more.setAttribute("aria-label", more.title);
     row.classList.toggle("current", i === idx);
     row.append(pick, more);
-    row.ondragstart = (e) =>
-      e.dataTransfer.setData(
-        "application/x-classpage-step",
-        JSON.stringify([loc.doc, loc.page, loc.base, i]),
-      );
-    row.ondragover = (e) => {
-      if (e.dataTransfer.types.includes("application/x-classpage-step")) {
-        e.preventDefault();
-        row.classList.add("drop-target");
-      }
-    };
-    row.ondragleave = () => row.classList.remove("drop-target");
-    row.ondragend = () =>
-      list
-        .querySelectorAll(".drop-target")
-        .forEach((n) => n.classList.remove("drop-target"));
-    row.ondrop = (e) => {
-      row.classList.remove("drop-target");
-      const raw = e.dataTransfer.getData("application/x-classpage-step");
-      if (!raw) return;
-      e.preventDefault();
-      let data;
-      try {
-        data = JSON.parse(raw);
-      } catch {
-        return;
-      }
-      if (
-        Array.isArray(data) &&
-        data[0] === loc.doc &&
-        data[1] === loc.page &&
-        data[2] === loc.base &&
-        Number.isInteger(data[3])
-      )
-        reorderAnimation(loc, data[3], i);
-    };
-    pick.onkeydown = (e) => {
-      if (e.key === "Delete") {
-        e.preventDefault();
-        e.stopPropagation();
-        commitSteps(
-          loc,
-          loc.steps.filter((_, n) => n !== i),
-        );
-        return;
-      }
-      if (!["ArrowUp", "ArrowDown"].includes(e.key)) return;
+    pick.onkeydown = e => {
+      const all=(e.ctrlKey || e.metaKey) && e.key.toLowerCase()==="a";
+      if (!all && !["Delete","ArrowUp","ArrowDown","Home","End"].includes(e.key)) return;
       e.preventDefault();
       e.stopPropagation();
-      const next = Math.max(
-        0,
-        Math.min(loc.steps.length - 1, i + (e.key === "ArrowUp" ? -1 : 1)),
-      );
-      if (e.altKey) reorderAnimation(loc, i, next);
-      else list.children[next].querySelector("button").click();
+      if (all) {
+        activateAnimation(i,order,i);
+        focusStep();
+      } else if (e.key==="Delete") {
+        deleteAnimations(loc,indices.includes(i)?indices:[i]);
+      } else {
+        const delta=e.key==="ArrowUp"?-1:1;
+        if (e.altKey && e.key.startsWith("Arrow")) {
+          const chosen=indices.includes(i)?indices:[i];
+          move(InspectorRows.nudge(order,chosen,delta),chosen,i);
+          return;
+        }
+        const to=e.key==="Home"?0:e.key==="End"?order.length-1:
+          Math.min(Math.max(0,i+delta),order.length-1);
+        const items=e.shiftKey ? InspectorRows.pick(order,indices,selection.anchor,to,e).items : [to];
+        activateAnimation(to,items,e.shiftKey && selection.anchor>=0 ? selection.anchor : to);
+        focusStep();
+      }
     };
     list.append(row);
   });
+  InspectorRows.draggable(list,order,indices,"step",move);
+  function move(next,chosen=indices,focus=idx) {
+    if (InspectorRows.same(next,order)) return;
+    const positions=next.map((old,i)=>chosen.includes(old)?i:-1).filter(i=>i>=0);
+    const anchor=chosen.includes(selection.anchor)?selection.anchor:focus;
+    return commitSteps(loc,next.map(i=>loc.steps[i]),next.indexOf(focus),positions,next.indexOf(anchor));
+  }
   body.append(list);
-  if (idx < 0) return;
-  const s = loc.steps[idx];
-  const bar = nodes("div", "", "timeline-order");
-  const up = button("上移", () => reorderAnimation(loc, idx, idx - 1));
-  up.disabled = idx === 0;
-  const down = button("下移", () => reorderAnimation(loc, idx, idx + 1));
-  down.disabled = idx === loc.steps.length - 1;
-  const remove = button("删除效果", () =>
-    commitSteps(
-      loc,
-      loc.steps.filter((_, n) => n !== idx),
-    ),
-  );
-  bar.append(up, down, remove);
-  body.append(bar);
-  const details = nodes("section", "", "step-settings"),
-    h = nodes("h3", MotionGallery.label(s.effect));
-  h.prepend(MotionArt.icon(s.effect, s.direction));
+  if (idx<0) return;
+  const s=loc.steps[idx], multiple=indices.length>1;
+  const bar=nodes("div","","timeline-order");
+  for (const [text,dir] of [["上移",-1],["下移",1]]) {
+    const orderAfter=InspectorRows.nudge(order,indices,dir);
+    const control=button(text,()=>move(orderAfter));
+    control.disabled=InspectorRows.same(order,orderAfter);
+    control.title=text+"所选动画 · Alt + "+(dir===-1?"↑":"↓");
+    bar.append(control);
+  }
+  const remove=button("删除效果",()=>deleteAnimations(loc,indices));
+  remove.title="删除所选动画，保留对象 · Delete";
+  bar.append(remove);
+  const details=nodes("section","","step-settings");
+  const fields=nodes("div","","step-fields"), tools=nodes("div","","motion-command-strip");
+  const sameEffect=indices.every(i=>loc.steps[i].effect===s.effect);
+  const name=multiple?"已选 "+indices.length+" 项":MotionGallery.label(s.effect);
+  const h=nodes("h3",name);
+  if (!multiple) h.prepend(MotionArt.icon(s.effect,s.direction));
+  const fold=button("",()=>{
+    settingsCollapsed=!settingsCollapsed;
+    updateFold();
+    list.querySelector(".current")?.scrollIntoView({block:"nearest"});
+  },"settings-fold");
+  function updateFold() {
+    fold.textContent=settingsCollapsed?"展开设置":"收起设置";
+    fold.setAttribute("aria-expanded",String(!settingsCollapsed));
+    fields.hidden=settingsCollapsed;
+    tools.hidden=settingsCollapsed;
+    if (settingsCollapsed) { stopInlinePreview?.(); stopInlinePreview=null; }
+  }
+  h.append(fold);
   details.append(h);
-  function change(k, value) {
-    const next = [...loc.steps];
-    next[idx] = { ...s, [k]: value };
-    return commitSteps(loc, next, idx);
+  function change(k,value) {
+    const next=loc.steps.map((item,i)=>indices.includes(i)?{...item,[k]:value}:item);
+    return commitSteps(loc,next,idx,indices,selection.anchor);
   }
-  emphasisFields(details, s, (value) => change("pptMotion", value));
-  field(
-    details,
-    "开始方式",
-    s.trigger,
-    (v) => change("trigger", v),
-    "",
-    triggers,
-  );
-  const times = nodes("div", "", "fieldgrid");
-  for (const [k, title, max] of [
-    ["duration", "持续时间（秒）", 20],
-    ["delay", "延迟（秒）", 120],
-  ]) {
-    const input = field(times, title, s[k], (v) => change(k, v), "number");
-    input.min = 0;
-    input.max = max;
-    input.step = 0.1;
+  function common(k,fallback) {
+    const value=s[k]??fallback;
+    return indices.every(i=>(loc.steps[i][k]??fallback)===value) ? value : null;
   }
-  const directions = directionOptions(s.effect, s.direction);
-  if (directions) {
-    field(
-      details,
-      "方向",
-      s.direction || 0,
-      (v) => change("direction", Number(v)),
-      "",
-      directions,
-    );
-  }
-  const tools = nodes("div", "", "motion-command-strip"),
-    sample = nodes("div", "", "effect-preview");
-  tools.append(
-    button(
-      "预览",
-      () => {
-        stopInlinePreview?.();
-        stopInlinePreview = previewStep(sample, s);
-      },
-      "outline",
-    ),
-    button(
-      "更换效果",
-      async () => {
-        const key = await MotionGallery.pick([obj(s.target)], s.effect);
-        if (!key || key === s.effect || !here(loc)) return;
-        const next = [...loc.steps];
-        next[idx] = { ...s };
-        replaceEffect(next[idx], key, obj(s.target));
-        if (await commitSteps(loc, next, idx)) MotionGallery.remember(key);
-      },
-      "outline",
-    ),
-    button("更多选项", () => editStep(idx), "outline"),
-  );
-  details.append(times, tools, sample);
-  body.append(details);
-}
-function renderObjectList(b) {
-  if (inspector === "layers") {
-    b.append(nodes("h3", "本页图层"));
-    if (!slide().order.length) b.append(nodes("p", "本页还没有对象", "minor"));
-    for (const id of [...slide().order].reverse()) {
-      const layer = obj(id);
-      const item = button("", () => choose([id]), "chip" + (selected.includes(id) ? " on" : ""));
-      // Some generators use the first few words as the name. Mark an excerpt
-      // without changing the document's editable label or leaking rich markup.
-      const text = layer.type === "text" ? (layer.text || "").trim() : "";
-      const excerpt = layer.name.length >= 12 && text.length > layer.name.length && text.startsWith(layer.name);
-      const preview = text.length > 320 ? text.slice(0, 320) + "…" : text;
-      item.append(nodes("span", layer.name + (excerpt ? "…" : ""), "layer-label"));
-      item.dataset.type = layer.type;
-      item.dataset.objectId = id;
-      item.setAttribute("aria-pressed", String(selected.includes(id)));
-      item.setAttribute("aria-label", layer.name);
-      item.title = names[layer.type] + " · " + (excerpt ? preview : layer.name);
-      if (preview && preview !== layer.name) {
-        item.setAttribute("aria-description",preview);
-        if (!excerpt) item.title += "\n" + preview;
-      }
-      b.append(item);
+  function choice(label,k,options,fallback,cast) {
+    const value=common(k,fallback);
+    const input=field(fields,label,value,v=>change(k,cast(v)),"",options);
+    if (value===null) {
+      const mixed=new Option("多种","",true,true);
+      mixed.disabled=true;
+      input.prepend(mixed);
+      input.value="";
     }
+  }
+  choice("开始方式","trigger",triggers,"click",String);
+  const directions=sameEffect && directionOptions(s.effect,s.direction);
+  if (directions) choice("方向","direction",directions,0,Number);
+  else fields.lastElementChild.classList.add("full-field");
+  for (const [k,label,max] of [["duration","持续时间（秒）",20],["delay","延迟（秒）",120]]) {
+    const value=common(k,k==="delay"?0:0.5);
+    const input=field(fields,label,value,v=>change(k,v),"number");
+    input.min=0; input.max=max; input.step=0.1;
+    if (value===null) input.placeholder="多种";
+    const apply=input.onchange;
+    input.onchange=()=>{
+      if (input.value==="" || input.valueAsNumber<0 || input.valueAsNumber>max) {
+        input.value=value??"";
+        return toast(label+"范围为 0 至 "+max);
+      }
+      return apply();
+    };
+    input.onkeydown=e=>{
+      if(e.isComposing || !["Enter","Escape"].includes(e.key))return;
+      e.stopPropagation();e.preventDefault();
+      if(e.key==="Escape") input.value=value??"";
+      input.blur();
+    };
+  }
+  if (!multiple) emphasisFields(fields,s,v=>change("pptMotion",v));
+  const sample=nodes("div","","effect-preview");
+  if (!multiple) tools.append(button("预览",()=>{
+    stopInlinePreview?.();
+    stopInlinePreview=previewStep(sample,s);
+  },"outline"));
+  tools.append(button("更换效果",async()=>{
+    const key=await MotionGallery.pick(selected.map(obj),sameEffect?s.effect:null);
+    if (!key || sameEffect && key===s.effect || !here(loc)) return;
+    const next=[...loc.steps];
+    for (const i of indices) {
+      next[i]={...next[i]};
+      replaceEffect(next[i],key,obj(next[i].target));
+    }
+    if(await commitSteps(loc,next,idx,indices,selection.anchor)) MotionGallery.remember(key);
+  },"outline"));
+  if (!multiple) tools.append(button("更多选项",()=>editStep(idx),"outline"));
+  details.append(fields,tools,sample);
+  updateFold();
+  body.insertBefore(details,list);
+  body.insertBefore(bar,list);
+}
+function renderLayers(body) {
+  const order=[...slide().order].reverse(), loc=stepLocation();
+  const title=nodes("div","","timeline-head");
+  const count=nodes("span","","timeline-count");
+  title.title="上方图层显示在前。Ctrl 点选多层，Shift 选择连续范围，拖动调整层级。";
+  title.append(nodes("h3","本页图层"),count);
+  body.append(title);
+  if (!order.length) {
+    body.append(nodes("p","本页还没有对象","minor"));
     return;
   }
-  renderTimeline(b);
+  const actions=nodes("div","","layer-order");
+  const list=nodes("div","","layer-list");
+  list.setAttribute("aria-label","图层顺序，顶层在前");
+  list.setAttribute("role","group");
+  const controls=[];
+  for (const [label,fn] of [
+    ["置顶",ids=>InspectorRows.insert(order,ids,0)],
+    ["上移",ids=>InspectorRows.nudge(order,ids,-1)],
+    ["下移",ids=>InspectorRows.nudge(order,ids,1)],
+    ["置底",ids=>InspectorRows.insert(order,ids,order.length)]
+  ]) {
+    const control=button(label,()=>move(fn(selected),selected,selected.at(-1)));
+    control.title=label+"所选图层";
+    controls.push([control,fn]);
+    actions.append(control);
+  }
+  body.append(actions,list);
+  function current() {
+    return here(loc) && S.revision===loc.base && list.isConnected;
+  }
+  async function move(next,chosen,focus) {
+    if (!current() || body.inert || InspectorRows.same(next,order)) return;
+    const zOrder=[...next].reverse();
+    body.inert=true;
+    let ok;
+    try { ok=await edit([set(["slides",loc.page,"order"],zOrder)],loc.base); }
+    finally { body.inert=false; }
+    if (!ok || !here(loc) || !InspectorRows.same(slide().order,zOrder) || inspector!=="layers") return;
+    layerAnchor=focus;
+    choose([...chosen]);
+    focusAnimationControl(body.querySelector(".layer-list")?.children[next.indexOf(focus)]);
+  }
+  function select(id,e) {
+    if (!current()) return renderInspector();
+    const anchor=order.includes(layerAnchor) && selected.includes(layerAnchor)?layerAnchor:selected.at(-1);
+    const result=InspectorRows.pick(order,selected,anchor,id,e);
+    layerAnchor=result.anchor;
+    choose(result.items);
+    focusAnimationControl(list.children[order.indexOf(id)]);
+  }
+  order.forEach((id,i)=>{
+    const layer=obj(id);
+    const item=nodes("button","","chip");
+    item.onclick=e=>select(id,e);
+    item.draggable=true;
+    item.dataset.row=i;
+    const text=layer.type==="text"?(layer.text||"").trim():"";
+    const excerpt=layer.name.length>=12 && text.length>layer.name.length && text.startsWith(layer.name);
+    const preview=text.length>320?text.slice(0,320)+"…":text;
+    const grip=nodes("span","","row-grip");
+    grip.setAttribute("aria-hidden","true");
+    item.append(nodes("span",layer.name+(excerpt?"…":""),"layer-label"),grip);
+    item.dataset.type=layer.type;
+    item.dataset.objectId=id;
+    item.setAttribute("aria-label",layer.name);
+    item.title=names[layer.type]+" · "+(excerpt?preview:layer.name);
+    if (preview && preview!==layer.name) {
+      item.setAttribute("aria-description",preview);
+      if (!excerpt) item.title+="\n"+preview;
+    }
+    item.onkeydown=e=>{
+      if (!["ArrowUp","ArrowDown","Home","End"].includes(e.key)) return;
+      e.preventDefault();e.stopPropagation();
+      const delta=e.key==="ArrowUp"?-1:1;
+      if (e.altKey && e.key.startsWith("Arrow")) {
+        const chosen=selected.includes(id)?selected:[id];
+        move(InspectorRows.nudge(order,chosen,delta),chosen,id);
+      } else {
+        const target=e.key==="Home"?0:e.key==="End"?order.length-1:Math.max(0,Math.min(order.length-1,i+delta));
+        select(order[target],e);
+      }
+    };
+    list.append(item);
+  });
+  // Canvas selection can change while the layer list stays mounted.
+  list.syncSelection=()=>{
+    count.textContent=selected.length?"已选 "+selected.length+" / "+order.length:order.length+" 层";
+    for (const [control,fn] of controls)
+      control.disabled=!selected.length || InspectorRows.same(order,fn(selected));
+    for (const row of list.children) {
+      const on=selected.includes(row.dataset.objectId);
+      row.classList.toggle("on",on);
+      row.setAttribute("aria-pressed",String(on));
+    }
+    InspectorRows.draggable(list,order,selected,"layer",move);
+  };
+  list.syncSelection();
+}
+function renderObjectList(body) {
+  if (inspector==="layers") renderLayers(body);
+  else renderTimeline(body);
 }
 function emphasisFields(root, step, update) {
   const data = StudioMotion.nativeParameters(step) || {effect: step.effect, direction: step.direction || 0};
@@ -4416,8 +4646,8 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key === "Delete") {
     e.preventDefault();
     if (inspector==="time" && $("panelbody").contains(document.activeElement)) {
-      const loc=stepLocation(), idx=selectedAnimation(loc);
-      if (idx>=0) commitSteps(loc,loc.steps.filter((_,n)=>n!==idx));
+      const loc=stepLocation();
+      deleteAnimations(loc,animationSelection(loc).indices);
     } else removeObjects();
   } else if (
     selected.length &&

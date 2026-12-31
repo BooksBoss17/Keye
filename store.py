@@ -816,8 +816,11 @@ class Store:
                         result["animationReview"] = review[:20]
                 self.attach_libraries(db, cur)
                 self.verify_assets(db, cur)
-                undo.append([rev, rev + 1])
-                redo.clear()
+                # A no-op still acknowledges the request (and any feedback), but
+                # only a real document change should affect either history stack.
+                if cur != before:
+                    undo.append([rev, rev + 1])
+                    redo.clear()
             elif op == "history":
                 if rev != base:
                     raise Conflict("操作历史已更新，请重新选择步骤")

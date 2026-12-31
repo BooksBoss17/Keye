@@ -674,7 +674,7 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
 
 /* Saved components share the ribbon anchor with local media import. */
 #mediaMenu {
-  --menu-width:676px; padding:0; overflow:visible;
+  --menu-width:min(676px, max(520px, var(--works-room, 100vw))); padding:0; overflow:visible;
   font-weight:400; font-size:13px; text-align:left;
 }
 #mediaMenu button { display:flex; align-items:center; justify-content:center; padding:0 10px; height:32px; min-width:0; font-size:13px; border-radius:6px; white-space:nowrap; }
@@ -881,4 +881,49 @@ body .appbar { height:var(--app-height); background:#f2f6fc; border-bottom:1px s
 @media(forced-colors:active) {
   :is(#commandBar,.mark-tools,.insert-group) :is([aria-pressed=true],[aria-expanded=true]),
   .panel-tabs .on { outline:2px solid Highlight; outline-offset:-2px; }
+}
+
+/* Nested popover. The native swatch still opens the OS chooser on request. */
+#designBody input[type=color] { cursor:pointer; }
+#designBody input[type=color].unfilled::-webkit-color-swatch {
+  background:linear-gradient(135deg,#fff 46%,#d85854 47% 53%,#fff 54%) !important;
+}
+#designBody .studio-palette {
+  position:fixed; inset:auto; margin:0; width:min(280px,calc(100vw - 12px)); box-sizing:border-box;
+  max-height:calc(100dvh - 12px); overflow:auto; padding:12px; border-radius:9px;
+  border:1px solid var(--line); color:var(--keye-ink); background:white; font-size:12px;
+  box-shadow:0 6px 24px #152e531c,0 2px 5px #1836590e; text-align:left;
+}
+.palette-title { display:flex; align-items:center; justify-content:space-between; font-weight:600; font-size:13px; }
+.palette-title span { color:var(--keye-muted);font:12px Consolas,monospace; }
+.palette-caption { margin:10px 0 6px; color:var(--keye-muted); }
+.palette-grid { display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); gap:4px; }
+#designBody .studio-palette .palette-swatch {
+  border:1px solid #132c491d; min-width:0; width:100%; height:auto; min-height:0; aspect-ratio:1;
+  border-radius:3px; margin:0; padding:0; position:relative; cursor:pointer;
+}
+.studio-palette .palette-grid[aria-label="主题颜色"] button:nth-child(-n+10) {margin-bottom:3px}
+#designBody .studio-palette .palette-swatch:is(:hover,:focus-visible,[aria-pressed=true]){
+  outline:2px solid var(--keye-accent); outline-offset:1px; z-index:1;
+}
+.palette-swatch[aria-pressed=true]::after {
+  content:"";display:block;margin:auto; width:4px;height:9px; border:solid white;border-width:0 2px 2px 0;
+  transform:translateY(-1px) rotate(45deg);filter:drop-shadow(0 0 1.6px #142e49);
+}
+#designBody .studio-palette > button {
+  display:flex; width:100%; gap:9px; align-items:center; justify-content:flex-start; text-align:left;
+  padding:6px; min-height:30px; color:var(--keye-text); font-size:12px; margin:3px 0 0;
+}
+#designBody .studio-palette > button:first-of-type {margin-top:10px;border-top:1px solid var(--line)}
+.studio-palette > button::before { content:"";width:15px;height:15px;border:1px solid #17345433;border-radius:3px; }
+.palette-custom::before {background:conic-gradient(#f64150,#ffcc00,#59bf62,#4ac6eb,#465feb,#c54bcd,#f64150); }
+.palette-empty::before {background:linear-gradient(135deg,#fff 46%,#d85854 47% 53%,#fff 54%); }
+#panelbody .timeline-actions {grid-template-columns:minmax(0,1.08fr) minmax(0,1fr) 30px 30px}
+#panelbody .timeline-actions .step-clip { display:grid;place-items:center;font-size:0;line-height:0; }
+.step-clip svg {fill:none;stroke:currentColor;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.7;width:17px;height:17px}
+#panelbody .timeline-list .current .step-pick:focus-visible {outline:0}
+#panelbody .current:focus-within {box-shadow:inset 2px 0 var(--keye-accent)}
+#panelbody .timeline-list .step-pick:hover {background:transparent}
+@container inspector (width < 228px) {
+  #panelbody .timeline-actions {grid-template-columns:minmax(0,1fr) minmax(0,1fr) 25px 25px;gap:2px}
 }

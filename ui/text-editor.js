@@ -336,6 +336,14 @@ const StudioTextEditor = (() => {
     },options);
     document.addEventListener("pointerdown",e=>{
       if(c.modal||body.contains(e.target)||c.tools?.contains(e.target)||e.target.closest("#textTool,#shapeTool,#designToggle"))return;
+      if(body.parentElement?.contains(e.target) && e.button===0){
+        if(!c.composing) {
+          e.preventDefault();
+          pointCaret(c,e);
+          restore(c);
+        }
+        return;
+      }
       // Keep the local text selection when folding the ribbon or stopping a remote task.
       if(e.target.closest("#agentStop,#focusEdit")){e.preventDefault();return;}
       if(e.target.closest(".insert-menu"))return;
@@ -363,6 +371,7 @@ const StudioTextEditor = (() => {
       if(n>=1&&n<=1000)apply(c,{size:n});else restore(c);
     };
     color.type="color";color.onchange=()=>apply(c,{color:color.value});
+    StudioPalette.bind(color,"文字颜色");
     for(const [name,input] of [["字体",font],["字号",pt],["文字颜色",color]]){
       input.title=name;input.setAttribute("aria-label",name);fontRow.append(input);
       input.onkeydown=e=>{
@@ -417,6 +426,19 @@ const StudioTextEditor = (() => {
     };
     host.append(pane);host.scrollTop=0;c.sync();
   }
+  function pointCaret(c,event){
+    // The visual fills the box even when its editable lines only occupy the top.
+    // Snap a click in the remaining padding to the nearest line.
+    const {body,doc}=c;
+    const rect=body.getBoundingClientRect();
+    const x=Math.max(rect.left+1,Math.min(event.clientX,rect.right-1));
+    const y=Math.max(rect.top+1,Math.min(event.clientY,rect.bottom-1));
+    const range=document.caretRangeFromPoint(x,y);
+    const offset=range && body.contains(range.startContainer)
+      ? textOffset(body,doc,range.startContainer,range.startOffset) : null;
+    c.range=caret(offset ?? (event.clientY<rect.top ? 0 : size(doc)));
+    c.pending={};
+  }
   function begin(oid,event){
     if(current)return;
     const box=$("canvas").querySelector('[data-object="'+oid+'"]'),object=obj(oid);
@@ -436,11 +458,8 @@ const StudioTextEditor = (() => {
       range:caret(0),pending:{},undo:[],redo:[],events:new AbortController()};
     renderDesign();
     bind(c);
-    if(event){
-      const range=document.caretRangeFromPoint(event.clientX,event.clientY);
-      if(range&&body.contains(range.startContainer))
-        c.range=caret(textOffset(body,doc,range.startContainer,range.startOffset)??0);
-    }else c.range={start:0,end:size(doc)};
+    if(event)pointCaret(c,event);
+    else c.range={start:0,end:size(doc)};
     restore(c);
     if(event){
       const math=document.elementFromPoint(event.clientX,event.clientY)?.closest(".rt-math");

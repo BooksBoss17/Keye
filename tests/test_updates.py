@@ -60,7 +60,12 @@ class ReleaseUpdates(unittest.TestCase):
             call='File.Replace(next,dest,'
             self.assertEqual(guard.count(call),1)
             source=work/'UpgradeGuard.cs'
-            source.write_text(guard.replace(call,'UpgradeGuardChecks.Replace(next,dest,'),encoding='utf-8')
+            guard=guard.replace(call,'UpgradeGuardChecks.Replace(next,dest,')
+            for needle,callback in [('            ValidateNew();','UpgradeGuardChecks.Scan(null);'),
+                                    ('File.Replace(temp,dest,retired);','UpgradeGuardChecks.Scan(dest);')]:
+                self.assertEqual(guard.count(needle),1)
+                guard=guard.replace(needle,needle+callback)
+            source.write_text(guard,encoding='utf-8')
             exe=work/'guard-test.exe'
             args=[csc,'/nologo','/utf8output','/codepage:65001','/platform:x64','/define:GUARD_TEST',
                   '/reference:System.Web.Extensions.dll','/out:'+str(exe),source,
@@ -69,4 +74,4 @@ class ReleaseUpdates(unittest.TestCase):
                 p=subprocess.run(cmd,cwd=work,timeout=60,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                                  creationflags=subprocess.CREATE_NO_WINDOW)
                 self.assertEqual(p.returncode,0,p.stdout.decode('utf8','replace')[-1800:])
-            self.assertGreaterEqual(p.stdout.count(b'PASS '),22)
+            self.assertGreaterEqual(p.stdout.count(b'PASS '),24)

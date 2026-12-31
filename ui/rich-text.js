@@ -300,6 +300,20 @@ const StudioRichText = (() => {
     }
     adjust(hi);
   }
+  // The backwards-compatible projection labels mixed text + math as a
+  // formula too. Only standalone equations get equation-style scaling.
+  function isTextFrame(obj) {
+    return !obj.pptTableLocked && !obj.richText?.grid && (obj.type==="text" ||
+      (obj.type==="formula" && obj.richText?.paragraphs.some(p=>
+        p.runs.some(run=>run.kind==="text" && run.text.trim()))));
+  }
+  function fixArtwork(face,dimensions){
+    if(Array.isArray(dimensions) && dimensions.length===2 &&
+       dimensions.every(v=>Number.isFinite(v) && v>0 && v<=100000)){
+      face.style.width=dimensions[0]+"px";
+      face.style.height=dimensions[1]+"px";
+    }
+  }
   function fit(body) {
     const face=body.parentElement;
     if(!face || !face.isConnected || !face.clientWidth || !face.clientHeight)return;
@@ -435,11 +449,11 @@ const StudioRichText = (() => {
       body.style.width=width/s+"px";
       return body.scrollWidth*s<=width+.55 && body.offsetHeight*s<=height+.55;
     };
-    let scale=1;
+    let scale=body._frameScale||1;
     // An imported frame can deliberately extend beyond its nominal dimensions.
     // Respect PowerPoint's original overflow. User edits still use normal fitting.
-    if(!body._fixedPresentation && !fits(1)){
-      let lo=.01,hi=1;
+    if(!body._fixedPresentation && !fits(scale)){
+      let lo=.01,hi=scale;
       for(let i=0;i<10;i++){
         const mid=(lo+hi)/2;
         if(fits(mid))lo=mid;else hi=mid;
@@ -456,6 +470,8 @@ const StudioRichText = (() => {
     const body=document.createElement("div");
     body.className="rt-body";
     body._insets=doc.insets||[0,0,0,0];
+    if(isTextFrame(obj) && Number.isFinite(obj.textFrameScale) && obj.textFrameScale>=.01 && obj.textFrameScale<1)
+      body._frameScale=obj.textFrameScale;
     if(doc.native) {
       body.classList.add("rt-presentation");
       body._fixedPresentation=!obj.richChanged && !edit && !doc.grid && !doc.fit;
@@ -525,5 +541,5 @@ const StudioRichText = (() => {
     }
     return result;
   }
-  return {ns,id,create,defaultFont,family,styleFormula,style,populate,mount,fit,splitForMotion};
+  return {ns,id,create,defaultFont,family,styleFormula,style,populate,mount,isTextFrame,fixArtwork,fit,splitForMotion};
 })();
