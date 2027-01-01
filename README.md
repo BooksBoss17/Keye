@@ -1,5 +1,7 @@
 # 可页
 
+**[可页官网](https://classpagestudio.cn/)** · [互动体验](https://classpagestudio.cn/#features) · [课件案例](https://classpagestudio.cn/#cases)
+
 可页是一款内置 Agent 的幻灯片创作与演示软件。用一句话描述需求，让 Agent 生成整份幻灯片，或导入已有的 PPT、PPTX 一起修改。你可以和 Agent 同时编辑，调整整份文稿或当前页，也能点选元素、框出区域，告诉它怎么改。
 
 HTMLPPT 可以直接运行 Agent 写的交互程序。放映时可以操作图表、旋转三维模型，用画笔圈出重点，或打开黑板讲解。导出的同名 HTML 内嵌幻灯片数据、播放器与素材，可在浏览器离线放映，也可重新导入编辑。
